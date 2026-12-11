@@ -94,3 +94,38 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
   `pnpm test:projects` = `vitest run` với `test.projects: ['apps/*', 'packages/*']`, chạy mọi
   project trong một tiến trình (tiện cho IDE, watch, coverage gộp sau này).
 - Lý do: giữ cache của Turborepo mà vẫn có một điểm chạy Vitest duy nhất.
+
+## D-014 – Ép kiểu query string của `GET /orders`
+- Bối cảnh: query string luôn là chuỗi. Express 5 trả `string` cho key xuất hiện một lần và
+  `string[]` cho key lặp lại (`?status=a&status=b`).
+- Lựa chọn (`ordersQuerySchema` trong shared-types):
+  - `status`: dạng chuẩn là danh sách phân tách bằng dấu phẩy (`status=pending,shipping`);
+    vẫn nhận mảng (key lặp lại), tách theo dấu phẩy, trim, bỏ phần tử rỗng, bỏ trùng
+    (giữ thứ tự xuất hiện). Danh sách rỗng → `undefined` (không lọc). Frontend luôn gửi dạng phẩy.
+  - `page`, `pageSize`: nhận `string | number`, tự ép sang số nguyên; không dùng `z.coerce`
+    vì `Number('')` = 0 và input type của coerce là `unknown`.
+  - Chuỗi rỗng (`?page=`, `?sort=`) coi như không truyền → dùng giá trị mặc định.
+    Chuỗi không phải số (`page=abc`) → lỗi VALIDATION, không âm thầm về mặc định.
+  - `q`: trim, tối đa 100 ký tự, rỗng → `undefined`. `from`/`to`: `YYYY-MM-DD`
+    (`z.iso.date()`), yêu cầu `from <= to`. Key lạ bị bỏ qua (strip), không báo lỗi.
+- Lý do: URL dạng phẩy ngắn, dễ đọc, dễ chia sẻ; vẫn chịu được cách Express parse key lặp lại.
+  `z.input` của schema có kiểu rõ ràng (`string | number`…) thay vì `unknown`.
+
+## D-015 – Cách hiểu các chỗ SPEC mơ hồ khi chuyển thành type (T02)
+- Envelope: theo D-006 `{ seq, ts, payload }`, không theo câu `{ type, payload, seq, ts }` trong SPEC.
+- Ack: dùng `AckResult<T>` = `{ ok: true, data } | { ok: false, error: ApiError }` cho mọi
+  sự kiện có ack, thay cho `{ ok, order }` / `{ ok:false, code }` trong bảng SPEC.
+- `AuthUser`: union phân biệt theo `role` — admin có `customerId: null`, customer có
+  `customerId: string`. Vẫn đúng tập field của task nhưng TypeScript chặn được tổ hợp sai.
+- Field nullable: `Message.readAt`, `Message.clientId` (tin do server/simulator tạo),
+  `Conversation.lastMessageAt` (hội thoại chưa có tin).
+- Số: `KpiSnapshot.estimatedProfit` là số nguyên có thể âm; `aov` là số nguyên đồng
+  (server làm tròn). `Order.items` ít nhất 1 dòng; `qty` ≥ 1.
+- `Order.total` không bị schema ép bằng Σ qty × price, để chừa chỗ cho phí/giảm giá; server tính.
+- Thời gian: `z.iso.datetime({ offset: true })` — nhận cả `Z` và `+07:00`, từ chối chuỗi thiếu múi giờ.
+- Payload server → client không phải entity (`inventory:low`, `chat:typing`, `chat:read`,
+  `presence:admins`) chỉ là type, không có schema: client không cần validate lúc chạy.
+- Type payload client gửi lên dùng `z.input` (kiểu client tạo ra); server vẫn phải parse
+  bằng schema trước khi dùng.
+- `InterServerEvents` là `Record<never, never>` (tương đương `{}` nhưng không vi phạm rule
+  `no-empty-object-type`).
