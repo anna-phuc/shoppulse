@@ -105,18 +105,25 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
   - `page`, `pageSize`: nhận `string | number`, tự ép sang số nguyên; không dùng `z.coerce`
     vì `Number('')` = 0 và input type của coerce là `unknown`.
   - Chuỗi rỗng (`?page=`, `?sort=`) coi như không truyền → dùng giá trị mặc định.
-    Chuỗi không phải số (`page=abc`) → lỗi VALIDATION, không âm thầm về mặc định.
+    `page`/`pageSize` sai (không phải số nguyên, ngoài khoảng, key lặp thành mảng) → schema báo
+    lỗi VALIDATION, không âm thầm về mặc định. Việc fallback (ví dụ URL bị sửa tay) là trách
+    nhiệm của frontend, làm ở T08.
   - `q`: trim, tối đa 100 ký tự, rỗng → `undefined`. `from`/`to`: `YYYY-MM-DD`
     (`z.iso.date()`), yêu cầu `from <= to`. Key lạ bị bỏ qua (strip), không báo lỗi.
 - Lý do: URL dạng phẩy ngắn, dễ đọc, dễ chia sẻ; vẫn chịu được cách Express parse key lặp lại.
+  Server báo lỗi rõ ràng thay vì đoán ý client, nên lỗi ở client lộ ra sớm.
   `z.input` của schema có kiểu rõ ràng (`string | number`…) thay vì `unknown`.
+- Trạng thái: đã chốt với chủ project khi review PR T02 (giữ cả hai dạng `status`, chuẩn hoá
+  về mảng; `page`/`pageSize` sai thì báo lỗi).
 
 ## D-015 – Cách hiểu các chỗ SPEC mơ hồ khi chuyển thành type (T02)
 - Envelope: theo D-006 `{ seq, ts, payload }`, không theo câu `{ type, payload, seq, ts }` trong SPEC.
 - Ack: dùng `AckResult<T>` = `{ ok: true, data } | { ok: false, error: ApiError }` cho mọi
   sự kiện có ack, thay cho `{ ok, order }` / `{ ok:false, code }` trong bảng SPEC.
 - `AuthUser`: union phân biệt theo `role` — admin có `customerId: null`, customer có
-  `customerId: string`. Vẫn đúng tập field của task nhưng TypeScript chặn được tổ hợp sai.
+  `customerId: string`. Admin **vẫn có field** `customerId` (giá trị `null`), không bỏ field,
+  để JSON luôn phẳng đúng 4 field như spec (`id`, `email`, `role`, `customerId`). TypeScript
+  vẫn chặn tổ hợp sai và tự thu hẹp `customerId` khi kiểm tra `role`. Đã chốt khi review PR T02.
 - Field nullable: `Message.readAt`, `Message.clientId` (tin do server/simulator tạo),
   `Conversation.lastMessageAt` (hội thoại chưa có tin).
 - Số: `KpiSnapshot.estimatedProfit` là số nguyên có thể âm; `aov` là số nguyên đồng
