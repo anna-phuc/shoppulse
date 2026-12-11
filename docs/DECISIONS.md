@@ -47,3 +47,50 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
   ở production; access token chỉ giữ trong bộ nhớ ở frontend.
 - Lý do: JavaScript không đọc được refresh token (giảm rủi ro XSS);
   xoay vòng + thu hồi theo family để phát hiện token bị đánh cắp.
+
+## D-010 – Phiên bản chính đã cài ở T01 (12/2026)
+- Bối cảnh: khởi tạo monorepo, cần chốt phiên bản để các task sau không đoán theo bản cũ.
+- Lựa chọn:
+
+  | Công cụ | Phiên bản | Ghi ở đâu |
+  | --- | --- | --- |
+  | Node.js | 26.15.0 (LTS "Lithium") | `.nvmrc` = `26` |
+  | pnpm | 12.29.0 | `packageManager` trong `package.json` |
+  | Turborepo | 2.11.14 | root `devDependencies` |
+  | TypeScript | 6.0.3 (`~6.0.3`) | mọi package |
+  | Next.js | 16.5.1 | apps/admin, apps/customer |
+  | React / React DOM | 19.3.1 | apps/admin, apps/customer |
+  | Express | 5.3.0 | apps/server |
+  | Vitest | 5.1.2 | mọi package |
+  | ESLint | 10.16.0 (+ typescript-eslint 8.75.0) | packages/config |
+  | Prettier | 3.10.2 | root, packages/config |
+  | tsx / tsup | 4.23.15 / 9.0.0 | apps/server |
+
+- Lý do: dùng bản ổn định mới nhất tại thời điểm khởi tạo; Node theo dòng LTS đang active.
+
+## D-011 – Chưa lên TypeScript 7; bộ ESLint không dùng eslint-config-next
+- Bối cảnh: TypeScript 7.0 (bản viết lại bằng Go) đã ra, nhưng `typescript-eslint` 8.75 và
+  `eslint-config-next` 16.5 chỉ nhận `typescript >=4.8.4 <6.1.0`. `eslint-config-next` còn kéo
+  `eslint-plugin-react`, `eslint-plugin-import`, `eslint-plugin-jsx-a11y`, mà các plugin này chưa
+  hỗ trợ ESLint 10, nên cài sẽ có cảnh báo peer dependency.
+- Lựa chọn: cố định `typescript ~6.0.3`. ESLint 10 + flat config tự ghép trong `packages/config`:
+  `@eslint/js`, `typescript-eslint` (type-aware cho `src/`), `eslint-plugin-react-hooks`,
+  `@next/eslint-plugin-next` (core-web-vitals). Ghép bằng `defineConfig` của ESLint
+  (`tseslint.config` đã deprecated).
+- Lý do: không có cảnh báo peer, lint/typecheck ổn định. Đánh đổi: chưa có rule a11y của
+  `jsx-a11y`. Xem lại khi typescript-eslint hỗ trợ TS 7 hoặc khi các plugin trên hỗ trợ ESLint 10
+  (có thể thêm `eslint-plugin-jsx-a11y` ở task làm UI/accessibility).
+
+## D-012 – Công cụ quanh pnpm 12 và Node 26
+- Bối cảnh: Node 25+ không còn đi kèm corepack; pnpm 12 mặc định chặn build script của dependency.
+- Lựa chọn: cài pnpm qua `npm i -g pnpm@<packageManager>` (local) và `pnpm/action-setup` (CI);
+  chỉ cho phép build script của `esbuild` trong `allowBuilds` ở `pnpm-workspace.yaml`.
+- Lý do: giữ phiên bản pnpm khớp `packageManager`; mỗi package được chạy script khi cài phải được
+  duyệt rõ ràng (giảm rủi ro chuỗi cung ứng).
+
+## D-013 – `pnpm test` chạy qua Turborepo; Vitest `projects` ở root để chạy gộp
+- Bối cảnh: T01 yêu cầu cả hai: script root chạy qua Turborepo và root dùng Vitest `projects`.
+- Lựa chọn: `pnpm test` = `turbo run test` (cache theo package, CI dùng lệnh này);
+  `pnpm test:projects` = `vitest run` với `test.projects: ['apps/*', 'packages/*']`, chạy mọi
+  project trong một tiến trình (tiện cho IDE, watch, coverage gộp sau này).
+- Lý do: giữ cache của Turborepo mà vẫn có một điểm chạy Vitest duy nhất.
