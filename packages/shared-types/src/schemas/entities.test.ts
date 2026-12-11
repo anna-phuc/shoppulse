@@ -122,6 +122,10 @@ describe('authUserSchema', () => {
   });
 
   it.each([
+    [
+      'admin thiếu field customerId (JSON phải phẳng)',
+      { id: 'u_1', email: 'a@b.vn', role: 'admin' },
+    ],
     ['admin có customerId', { id: 'u_1', email: 'a@b.vn', role: 'admin', customerId: 'cus_1' }],
     [
       'customer thiếu customerId',
