@@ -1,0 +1,118 @@
+import { spawnSync } from 'node:child_process';
+import path from 'node:path';
+
+import { describe, expect, it } from 'vitest';
+
+import { formatEnvErrors, parseEnv } from '../src/config/env.js';
+import { SERVER_ROOT } from './paths.js';
+
+const SECRET = 'a'.repeat(32);
+
+function errorsOf(source: Record<string, string | undefined>): string[] {
+  const result = parseEnv(source);
+  if (result.ok) throw new Error('Mong đợi lỗi nhưng parse thành công');
+  return result.errors;
+}
+
+describe('parseEnv', () => {
+  it('development: chỉ cần JWT_SECRET, còn lại dùng mặc định', () => {
+    expect(parseEnv({ JWT_SECRET: SECRET })).toEqual({
+      ok: true,
+      env: {
+        NODE_ENV: 'development',
+        PORT: 4000,
+        DATABASE_URL: 'file:./dev.db',
+        JWT_SECRET: SECRET,
+        ALLOWED_ORIGINS: ['http://localhost:3000', 'http://localhost:3001'],
+      },
+    });
+  });
+
+  it('production đủ biến → hợp lệ; origin được trim và chuẩn hoá (bỏ "/" cuối)', () => {
+    const result = parseEnv({
+      NODE_ENV: 'production',
+      PORT: '8080',
+      DATABASE_URL: 'file:/var/data/shoppulse.db',
+      JWT_SECRET: SECRET,
+      ALLOWED_ORIGINS: ' https://shoppulse-admin.vercel.app/ , https://shoppulse.vercel.app,',
+    });
+
+    expect(result).toEqual({
+      ok: true,
+      env: {
+        NODE_ENV: 'production',
+        PORT: 8080,
+        DATABASE_URL: 'file:/var/data/shoppulse.db',
+        JWT_SECRET: SECRET,
+        ALLOWED_ORIGINS: ['https://shoppulse-admin.vercel.app', 'https://shoppulse.vercel.app'],
+      },
+    });
+  });
+
+  it('thiếu JWT_SECRET → lỗi nêu tên biến', () => {
+    const errors = errorsOf({});
+
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatch(/^JWT_SECRET: bắt buộc/);
+  });
+
+  it('JWT_SECRET ngắn hơn 32 ký tự → lỗi', () => {
+    expect(errorsOf({ JWT_SECRET: 'a'.repeat(31) })).toEqual([
+      'JWT_SECRET: phải có ít nhất 32 ký tự',
+    ]);
+  });
+
+  it('chuỗi rỗng / khoảng trắng coi như chưa đặt', () => {
+    expect(errorsOf({ JWT_SECRET: '   ' })[0]).toMatch(/^JWT_SECRET: bắt buộc/);
+    const result = parseEnv({ JWT_SECRET: SECRET, PORT: '', ALLOWED_ORIGINS: ' ' });
+    expect(result.ok && result.env.PORT).toBe(4000);
+  });
+
+  it.each([
+    ['NODE_ENV lạ', { NODE_ENV: 'staging' }, 'NODE_ENV'],
+    ['PORT không phải số', { PORT: 'abc' }, 'PORT'],
+    ['PORT ngoài khoảng', { PORT: '70000' }, 'PORT'],
+    ['PORT số thực', { PORT: '40.5' }, 'PORT'],
+    ['DATABASE_URL không phải SQLite', { DATABASE_URL: 'postgres://localhost/db' }, 'DATABASE_URL'],
+    ['origin có đường dẫn', { ALLOWED_ORIGINS: 'http://localhost:3000/admin' }, 'ALLOWED_ORIGINS'],
+    ['origin không phải URL', { ALLOWED_ORIGINS: 'localhost:3000' }, 'ALLOWED_ORIGINS'],
+    ['origin sai giao thức', { ALLOWED_ORIGINS: 'ftp://example.com' }, 'ALLOWED_ORIGINS'],
+    ['danh sách origin rỗng', { ALLOWED_ORIGINS: ',,' }, 'ALLOWED_ORIGINS'],
+  ])('%s → lỗi ở %s', (_label, overrides, key) => {
+    const errors = errorsOf({ JWT_SECRET: SECRET, ...overrides });
+
+    expect(errors.some((line) => line.startsWith(key))).toBe(true);
+  });
+
+  it('production không dùng giá trị mặc định cho DATABASE_URL và ALLOWED_ORIGINS', () => {
+    const errors = errorsOf({ NODE_ENV: 'production', JWT_SECRET: SECRET });
+
+    expect(errors.map((line) => line.split(':')[0])).toEqual(['DATABASE_URL', 'ALLOWED_ORIGINS']);
+  });
+
+  it('formatEnvErrors liệt kê từng lỗi và chỉ tới .env.example', () => {
+    const text = formatEnvErrors(['JWT_SECRET: bắt buộc', 'PORT: phải là số']);
+
+    expect(text).toContain('  - JWT_SECRET: bắt buộc');
+    expect(text).toContain('  - PORT: phải là số');
+    expect(text).toContain('.env.example');
+  });
+});
+
+describe('khởi động server', () => {
+  it('thiếu JWT_SECRET → thoát ngay với mã 1 và thông báo dễ hiểu', () => {
+    const tsx = path.join(SERVER_ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs');
+    const result = spawnSync(process.execPath, [tsx, 'src/index.ts'], {
+      cwd: SERVER_ROOT,
+      // Môi trường dựng từ đầu: không kế thừa JWT_SECRET (nếu có) của máy đang chạy test.
+      env: { PATH: process.env.PATH, NODE_ENV: 'development' },
+      encoding: 'utf8',
+      timeout: 15_000,
+    });
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Cấu hình môi trường không hợp lệ');
+    expect(result.stderr).toContain('JWT_SECRET');
+    expect(result.stdout).not.toContain('listening');
+  });
+});

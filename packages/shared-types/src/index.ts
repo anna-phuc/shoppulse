@@ -84,4 +84,11 @@ export type {
 } from './events';
 
 // DTO REST
-export type { LoginResponse, OrderSort, OrdersQuery, OrdersQueryInput, Paginated } from './api';
+export type {
+  LoginResponse,
+  MeResponse,
+  OrderSort,
+  OrdersQuery,
+  OrdersQueryInput,
+  Paginated,
+} from './api';

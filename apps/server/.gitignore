@@ -1,0 +1,5 @@
+# Prisma Client sinh ra bởi `prisma generate` (chạy ở postinstall)
+/generated/
+
+# DB SQLite tạm của test
+/test/.tmp/

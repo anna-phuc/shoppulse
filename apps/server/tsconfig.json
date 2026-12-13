@@ -1,4 +1,4 @@
 {
   "extends": "@shoppulse/config/tsconfig.node.json",
-  "include": ["src", "*.config.ts"]
+  "include": ["src", "prisma", "scripts", "test", "*.config.ts"]
 }

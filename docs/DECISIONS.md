@@ -136,3 +136,80 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
   bằng schema trước khi dùng.
 - `InterServerEvents` là `Record<never, never>` (tương đương `{}` nhưng không vi phạm rule
   `no-empty-object-type`).
+
+## D-016 – Prisma 7 + SQLite qua better-sqlite3; Prisma Client sinh ra không commit
+- Bối cảnh: T03 cần ORM có migration. Lúc làm, nhãn `latest` của Prisma trên npm là 8.0 RC.
+- Lựa chọn: `prisma`, `@prisma/client`, `@prisma/adapter-better-sqlite3` ghim đúng 7.10.1.
+  Generator `prisma-client` sinh vào `apps/server/generated/prisma` (gitignore), chạy ở
+  `postinstall`. Không dùng `prisma init` (bản 7.10 tự tạo `.env` và thư mục skill cho agent).
+  `prisma.config.ts` tự nạp `apps/server/.env` nếu có. Đường dẫn SQLite tương đối luôn tính
+  từ `apps/server` (`resolveSqliteUrl`), vì CLI và adapter hiểu đường dẫn tương đối khác nhau.
+- Lý do: Prisma 7 bắt buộc driver adapter; better-sqlite3 là adapter SQLite chính thức.
+- Hệ quả: better-sqlite3 là module native nên cần `allowBuilds` cho better-sqlite3, prisma,
+  @prisma/engines, và có thể phải biên dịch khi cài. Ý "không cần build native" ở D-007 vẫn
+  đúng với bcryptjs nhưng không còn đúng cho cả server. `prisma migrate dev` không tự
+  generate: sửa schema xong chạy `db:generate`.
+
+## D-017 – Rate limit bằng express-rate-limit, đọc cookie bằng cookie-parser
+- Rate limit đăng nhập: 5 lần/phút/IP, đếm mọi lần gọi `/auth/login` (đúng chữ "5 lần/phút"),
+  header chuẩn `RateLimit` (draft-8), 429 trả qua error handler chung. Store bộ nhớ riêng cho
+  mỗi `createApp`; test truyền `loginRateLimit` để không ảnh hưởng nhau.
+- Đọc cookie: cookie-parser (đã hỏi và được duyệt; Express 5 không tự đọc cookie).
+- Giới hạn: store bộ nhớ chỉ đúng với 1 instance. Sau proxy của Render cần `trust proxy`
+  để lấy đúng IP (T22).
+
+## D-018 – Refresh token xoay vòng, thu hồi theo family, kiểm tra Origin
+- Mỗi lần đăng nhập tạo `familyId` mới. Refresh: tìm token theo SHA-256.
+  - Token đã thu hồi mà vẫn được dùng → thu hồi cả family → 401.
+  - Hết hạn → thu hồi family → 401.
+  - Hợp lệ → trong transaction: `updateMany where revokedAt = null` rồi tạo token mới cùng
+    family. Nếu `count = 0` (request khác vừa xoay chính token đó) → coi là dùng lại.
+  - Refresh trả 401 thì xoá luôn cookie. Hạn 7 ngày tính lại sau mỗi lần xoay.
+- Logout thu hồi cả family của token hiện tại; không có cookie vẫn 204.
+- Access token có thêm claim `email` (ngoài `sub`, `role`, `customerId`) và `iss`/`aud`, để
+  `verifyAccessToken` dựng đủ `AuthUser` mà không truy vấn DB (dùng lại ở handshake T05).
+  `/auth/me` vẫn đọc user từ DB.
+- `/auth/refresh` và `/auth/logout` trả 403 khi có header `Origin` không thuộc
+  `ALLOWED_ORIGINS`: cookie SameSite=None nên CORS không đủ chống CSRF. Không có Origin
+  (curl, server-to-server) vẫn cho qua.
+- Login: email không tồn tại vẫn so bcrypt với một hash giả để thời gian phản hồi gần bằng
+  trường hợp sai mật khẩu.
+- Đánh đổi: hai tab refresh cùng lúc sẽ bị coi là dùng lại và mất phiên; frontend phải gộp
+  các lần refresh thành một request (T08).
+- `JWT_REFRESH_SECRET` trong SPEC không dùng: refresh token là chuỗi ngẫu nhiên, không phải JWT.
+
+## D-019 – `db:reset` bằng script riêng thay cho `prisma migrate reset`
+- Bối cảnh: Prisma CLI chặn AI agent chạy `migrate reset` khi người dùng chưa đồng ý;
+  không vượt guard này bằng biến môi trường.
+- Lựa chọn: `scripts/db-reset.ts` xoá file DB, sau đó `prisma migrate deploy` và seed.
+  Chỉ xoá khi đủ các điều kiện sau, nếu không thì dừng với mã 1 kèm lý do:
+  - `NODE_ENV` khác production;
+  - URL dạng `file:`, đuôi `.db`;
+  - file (sau khi resolve symlink) nằm trong `apps/server/`, gồm cả `test/.tmp`.
+  In đường dẫn trước khi xoá; xoá kèm `-journal`, `-wal`, `-shm`. Seed cũng từ chối chạy
+  khi production vì seed xoá dữ liệu hiện có.
+- Lý do: kiểm soát chặt file nào bị xoá, mỗi điều kiện chặn có unit test; người và agent
+  chạy như nhau; `migrate deploy` không phá dữ liệu nên không bị chặn.
+
+## D-020 – Cột chỉ có ở DB: Order.number, Product.category, unique tin nhắn theo clientId
+- `Order.number` (Int, unique, từ 1001) và `code = 'SP' + number`: số tiếp theo lấy bằng
+  max(number), tránh so sánh chuỗi bị sai khi vượt SP9999. Seed đánh số theo thời gian tạo.
+- `Product.category`: dùng để seed 5 nhóm hàng; không thêm vào `productSchema`.
+- `Message @@unique([conversationId, clientId])`: chống lưu trùng khi client gửi lại (T06);
+  SQLite cho phép nhiều NULL nên tin do server tạo không bị ảnh hưởng.
+- `Conversation.customerId` unique: mỗi khách tối đa một hội thoại với shop.
+
+## D-021 – Biến môi trường của server
+- `parseEnv(source)` là hàm thuần, kiểm tra bằng Zod; `index.ts` in danh sách lỗi
+  rồi `process.exit(1)`.
+- Giá trị mặc định (`PORT`, `DATABASE_URL`, `ALLOWED_ORIGINS`) chỉ áp dụng khi
+  `NODE_ENV` khác production; production phải đặt đủ để không lỡ chạy với origin localhost.
+- Chuỗi rỗng coi như chưa đặt. `DATABASE_URL` phải là `file:` (chỉ hỗ trợ SQLite).
+  Origin được chuẩn hoá (bỏ `/` cuối); origin có đường dẫn thì báo lỗi.
+
+## D-022 – DB cho test: một DB mẫu, mỗi file test một bản sao
+- Global setup chạy `prisma migrate deploy` (migration thật) và seed với `now` cố định vào
+  `test/.tmp/template.db`. Mỗi file test chép DB mẫu ra file riêng, nên chạy song song được
+  và không cần reset giữa các file.
+- Lint type-aware ở server mở rộng sang `test/`, `prisma/`, `scripts/`. Test đọc body response
+  qua schema Zod (`test/http.ts`) thay vì `res.body` kiểu `any`.

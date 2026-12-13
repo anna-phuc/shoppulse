@@ -1,14 +1,30 @@
+import { formatEnvErrors, parseEnv } from './config/env.js';
+import { serverRootFrom } from './config/paths.js';
+import { createPrismaClient } from './db/client.js';
+import { resolveSqliteUrl } from './db/sqlite-url.js';
 import { createApp } from './app.js';
 
-const DEFAULT_PORT = 4000;
+const parsed = parseEnv(process.env);
+if (!parsed.ok) {
+  console.error(formatEnvErrors(parsed.errors));
+  process.exit(1);
+}
+const { env } = parsed;
 
-function readPort(value: string | undefined): number {
-  const port = Number(value);
-  return Number.isInteger(port) && port > 0 ? port : DEFAULT_PORT;
+// Đường dẫn SQLite tương đối được tính từ apps/server (src/ và dist/ đều nằm ngay dưới).
+const serverRoot = serverRootFrom(import.meta.dirname);
+const prisma = createPrismaClient(resolveSqliteUrl(env.DATABASE_URL, serverRoot));
+
+const server = createApp({ prisma, env }).listen(env.PORT, () => {
+  console.log(`ShopPulse server listening on http://localhost:${env.PORT}`);
+});
+
+function shutdown(signal: string): void {
+  console.log(`Nhận ${signal}, đang tắt server…`);
+  server.close(() => {
+    void prisma.$disconnect().finally(() => process.exit(0));
+  });
 }
 
-const port = readPort(process.env.PORT);
-
-createApp().listen(port, () => {
-  console.log(`ShopPulse server listening on http://localhost:${port}`);
-});
+process.once('SIGINT', () => shutdown('SIGINT'));
+process.once('SIGTERM', () => shutdown('SIGTERM'));
