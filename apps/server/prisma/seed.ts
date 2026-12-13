@@ -21,6 +21,7 @@ import { databaseUrlSchema } from '../src/config/env.js';
 import { serverRootFrom } from '../src/config/paths.js';
 import { createPrismaClient, type PrismaClient } from '../src/db/client.js';
 import { DEFAULT_DATABASE_URL, resolveSqliteUrl } from '../src/db/sqlite-url.js';
+import { normalizeSearch } from '../src/lib/search.js';
 import { hashPassword } from '../src/modules/auth/password.js';
 
 // ---------- Hằng số ----------
@@ -251,7 +252,7 @@ function pick<T>(items: readonly T[], index: number): T {
 
 // ---------- Sinh dữ liệu trong bộ nhớ ----------
 
-type CustomerDraft = { name: string; email: string; phone: string };
+type CustomerDraft = { name: string; nameSearch: string; email: string; phone: string };
 type ProductDraft = {
   name: string;
   sku: string;
@@ -283,7 +284,7 @@ function draftCustomers(faker: Faker): CustomerDraft[] {
     const phone = `${faker.helpers.arrayElement(VN_MOBILE_PREFIXES)}${faker.string.numeric(7)}`;
     // Khách đầu tiên là khách demo; còn lại dùng example.com (tên miền dành riêng cho ví dụ).
     const email = i === 0 ? DEMO_ACCOUNTS.customer.email : `${slugify(name)}.${i + 1}@example.com`;
-    return { name, email, phone };
+    return { name, nameSearch: normalizeSearch(name), email, phone };
   });
 }
 

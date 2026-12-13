@@ -49,6 +49,9 @@ model RefreshToken {
 model Customer {
   id           String        @id @default(cuid())
   name         String
+  /// Tên chữ thường, bỏ dấu (normalizeSearch) để tìm không phân biệt hoa thường/dấu (D-024).
+  /// Mọi chỗ tạo/sửa tên khách phải ghi kèm cột này.
+  nameSearch   String        @default("")
   email        String        @unique
   phone        String
   createdAt    DateTime      @default(now())
