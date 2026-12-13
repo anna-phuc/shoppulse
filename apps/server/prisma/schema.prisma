@@ -1,0 +1,140 @@
+// Schema DB của ShopPulse (T03).
+// - Tiền là Int (đồng VND, D-004).
+// - Trạng thái và vai trò lưu dạng String; mọi chỗ đọc/ghi đi qua schema Zod
+//   của @shoppulse/shared-types (D-008).
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../generated/prisma"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+// ---------- Chỉ có ở server ----------
+
+model User {
+  id            String         @id @default(cuid())
+  /// Luôn lưu chữ thường (loginSchema đã lowercase).
+  email         String         @unique
+  passwordHash  String
+  /// 'admin' | 'customer' – kiểm tra bằng roleSchema.
+  role          String
+  customerId    String?        @unique
+  customer      Customer?      @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  createdAt     DateTime       @default(now())
+  refreshTokens RefreshToken[]
+}
+
+model RefreshToken {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// SHA-256 (hex) của token; token gốc chỉ nằm trong cookie.
+  tokenHash String    @unique
+  /// Mọi token sinh ra từ cùng một lần đăng nhập có chung familyId.
+  familyId  String
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([familyId])
+  @@index([userId])
+}
+
+// ---------- Theo entity của shared-types ----------
+
+model Customer {
+  id           String        @id @default(cuid())
+  name         String
+  email        String        @unique
+  phone        String
+  createdAt    DateTime      @default(now())
+  user         User?
+  orders       Order[]
+  conversation Conversation?
+}
+
+model Product {
+  id                String      @id @default(cuid())
+  name              String
+  sku               String      @unique
+  /// Chỉ có ở DB, dùng cho seed và lọc sau này; không thuộc productSchema.
+  category          String
+  price             Int
+  cost              Int
+  stock             Int
+  lowStockThreshold Int
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+  orderItems        OrderItem[]
+}
+
+model Order {
+  id         String      @id @default(cuid())
+  /// Số tăng dần (1001, 1002…) để sinh code; tránh so sánh chuỗi khi vượt SP9999.
+  number     Int         @unique
+  /// 'SP' + number.
+  code       String      @unique
+  customerId String
+  customer   Customer    @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  total      Int
+  /// OrderStatus – kiểm tra bằng orderStatusSchema.
+  status     String
+  version    Int         @default(1)
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
+  items      OrderItem[]
+
+  @@index([createdAt])
+  @@index([status])
+  @@index([customerId])
+}
+
+/// Snapshot name/price/cost tại thời điểm đặt, không đổi khi sản phẩm đổi giá.
+model OrderItem {
+  id        String  @id @default(cuid())
+  orderId   String
+  order     Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  name      String
+  qty       Int
+  price     Int
+  cost      Int
+
+  @@index([orderId])
+  @@index([productId])
+}
+
+model Conversation {
+  id               String    @id @default(cuid())
+  /// Mỗi khách có tối đa một hội thoại với shop.
+  customerId       String    @unique
+  customer         Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  unreadByAdmin    Int       @default(0)
+  unreadByCustomer Int       @default(0)
+  lastMessageAt    DateTime?
+  createdAt        DateTime  @default(now())
+  messages         Message[]
+
+  @@index([lastMessageAt])
+}
+
+model Message {
+  id             String       @id @default(cuid())
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  /// Role – kiểm tra bằng roleSchema.
+  sender         String
+  text           String
+  /// Do client sinh để chống gửi trùng; NULL với tin do server tạo (SQLite cho phép nhiều NULL).
+  clientId       String?
+  createdAt      DateTime     @default(now())
+  readAt         DateTime?
+
+  @@unique([conversationId, clientId])
+  @@index([conversationId, createdAt])
+}

@@ -7,3 +7,7 @@ pnpm-lock.yaml
 docs
 CLAUDE.md
 .claude
+
+# Prisma Client sinh tự động (apps/server, T03)
+apps/server/generated
+apps/server/test/.tmp
