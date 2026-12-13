@@ -213,3 +213,50 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
   và không cần reset giữa các file.
 - Lint type-aware ở server mở rộng sang `test/`, `prisma/`, `scripts/`. Test đọc body response
   qua schema Zod (`test/http.ts`) thay vì `res.body` kiểu `any`.
+
+## D-101 – Service dùng chung cho REST và Socket.IO, publisher được inject
+- Bối cảnh: đổi trạng thái đơn và gửi chat có thể đến từ REST, Socket.IO hoặc simulator.
+- Lựa chọn: logic nghiệp vụ nằm trong service (`orders.service`, `chat.service`) nhận `prisma`
+  và `publisher` qua tham số khởi tạo. T04 dùng `NoopPublisher`, T05 thay bằng publisher thật.
+- Lý do: một nơi duy nhất thay đổi dữ liệu và phát sự kiện; test service không cần socket.
+
+## D-102 – Thống kê theo múi giờ Asia/Ho_Chi_Minh
+- Lựa chọn: "hôm nay", "theo giờ" tính theo giờ Việt Nam ở server; DB lưu UTC.
+- Lý do: shop và người dùng ở Việt Nam; tránh lệch ngày khi server chạy ở múi giờ UTC.
+
+## D-103 – Event log có seq + sync:since, seq khởi đầu bằng Date.now()
+- Bối cảnh: client mất kết nối sẽ lỡ sự kiện.
+- Lựa chọn: mọi sự kiện đi qua `publish()`, được gán `seq` tăng dần và lưu ring buffer
+  1.000 bản ghi kèm danh sách room. Client gửi `sync:since { lastSeq }` khi kết nối lại;
+  server chỉ trả sự kiện thuộc room của socket; lỡ quá xa hoặc server vừa khởi động lại
+  → `resync: true` để client tải lại qua REST. `seq` khởi đầu = `Date.now()` để sau khi
+  server khởi động lại vẫn lớn hơn mọi seq cũ.
+- Lý do: đơn giản hơn lưu event vào DB, đủ cho 1 instance. Nhiều instance → cần
+  Redis (adapter + stream) – ghi nhận, không làm.
+
+## D-104 – Refresh token có mutex ở frontend
+- Lựa chọn: nhiều request cùng nhận 401 chỉ kích hoạt **một** lần gọi `/auth/refresh`;
+  các request khác chờ cùng promise rồi thử lại.
+- Lý do: refresh token xoay vòng (D-009) – hai lần refresh song song sẽ khiến lần sau
+  dùng token đã bị thu hồi và bị đăng xuất nhầm.
+
+## D-105 – realtime-client thuần TypeScript, không phụ thuộc framework
+- Lựa chọn: package `@shoppulse/realtime-client` lo kết nối, reconnect, ack, batch, sync;
+  Admin bọc bằng Redux middleware, Customer bọc bằng Context.
+- Lý do: một lõi test được độc lập; chứng minh tách lớp hạ tầng khỏi lớp UI state.
+
+## D-106 – Admin: Redux middleware + listener thay vì onCacheEntryAdded
+- Bối cảnh: RTK Query cho phép mỗi endpoint tự mở socket trong `onCacheEntryAdded`.
+- Lựa chọn: một `socketMiddleware` giữ một kết nối chung, sự kiện được batch rồi
+  `createListenerMiddleware` vá cache bằng `api.util.updateQueryData`.
+- Lý do: cần một kết nối duy nhất, một nơi batch toàn cục, một nơi kiểm tra `version`;
+  `onCacheEntryAdded` gọn cho 1–2 endpoint nhưng khó điều phối khi nhiều cache cùng
+  nhận một sự kiện (một đơn nằm ở nhiều trang + chi tiết).
+
+## D-107 – Customer: Context tách theo tần suất thay đổi
+- Lựa chọn: Socket (không đổi) tách khỏi ConnectionStatus (đổi khi mạng chập chờn);
+  ChatState tách khỏi ChatDispatch; access token giữ trong ref, không nằm trong value;
+  dữ liệu đơn hàng nằm trong hook từng trang, không đưa vào Context.
+- Lý do: mọi consumer của một Context re-render khi value đổi; tách theo tần suất thay
+  đổi để mỗi component chỉ re-render vì dữ liệu nó thật sự dùng. App lớn hơn → chuyển
+  dữ liệu server sang TanStack Query/RTK Query thay vì nhồi thêm vào Context.
