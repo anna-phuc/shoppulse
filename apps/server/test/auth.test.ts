@@ -363,11 +363,12 @@ describe('POST /auth/logout', () => {
 
 // ---------- 8. Phân quyền ----------
 
-describe('GET /admin-only-ping', () => {
+// Route tạm /admin-only-ping của T03 đã xoá ở T04; kiểm tra phân quyền trên route admin thật.
+describe('phân quyền: GET /orders (chỉ admin)', () => {
   it('admin → 200', async () => {
     const body = loginBodyOf(await login(app, admin.email, admin.password));
     const res = await request(app)
-      .get('/admin-only-ping')
+      .get('/orders')
       .set('Authorization', `Bearer ${body.accessToken}`);
 
     expect(res.status).toBe(200);
@@ -376,7 +377,7 @@ describe('GET /admin-only-ping', () => {
   it('khách → 403 FORBIDDEN', async () => {
     const body = loginBodyOf(await login(app, customer.email, customer.password));
     const res = await request(app)
-      .get('/admin-only-ping')
+      .get('/orders')
       .set('Authorization', `Bearer ${body.accessToken}`);
 
     expect(res.status).toBe(403);
@@ -384,7 +385,7 @@ describe('GET /admin-only-ping', () => {
   });
 
   it('không token → 401', async () => {
-    const res = await request(app).get('/admin-only-ping');
+    const res = await request(app).get('/orders');
 
     expect(res.status).toBe(401);
   });
