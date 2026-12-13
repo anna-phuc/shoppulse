@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { copyFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { authUserSchema } from '@shoppulse/shared-types';
 import { vi } from 'vitest';
 
 import { createApp, type AppDeps } from '../src/app.js';
@@ -13,6 +14,8 @@ import type { Env } from '../src/config/env.js';
 import { createPrismaClient, type PrismaClient } from '../src/db/client.js';
 import { deleteSqliteFiles } from '../src/db/reset-guard.js';
 import type { Logger } from '../src/lib/logger.js';
+import { signAccessToken } from '../src/modules/auth/tokens.js';
+import type { Publisher } from '../src/realtime/publisher.js';
 import { TEMPLATE_DB, TEST_TMP_DIR } from './paths.js';
 
 export const TEST_JWT_SECRET = 'test-secret-chi-dung-cho-vitest-0123456789abcdef';
@@ -69,4 +72,46 @@ export function createTestApp(
     loginRateLimit: { limit: 1000, windowMs: 60_000 },
     ...overrides,
   });
+}
+
+// ---------- Token và publisher cho test REST (T04) ----------
+
+/** Access token của user có trong DB (ký trực tiếp, không qua /auth/login nên không đụng rate limit). */
+export async function tokenFor(prisma: PrismaClient, email: string): Promise<string> {
+  const user = await prisma.user.findUniqueOrThrow({ where: { email } });
+  return signAccessToken(
+    authUserSchema.parse({
+      id: user.id,
+      email: user.email,
+      role: user.role,
+      customerId: user.customerId,
+    }),
+    { secret: TEST_JWT_SECRET },
+  );
+}
+
+/** Token của một khách bất kỳ (khách seed không có tài khoản, chỉ khách demo có). */
+export function tokenForCustomer(customerId: string): Promise<string> {
+  return signAccessToken(
+    {
+      id: `test-user-${customerId}`,
+      email: 'khach-test@example.com',
+      role: 'customer',
+      customerId,
+    },
+    { secret: TEST_JWT_SECRET },
+  );
+}
+
+export type PublishedEvent = { event: string; rooms: string[]; payload: unknown };
+
+/** Publisher ghi lại mọi sự kiện để test kiểm tra service đã phát gì, tới room nào. */
+export function recordingPublisher() {
+  const events: PublishedEvent[] = [];
+  const publisher: Publisher = {
+    publish: (event, rooms, payload) => {
+      events.push({ event, rooms: [...rooms], payload });
+    },
+  };
+  return { publisher, events };
 }
