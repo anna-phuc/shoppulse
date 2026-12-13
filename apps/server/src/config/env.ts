@@ -1,0 +1,110 @@
+import { z } from 'zod';
+
+import { DEFAULT_DATABASE_URL } from '../db/sqlite-url.js';
+
+const DEV_DEFAULTS = {
+  PORT: '4000',
+  DATABASE_URL: DEFAULT_DATABASE_URL,
+  ALLOWED_ORIGINS: 'http://localhost:3000,http://localhost:3001',
+} as const;
+
+/** Chuỗi rỗng hoặc toàn khoảng trắng coi như chưa đặt. */
+const blankToUndefined = (value: unknown): unknown =>
+  typeof value === 'string' && value.trim() === '' ? undefined : value;
+
+const required = (message: string) => z.string({ error: message }).trim();
+
+/** Một origin hợp lệ: http(s)://host[:port], không có đường dẫn, query hay hash. */
+const originSchema = z
+  .string()
+  .trim()
+  .refine(
+    (value) => {
+      if (!URL.canParse(value)) return false;
+      const url = new URL(value);
+      return (
+        (url.protocol === 'http:' || url.protocol === 'https:') &&
+        url.pathname === '/' &&
+        url.search === '' &&
+        url.hash === ''
+      );
+    },
+    { error: (issue) => `"${String(issue.input)}" không phải origin dạng https://example.com` },
+  )
+  .transform((value) => new URL(value).origin);
+
+export const databaseUrlSchema = required('bắt buộc').startsWith('file:', {
+  error: 'phải có dạng file:<đường dẫn> (SQLite)',
+});
+
+const envSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production'], {
+    error: 'phải là development, test hoặc production',
+  }),
+  PORT: z.coerce
+    .number({ error: 'phải là số' })
+    .int({ error: 'phải là số nguyên' })
+    .min(1, { error: 'phải từ 1 đến 65535' })
+    .max(65535, { error: 'phải từ 1 đến 65535' }),
+  DATABASE_URL: databaseUrlSchema,
+  JWT_SECRET: required('bắt buộc, tạo bằng: openssl rand -base64 48').min(32, {
+    error: 'phải có ít nhất 32 ký tự',
+  }),
+  ALLOWED_ORIGINS: required('bắt buộc')
+    .transform((value) =>
+      value
+        .split(',')
+        .map((item) => item.trim())
+        .filter((item) => item !== ''),
+    )
+    .pipe(z.array(originSchema).min(1, { error: 'cần ít nhất một origin' })),
+});
+
+export type Env = z.output<typeof envSchema>;
+
+export type EnvSource = Readonly<Record<string, string | undefined>>;
+
+export type ParseEnvResult = { ok: true; env: Env } | { ok: false; errors: string[] };
+
+const ENV_KEYS = ['NODE_ENV', 'PORT', 'DATABASE_URL', 'JWT_SECRET', 'ALLOWED_ORIGINS'] as const;
+
+/**
+ * Đọc và kiểm tra biến môi trường. Hàm thuần: không đọc `process.env`, không thoát process.
+ * Giá trị mặc định chỉ áp dụng khi NODE_ENV khác production; production phải đặt đủ.
+ */
+export function parseEnv(source: EnvSource): ParseEnvResult {
+  const raw: Record<string, unknown> = {};
+  for (const key of ENV_KEYS) {
+    raw[key] = blankToUndefined(source[key]);
+  }
+  raw.NODE_ENV ??= 'development';
+
+  if (raw.NODE_ENV !== 'production') {
+    raw.PORT ??= DEV_DEFAULTS.PORT;
+    raw.DATABASE_URL ??= DEV_DEFAULTS.DATABASE_URL;
+    raw.ALLOWED_ORIGINS ??= DEV_DEFAULTS.ALLOWED_ORIGINS;
+  } else {
+    raw.PORT ??= DEV_DEFAULTS.PORT;
+  }
+
+  const result = envSchema.safeParse(raw);
+  if (result.success) {
+    return { ok: true, env: result.data };
+  }
+  return {
+    ok: false,
+    errors: result.error.issues.map((issue) => {
+      const key = issue.path.map(String).join('.');
+      return `${key}: ${issue.message}`;
+    }),
+  };
+}
+
+/** Thông báo lỗi in ra khi khởi động thất bại. */
+export function formatEnvErrors(errors: readonly string[]): string {
+  return [
+    'Cấu hình môi trường không hợp lệ:',
+    ...errors.map((line) => `  - ${line}`),
+    'Xem apps/server/.env.example để biết các biến cần đặt.',
+  ].join('\n');
+}
