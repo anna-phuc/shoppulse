@@ -24,3 +24,8 @@ export type LoginResponse = {
   accessToken: string;
   user: AuthUser;
 };
+
+/** Body của `GET /auth/me` (T03). */
+export type MeResponse = {
+  user: AuthUser;
+};
