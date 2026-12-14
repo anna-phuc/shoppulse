@@ -24,6 +24,7 @@ export type RealtimeOptions = {
   chatRateLimit?: RateLimitConfig;
   kpiThrottleMs?: number;
   kpiIntervalMs?: number;
+  presenceOfflineDelayMs?: number;
 };
 
 export type RealtimeDeps = {
@@ -57,7 +58,13 @@ export function attachRealtimeServer(
 
   const chatLimiter = createRateLimiter(options.chatRateLimit ?? LIMITS.CHAT_RATE_LIMIT, clock);
   const adminCount = (): number => io.of('/').adapter.rooms.get(ROOMS.admins)?.size ?? 0;
-  const presence = createPresence(io, publisher);
+  const presence = createPresence({
+    adminCount,
+    publisher,
+    ...(options.presenceOfflineDelayMs === undefined
+      ? {}
+      : { offlineDelayMs: options.presenceOfflineDelayMs }),
+  });
   const ticker = createKpiTicker({
     getSnapshot: () => services.kpi.getSnapshot(),
     emit: (snapshot) => {
@@ -125,6 +132,7 @@ export function attachRealtimeServer(
       new Promise<void>((resolve, reject) => {
         unsubscribe();
         ticker.stop();
+        presence.close();
         void io.close((error) => {
           if (error) reject(error);
           else resolve();

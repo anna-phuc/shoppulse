@@ -54,6 +54,8 @@ export async function startRealtime(
   const httpServer = createServer(parts.app);
   const realtime = parts.attachRealtime(httpServer, {
     kpiIntervalMs: 3_600_000,
+    // Hẹn giờ offline ngắn để test presence không phải chờ 3 giây thật; logic chờ có unit test.
+    presenceOfflineDelayMs: 50,
     ...options.realtime,
   });
   await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
