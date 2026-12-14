@@ -64,6 +64,7 @@ export function createPresence({
       if (!reportedOnline || offlineTimer) return;
       offlineTimer = setTimeout(() => {
         offlineTimer = null;
+        // Phòng thủ, không đổi hành vi vì kết nối lại luôn huỷ hẹn giờ.
         if (adminCount() === 0) broadcast(false);
       }, offlineDelayMs);
       offlineTimer.unref();
