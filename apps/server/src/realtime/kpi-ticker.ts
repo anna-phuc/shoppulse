@@ -13,6 +13,11 @@ export type KpiTickerOptions = {
   throttleMs?: number;
   /** Tick định kỳ (mặc định 30 giây). */
   intervalMs?: number;
+  /**
+   * Có ai nhận tick không (room `admins` có socket). Kiểm tra **trước khi** tính KPI để không
+   * tốn truy vấn khi không có admin; admin vừa kết nối đã nhận snapshot riêng nên không mất gì.
+   */
+  hasAudience?: () => boolean;
 };
 
 /**
@@ -26,6 +31,7 @@ export function createKpiTicker({
   logger,
   throttleMs = KPI_THROTTLE_MS,
   intervalMs = KPI_INTERVAL_MS,
+  hasAudience = () => true,
 }: KpiTickerOptions) {
   let cooldown: ReturnType<typeof setTimeout> | null = null;
   let pending = false;
@@ -46,6 +52,7 @@ export function createKpiTicker({
       cooldown = null;
       if (pending && !stopped) {
         pending = false;
+        if (!hasAudience()) return;
         void tick();
         startCooldown();
       }
@@ -59,6 +66,7 @@ export function createKpiTicker({
       pending = true;
       return;
     }
+    if (!hasAudience()) return;
     void tick();
     startCooldown();
   }

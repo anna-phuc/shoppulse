@@ -206,6 +206,35 @@ describe('kpi:tick khi admin kết nối', () => {
   });
 });
 
+describe('kpi:tick khi không có admin', () => {
+  it('không admin nào kết nối → đổi đơn không tính KPI; admin vào → tick bình thường', async () => {
+    const h = await start({ realtime: { kpiThrottleMs: 20 } });
+    const getSnapshot = vi.spyOn(h.services.kpi, 'getSnapshot');
+    const customerRow = await db.prisma.customer.findFirstOrThrow({ orderBy: { email: 'desc' } });
+    const changeOrder = async () => {
+      const order = await createOrder(db.prisma, customerRow.id);
+      await h.services.orders.updateStatus({
+        orderId: order.id,
+        to: 'confirmed',
+        version: 1,
+        actor: { kind: 'system', sender: 'admin' },
+      });
+    };
+    const customer = await h.connect(customerToken);
+
+    await changeOrder();
+    await barrier(customer);
+    expect(getSnapshot).not.toHaveBeenCalled();
+
+    const admin = await h.connect(adminToken);
+    await waitFor(admin, 'kpi:tick'); // snapshot lúc kết nối
+    const tick = waitForNew(admin, 'kpi:tick');
+    await changeOrder();
+    await tick;
+    expect(getSnapshot).toHaveBeenCalledTimes(2);
+  });
+});
+
 // ---------- 10. kpi:tick throttle ----------
 
 describe('kpi:tick throttle', () => {

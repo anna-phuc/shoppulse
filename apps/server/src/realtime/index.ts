@@ -56,6 +56,7 @@ export function attachRealtimeServer(
   publisher.bind(io);
 
   const chatLimiter = createRateLimiter(options.chatRateLimit ?? LIMITS.CHAT_RATE_LIMIT, clock);
+  const adminCount = (): number => io.of('/').adapter.rooms.get(ROOMS.admins)?.size ?? 0;
   const presence = createPresence(io, publisher);
   const ticker = createKpiTicker({
     getSnapshot: () => services.kpi.getSnapshot(),
@@ -63,6 +64,7 @@ export function attachRealtimeServer(
       publisher.emitEphemeral('kpi:tick', { rooms: [ROOMS.admins] }, snapshot);
     },
     logger,
+    hasAudience: () => adminCount() > 0,
     ...(options.kpiThrottleMs === undefined ? {} : { throttleMs: options.kpiThrottleMs }),
     ...(options.kpiIntervalMs === undefined ? {} : { intervalMs: options.kpiIntervalMs }),
   });

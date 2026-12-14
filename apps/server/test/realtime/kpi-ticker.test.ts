@@ -19,7 +19,9 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function setup(options: { throttleMs?: number; intervalMs?: number } = {}) {
+function setup(
+  options: { throttleMs?: number; intervalMs?: number; hasAudience?: () => boolean } = {},
+) {
   const emitted: number[] = [];
   const getSnapshot = vi.fn(() => Promise.resolve(snapshot));
   const ticker = createKpiTicker({
@@ -80,6 +82,40 @@ describe('KPI ticker', () => {
 
     expect(vi.getTimerCount()).toBe(0);
     expect(emitted).toHaveLength(0); // tick đầu bị chặn vì stop trước khi snapshot xong
+  });
+
+  it('không có admin → không tính KPI (getSnapshot không được gọi), kể cả tick định kỳ', async () => {
+    const { ticker, emitted, getSnapshot } = setup({ hasAudience: () => false });
+    ticker.start();
+
+    for (let i = 0; i < 5; i++) ticker.trigger();
+    await vi.advanceTimersByTimeAsync(90_000);
+
+    expect(getSnapshot).not.toHaveBeenCalled();
+    expect(emitted).toEqual([]);
+    ticker.stop();
+  });
+
+  it('có admin → tick bình thường; admin rời trong lúc chờ tick gộp → bỏ tick gộp', async () => {
+    let admins = 1;
+    const { ticker, emitted, getSnapshot } = setup({ hasAudience: () => admins > 0 });
+    const start = Date.now();
+
+    ticker.trigger();
+    ticker.trigger(); // gộp vào cuối giây
+    await vi.advanceTimersByTimeAsync(10);
+    expect(emitted.map((t) => t - start)).toEqual([0]);
+
+    admins = 0;
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(getSnapshot).toHaveBeenCalledOnce();
+
+    admins = 1;
+    ticker.trigger();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(getSnapshot).toHaveBeenCalledTimes(2);
+    expect(emitted).toHaveLength(2);
+    ticker.stop();
   });
 
   it('lỗi khi tính KPI chỉ được log, ticker vẫn chạy tiếp', async () => {
