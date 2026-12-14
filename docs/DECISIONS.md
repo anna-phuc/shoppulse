@@ -291,6 +291,18 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
   Sự kiện thừa đẩy `order:*` ra khỏi buffer sớm hơn, khiến client mất kết nối phải
   `resync` (tải lại qua REST) thường hơn. Không có thay đổi thì cũng không có gì để báo.
 
+## D-031 – `chat:typing` và `chat:read` tới cả room `admins`
+- Bối cảnh: SPEC chỉ ghi room `conversation:{id}` cho hai sự kiện này, nhưng admin không ở room
+  hội thoại nào (chỉ ở `admins`). Theo đúng câu chữ, admin không bao giờ thấy "Khách đang gõ…"
+  hay "Đã xem", trong khi T15 cần cả hai. SPEC thiếu room cho phía admin.
+- Lựa chọn: định tuyến theo người gửi, luôn trừ socket gửi:
+  `chat:typing` của khách → `conversation:{id}` + `admins`; của admin → chỉ `conversation:{id}`
+  (admin khác không cần biết đồng nghiệp đang gõ). `chat:read` → `conversation:{id}` + `admins`
+  (giống `chat:message`). Payload có `sender`/`reader` để client tự lọc.
+- Đổi so với T04: `chat.service.markRead` phát `chat:read` tới thêm `admins`; `expect` rooms
+  trong `chat.test.ts` đổi theo, đã duyệt khi review plan T05 (đổi hành vi có chủ đích, không sửa
+  test cho pass).
+
 ## D-101 – Service dùng chung cho REST và Socket.IO, publisher được inject
 - Bối cảnh: đổi trạng thái đơn và gửi chat có thể đến từ REST, Socket.IO hoặc simulator.
 - Lựa chọn: logic nghiệp vụ nằm trong service (`orders.service`, `chat.service`) nhận `prisma`

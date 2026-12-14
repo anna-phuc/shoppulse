@@ -299,7 +299,7 @@ describe('chat.service', () => {
     expect(events).toEqual([
       {
         event: 'chat:read',
-        rooms: [ROOMS.conversation(conversation.id)],
+        rooms: [ROOMS.conversation(conversation.id), ROOMS.admins],
         payload: {
           conversationId: conversation.id,
           reader: 'admin',
