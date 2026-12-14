@@ -304,6 +304,9 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
   với "seq cũ nhất − 1" của T05.
 - Bổ sung: admin vừa kết nối nhận ngay một `kpi:tick` riêng cho socket đó (snapshot hiện tại),
   không phải chờ tick kế tiếp; khách vừa kết nối nhận ngay `presence:admins` hiện tại.
+- KPI ticker kiểm tra room `admins` có socket **trước khi** tính KPI (cả tick sau thay đổi đơn,
+  tick gộp và tick định kỳ 30 giây). Không có admin thì không tốn truy vấn nào; không mất dữ liệu
+  vì admin vừa kết nối nhận snapshot riêng ở trên.
 
 ## D-028 – Hội thoại của khách nạp ở middleware; socket trả FORBIDDEN, REST giữ 404
 - Bước xác thực dựng `socket.data.user` từ claims, không truy vấn DB. Middleware thứ hai (chỉ với
@@ -322,17 +325,23 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
   trong room lâu. Timeout 10 giây (không ngắn hơn) để mạng di động chập chờn hoặc tab bị trình
   duyệt hãm timer không bị ngắt oan; client tự reconnect + `sync:since` nên ngắt oan cũng không
   mất dữ liệu.
+- Với presence, khách thấy admin offline chậm nhất khoảng 20 + 3 = 23 giây sau khi admin mất mạng
+  (cộng thời gian chờ chống nháy của D-034). Admin đóng tab hoặc F5 thì Socket.IO ngắt ngay, nên
+  chỉ còn 3 giây chờ.
 
 ## D-030 – Ngắt socket đúng lúc access token hết hạn
 - Bối cảnh: token chỉ được kiểm tra ở handshake; không có cơ chế này thì một socket mở từ lúc
   token còn hạn sẽ nhận sự kiện mãi, kể cả sau khi tài khoản bị khoá hoặc đăng xuất.
-- Lựa chọn: khi handshake, hẹn giờ `socket.disconnect(true)` tại `exp` của token (tính bằng clock
-  inject được); huỷ hẹn giờ khi socket ngắt trước đó để không còn timer treo. `verifyAccessToken`
-  giữ nguyên chữ ký, gọi lại `verifyAccessTokenWithExpiry` (trả thêm `expiresAt`).
-- Phía client (T09): lý do ngắt là `io server disconnect`, Socket.IO client không tự reconnect với
-  lý do này. realtime-client phải làm mới access token (`/auth/refresh`, có mutex D-104) rồi kết
-  nối lại với token mới, sau đó `sync:since` như mọi lần reconnect. Nên chủ động refresh trước
-  khi hết hạn để không bị ngắt.
+- Lựa chọn: middleware xác thực chỉ ghi `exp` của token vào `socket.data.tokenExpiresAt`. Hẹn giờ
+  `socket.disconnect(true)` tại thời điểm đó được đặt trong `io.on('connection')` (tính bằng clock
+  inject được) và huỷ khi socket ngắt trước đó. `verifyAccessToken` giữ nguyên chữ ký, gọi lại
+  `verifyAccessTokenWithExpiry` (trả thêm `expiresAt`).
+- Vì sao không đặt hẹn giờ ngay ở middleware xác thực: nếu middleware sau (nạp hội thoại, D-028)
+  lỗi, socket không bao giờ kết nối nên `disconnect` không bao giờ bắn; timer sẽ treo tới 15 phút
+  và giữ tham chiếu tới socket. Có test cho đúng trường hợp này.
+- Phía client (T09): lý do ngắt là `io server disconnect`, và Socket.IO client không tự kết nối
+  lại với lý do này (khác với rớt mạng). Hành vi realtime-client cần có và test số 10 đã ghi vào
+  `docs/tasks/T09.md` (mục "Yêu cầu (API công khai)" và "Test bắt buộc").
 
 ## D-031 – `chat:typing` và `chat:read` tới cả room `admins`
 - Bối cảnh: SPEC chỉ ghi room `conversation:{id}` cho hai sự kiện này, nhưng admin không ở room
@@ -364,6 +373,16 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
   `sync:since` trả được sự kiện do instance khác phát; presence đếm admin qua
   `io.fetchSockets()`/Redis thay vì adapter cục bộ; rate limit chat chuyển sang Redis. Sticky
   session vẫn cần nếu cho phép long-polling.
+
+## D-034 – Presence chờ 3 giây trước khi báo admin offline
+- Bối cảnh: admin F5 hoặc chuyển trang làm socket ngắt rồi nối lại trong khoảng 1 giây; phát ngay
+  `online: false` rồi `online: true` khiến khách thấy "Shop đang online" nháy tắt.
+- Lựa chọn (ở server, không đẩy sang UI T19): admin cuối cùng ngắt → hẹn giờ 3 giây. Có admin kết
+  nối lại trong lúc chờ → huỷ hẹn giờ và **không phát gì** (khách chưa từng thấy offline). Hết giờ
+  mà vẫn không có admin → phát `online: false`. `online: true` phát ngay khi từ 0 lên 1 admin mà
+  không có hẹn giờ offline đang chờ. `close()` dọn hẹn giờ.
+- Khách kết nối trong lúc chờ nhận trạng thái đã công bố (vẫn online), để mọi khách cùng thấy
+  một trạng thái. Thời gian phát hiện admin offline tối đa xem D-029.
 
 ## D-101 – Service dùng chung cho REST và Socket.IO, publisher được inject
 - Bối cảnh: đổi trạng thái đơn và gửi chat có thể đến từ REST, Socket.IO hoặc simulator.
