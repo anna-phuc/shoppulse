@@ -239,6 +239,9 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
 - Phát hiện khi kiểm thử: `contains` của Prisma trên SQLite **không** escape `%` và `_`
   (`q=%` trả cả 50 khách). Vì mã đơn và tên đã chuẩn hoá không bao giờ chứa hai ký tự
   này, `q` có `%`/`_` trả rỗng luôn (`hasLikeWildcard`), không đưa vào câu LIKE.
+  Kết quả rỗng là kết quả đúng, không phải giải pháp tạm; `$queryRaw … ESCAPE` chỉ thêm
+  SQL viết tay mà không đổi kết quả. Nếu sau này tìm cả trường có thể chứa `%`/`_`
+  (ví dụ email) thì mới chuyển sang `ESCAPE`.
 - Đánh đổi: mọi chỗ tạo/sửa tên khách phải ghi `nameSearch` (T06 simulator khi tạo
   khách). Không có index cho `contains '%x%'`; với vài nghìn khách vẫn đủ nhanh.
 
@@ -259,6 +262,10 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
   giữ trọn danh sách (không phải vá nhiều trang). Giới hạn 100 chặn response phình vô
   hạn; `truncated: true` để UI ghi "chỉ hiển thị 100 đơn gần nhất". Khi cần xem hết →
   thêm cursor `before` giống tin nhắn, không đổi hình dạng hiện tại.
+- Gửi tin trùng `(conversationId, clientId)` mà nội dung khác vẫn trả lại tin cũ: đó là
+  idempotency theo khoá, server không so nội dung. Quy ước: client sinh `clientId` mới
+  cho mỗi tin và không bao giờ dùng lại `clientId` cho nội dung khác (chỉ dùng lại khi
+  gửi lại chính tin đó).
 - Không có REST gửi/đọc tin: gửi và đánh dấu đã đọc chỉ qua Socket.IO (T05), đúng bảng
   endpoint của SPEC. Logic nằm trong `chat.service` và đã có unit test ở T04.
 
