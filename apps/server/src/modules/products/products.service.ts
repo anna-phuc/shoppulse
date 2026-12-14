@@ -48,6 +48,18 @@ export function createProductsService({ prisma }: { prisma: PrismaClient }) {
       return { items: sorted.map(toProduct) };
     },
 
+    /**
+     * Nạp lại kho lên `toStock` nếu đang thấp hơn (burst của simulator, T06). Một lệnh update có
+     * điều kiện nên không ghi đè khi kho đã đủ. Trả `true` nếu đã nạp.
+     */
+    async restock(id: string, toStock: number): Promise<boolean> {
+      const { count } = await prisma.product.updateMany({
+        where: { id, stock: { lt: toStock } },
+        data: { stock: toStock },
+      });
+      return count === 1;
+    },
+
     /** Chỉ sửa ngưỡng tồn kho (body đã qua updateProductSchema). */
     async updateThreshold(id: string, lowStockThreshold: number): Promise<Product> {
       const { count } = await prisma.product.updateMany({
