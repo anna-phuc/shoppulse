@@ -16,6 +16,8 @@ import { Server, type Socket } from 'socket.io';
 export type ServerSocketData = {
   user: AuthUser;
   conversationId: string | null;
+  /** `exp` của access token; hẹn giờ ngắt đặt ở `connection`, không ở middleware (D-030). */
+  tokenExpiresAt: Date;
 };
 
 export type TypedServer = Server<

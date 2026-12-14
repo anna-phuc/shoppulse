@@ -1,5 +1,5 @@
 import { LIMITS, type UpdateOrderStatusPayload } from '@shoppulse/shared-types';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { DEMO_ACCOUNTS } from '../../prisma/seed.js';
 import { signAccessToken } from '../../src/modules/auth/tokens.js';
@@ -102,6 +102,37 @@ describe('hết hạn token khi đang kết nối', () => {
 
     expect(reason).toBe('io server disconnect');
     expect(h.realtime.io.of('/').sockets.size).toBe(0);
+  });
+});
+
+describe('hẹn giờ hết hạn token chỉ đặt cho socket đã kết nối', () => {
+  it('nạp hội thoại lỗi → connect_error INTERNAL, không đặt hẹn giờ; kết nối được → đúng 1 hẹn giờ, huỷ khi ngắt', async () => {
+    const h = await start();
+    const TOKEN_TIMER_MIN_MS = 10 * 60_000; // access token sống 15 phút
+    const setSpy = vi.spyOn(globalThis, 'setTimeout');
+    const clearSpy = vi.spyOn(globalThis, 'clearTimeout');
+    const tokenTimers = () =>
+      setSpy.mock.results
+        .filter((_r, i) => Number(setSpy.mock.calls[i]?.[1] ?? 0) >= TOKEN_TIMER_MIN_MS)
+        .map((r) => r.value as unknown);
+    try {
+      const loader = vi
+        .spyOn(h.services.chat, 'getOrCreateForCustomer')
+        .mockRejectedValueOnce(new Error('db down'));
+      expect(await h.connectError(customerToken)).toBe('INTERNAL');
+      expect(tokenTimers()).toEqual([]);
+      loader.mockRestore();
+
+      const customer = await h.connect(customerToken);
+      expect(tokenTimers()).toHaveLength(1);
+      const disconnected = waitForDisconnect(customer);
+      h.realtime.io.in(customer.socket.id ?? '').disconnectSockets(true);
+      await disconnected;
+      expect(clearSpy.mock.calls.map((c) => c[0] as unknown)).toContain(tokenTimers()[0]);
+    } finally {
+      setSpy.mockRestore();
+      clearSpy.mockRestore();
+    }
   });
 });
 

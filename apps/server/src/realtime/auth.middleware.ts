@@ -3,7 +3,6 @@ import type { Logger } from '../lib/logger.js';
 import { verifyAccessTokenWithExpiry } from '../modules/auth/tokens.js';
 import type { ChatService } from '../modules/chat/chat.service.js';
 import type { TypedSocket } from './io.js';
-import { disconnectWhenTokenExpires } from './token-expiry.js';
 
 type Next = (error?: Error) => void;
 
@@ -24,7 +23,9 @@ export function createSocketAuth(options: { secret: string; clock: Clock }) {
       const { user, expiresAt } = await verifyAccessTokenWithExpiry(token, options);
       socket.data.user = user;
       socket.data.conversationId = null;
-      disconnectWhenTokenExpires(socket, expiresAt, options.clock());
+      // Chỉ ghi lại; hẹn giờ ngắt đặt khi `connection` chạy. Nếu middleware sau lỗi, socket
+      // không bao giờ kết nối, `disconnect` không bắn, nên timer đặt ở đây sẽ treo (D-030).
+      socket.data.tokenExpiresAt = expiresAt;
       next();
     } catch {
       next(new Error('UNAUTHORIZED'));

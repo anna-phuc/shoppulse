@@ -15,6 +15,7 @@ import { createKpiTicker } from './kpi-ticker.js';
 import { createPresence } from './presence.js';
 import type { RealtimePublisher } from './publisher.js';
 import { createRateLimiter, type RateLimitConfig } from './rate-limit.js';
+import { disconnectWhenTokenExpires } from './token-expiry.js';
 
 /** Tuỳ chọn khi gắn Socket.IO; test dùng giá trị nhỏ để không phải chờ lâu. */
 export type RealtimeOptions = {
@@ -81,7 +82,10 @@ export function attachRealtimeServer(
   });
 
   io.on('connection', (socket) => {
-    const { user, conversationId } = socket.data;
+    const { user, conversationId, tokenExpiresAt } = socket.data;
+    // Đặt ở đây (không ở middleware): chỉ socket đã kết nối thật mới có timer, và timer luôn
+    // được huỷ ở `disconnect`.
+    disconnectWhenTokenExpires(socket, tokenExpiresAt, clock());
     if (user.role === 'admin') {
       void socket.join(ROOMS.admins);
     } else {
