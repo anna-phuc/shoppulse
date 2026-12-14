@@ -73,6 +73,21 @@ describe('presence:admins chờ 3 giây trước khi báo offline', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('F5 rồi ngắt hẳn → offline tính đủ 3 giây từ lần ngắt cuối, không theo hẹn giờ cũ', () => {
+    const p = setup();
+    p.connect(admin('a1'));
+    p.disconnect(admin('a1'));
+    vi.advanceTimersByTime(1_000);
+    p.connect(admin('a1')); // F5
+    vi.advanceTimersByTime(1_000);
+    p.disconnect(admin('a1')); // ngắt hẳn ở giây thứ 2
+
+    vi.advanceTimersByTime(2_999);
+    expect(p.toCustomers()).toEqual([true]);
+    vi.advanceTimersByTime(1);
+    expect(p.toCustomers()).toEqual([true, false]);
+  });
+
   it('online: true phát ngay khi từ 0 lên 1 admin; admin thứ hai không phát lại', () => {
     const p = setup();
     p.connect(admin('a1'));

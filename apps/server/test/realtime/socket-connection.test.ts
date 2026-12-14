@@ -159,6 +159,35 @@ describe('presence:admins', () => {
     ]);
   });
 
+  it('admin F5 trong thời gian chờ → khách nhận 0 presence:admins từ lúc ngắt tới sau khi hết giờ chờ', async () => {
+    const OFFLINE_DELAY = 100;
+    const h = await start({ realtime: { presenceOfflineDelayMs: OFFLINE_DELAY } });
+    const customer = await h.connect(customerToken);
+    const admin = await h.connect(adminToken);
+    await waitFor(customer, 'presence:admins', (p) => p.online);
+    const before = customer.payloads('presence:admins').length;
+
+    // Chờ server xử lý xong `disconnect` (presence đã đặt hẹn giờ), không chỉ phía client.
+    const serverSide = h.realtime.io.sockets.sockets.get(admin.socket.id ?? '');
+    expect(serverSide).toBeDefined();
+    const serverGone = new Promise<void>((resolve) =>
+      serverSide?.once('disconnect', () => resolve()),
+    );
+    const disconnectedAt = Date.now();
+    admin.socket.disconnect();
+    await serverGone;
+    // F5 thật luôn có khoảng trống (trình duyệt tải lại trang); 20 ms vẫn nằm trong thời gian chờ.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await h.connect(adminToken);
+    expect(Date.now() - disconnectedAt).toBeLessThan(OFFLINE_DELAY); // còn trong thời gian chờ
+
+    // Chờ qua mốc hết giờ tính từ lúc ngắt (tổng thời gian chờ thật 170 ms), rồi barrier.
+    await new Promise((resolve) => setTimeout(resolve, OFFLINE_DELAY + 50));
+    await barrier(customer);
+
+    expect(customer.payloads('presence:admins').slice(before)).toEqual([]);
+  });
+
   it('admin thứ hai vào/ra không phát lại; chỉ khi admin cuối rời mới offline', async () => {
     const h = await start();
     const customer = await h.connect(customerToken);
