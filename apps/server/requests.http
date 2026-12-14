@@ -20,8 +20,8 @@ Content-Type: application/json
 @adminToken = {{adminLogin.response.body.accessToken}}
 @customerToken = {{customerLogin.response.body.accessToken}}
 
-### Danh sách đơn: lọc trạng thái, tìm tên không dấu, sort, phân trang
-GET {{baseUrl}}/orders?status=pending,confirmed&q=nguyen&sort=total:desc&page=1&pageSize=20
+### Danh sách đơn: lọc trạng thái, tìm tên không dấu ("trinh" khớp "Trịnh"), sort, phân trang
+GET {{baseUrl}}/orders?status=pending,confirmed,delivered&q=trinh&sort=total:desc&page=1&pageSize=20
 Authorization: Bearer {{adminToken}}
 
 ### Đơn theo khoảng ngày (giờ VN, gồm cả ngày `to`)
