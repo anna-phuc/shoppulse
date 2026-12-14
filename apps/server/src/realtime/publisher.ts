@@ -104,6 +104,9 @@ export function createSocketPublisher({
       case 'presence:admins':
         operator.emit(synced.event, synced.envelope);
         return;
+      case 'simulator:mode':
+        operator.emit(synced.event, synced.envelope);
+        return;
       default: {
         // Thêm sự kiện mới vào shared-types mà quên nhánh ở đây → lỗi biên dịch.
         const unhandled: never = synced;
