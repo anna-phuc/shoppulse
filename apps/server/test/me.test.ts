@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { DEMO_ACCOUNTS } from '../prisma/seed.js';
 import { ME_ORDERS_LIMIT } from '../src/modules/orders/orders.service.js';
+import { orderProfit } from '../src/modules/orders/order-profit.js';
 import { errorOf } from './http.js';
 import { bodyAs, conversationBody, meOrdersBody } from './schemas.js';
 import { createTestApp, createTestDb, tokenFor, tokenForCustomer } from './setup.js';
@@ -83,6 +84,7 @@ describe('GET /me/orders', () => {
           code: `SP${number}`,
           customerId: customer.id,
           total: product.price,
+          profit: orderProfit([{ price: product.price, cost: product.cost, qty: 1 }]),
           status: 'delivered',
           createdAt: new Date(base + i * 60_000),
           items: {

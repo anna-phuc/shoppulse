@@ -262,6 +262,21 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
 - Không có REST gửi/đọc tin: gửi và đánh dấu đã đọc chỉ qua Socket.IO (T05), đúng bảng
   endpoint của SPEC. Logic nằm trong `chat.service` và đã có unit test ở T04.
 
+## D-026 – Lưu `Order.profit` trên đơn; `markRead` không ghi/phát khi không có thay đổi
+- Bối cảnh: từ T05, `kpi:tick` gọi `kpi.service` tới 1 lần/giây; simulator `normal`
+  tạo khoảng 15.000 đơn/ngày. Cộng lợi nhuận bằng JS buộc mỗi tick tải mọi đơn trong
+  ngày kèm items (hàng chục nghìn dòng vào buổi tối).
+- Lựa chọn: thêm cột `Order.profit Int` (không default) = Σ (price − cost) × qty, tính
+  bằng `orderProfit()` lúc tạo đơn (seed, `createOrder` ở T06). KPI dùng một câu
+  `order.aggregate({ _sum: { total, profit }, _count })`, không `$queryRaw`. Migration
+  `order_profit` backfill đơn cũ từ `OrderItem`. `getSeries` giữ nguyên (chỉ chọn
+  `createdAt`, `total`, chỉ gọi khi tải trang).
+- Lý do denormalize: items là snapshot, không bao giờ đổi sau khi tạo đơn, nên giá trị
+  lưu sẵn không thể lệch khỏi items. Cột không có default để mọi chỗ tạo đơn quên truyền
+  `profit` sẽ lỗi biên dịch thay vì âm thầm ghi 0. Test seed kiểm tra `profit` khớp items.
+  Nếu sau này cho sửa items của đơn, chỗ sửa phải tính lại `profit` trong cùng transaction.
+- Fixture test tạo đơn trực tiếp bằng Prisma cũng gọi `orderProfit()`; `expect` không đổi.
+
 ## D-101 – Service dùng chung cho REST và Socket.IO, publisher được inject
 - Bối cảnh: đổi trạng thái đơn và gửi chat có thể đến từ REST, Socket.IO hoặc simulator.
 - Lựa chọn: logic nghiệp vụ nằm trong service (`orders.service`, `chat.service`) nhận `prisma`

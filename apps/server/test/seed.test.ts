@@ -174,6 +174,18 @@ describe('số lượng và quy tắc dữ liệu', () => {
     });
   });
 
+  it('profit lưu trên đơn = Σ (price − cost) × qty của items (D-026)', async () => {
+    const orders = await prisma.order.findMany({ include: { items: true } });
+
+    for (const order of orders) {
+      // Tính lại độc lập với orderProfit() để không kiểm tra hàm bằng chính nó.
+      let expected = 0;
+      for (const item of order.items) expected += (item.price - item.cost) * item.qty;
+      expect(order.profit).toBe(expected);
+    }
+    expect(orders.every((o) => o.profit > 0)).toBe(true); // seed: cost 55–75% giá nên luôn lãi
+  });
+
   it('dòng hàng lưu snapshot đúng tên/giá/cost của sản phẩm lúc đặt', async () => {
     const items = await prisma.orderItem.findMany({ include: { product: true } });
 

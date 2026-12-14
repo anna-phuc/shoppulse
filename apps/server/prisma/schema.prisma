@@ -84,6 +84,9 @@ model Order {
   customerId String
   customer   Customer    @relation(fields: [customerId], references: [id], onDelete: Cascade)
   total      Int
+  /// Σ (price − cost) × qty của items, tính lúc tạo đơn bằng orderProfit() (D-026).
+  /// Items không đổi sau khi tạo nên giá trị luôn đúng; KPI cộng dồn bằng aggregate.
+  profit     Int
   /// OrderStatus – kiểm tra bằng orderStatusSchema.
   status     String
   version    Int         @default(1)

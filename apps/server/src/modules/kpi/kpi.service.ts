@@ -28,25 +28,23 @@ export function createKpiService({
 }) {
   /**
    * Doanh thu, số đơn, AOV, lợi nhuận của các đơn tạo trong [from, to), bỏ qua đơn `cancelled`.
-   * Lợi nhuận = Σ (price − cost) × qty theo snapshot dòng hàng (D-004: số nguyên đồng).
+   * Một câu aggregate trên Order (dùng index createdAt), không tải từng đơn về JS: `kpi:tick`
+   * ở T05 gọi tới 1 lần/giây khi mỗi ngày có hàng chục nghìn đơn. Lợi nhuận lấy từ cột
+   * `Order.profit` đã tính lúc tạo đơn (D-026).
    */
   async function totals(from: Date, to: Date): Promise<Totals> {
-    const rows = await prisma.order.findMany({
+    const result = await prisma.order.aggregate({
       where: { createdAt: { gte: from, lt: to }, status: { not: 'cancelled' } },
-      select: { total: true, items: { select: { price: true, cost: true, qty: true } } },
+      _sum: { total: true, profit: true },
+      _count: true,
     });
-    const revenue = rows.reduce((sum, row) => sum + row.total, 0);
-    const estimatedProfit = rows.reduce(
-      (sum, row) =>
-        sum + row.items.reduce((acc, item) => acc + (item.price - item.cost) * item.qty, 0),
-      0,
-    );
-    const orders = rows.length;
+    const revenue = result._sum.total ?? 0;
+    const orders = result._count;
     return {
       revenue,
       orders,
       aov: orders === 0 ? 0 : Math.round(revenue / orders),
-      estimatedProfit,
+      estimatedProfit: result._sum.profit ?? 0,
     };
   }
 

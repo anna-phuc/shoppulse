@@ -23,6 +23,7 @@ import { createPrismaClient, type PrismaClient } from '../src/db/client.js';
 import { DEFAULT_DATABASE_URL, resolveSqliteUrl } from '../src/db/sqlite-url.js';
 import { normalizeSearch } from '../src/lib/search.js';
 import { hashPassword } from '../src/modules/auth/password.js';
+import { orderProfit } from '../src/modules/orders/order-profit.js';
 
 // ---------- Hằng số ----------
 
@@ -580,6 +581,7 @@ export async function seed(
             code: `SP${number}`,
             customerId: customerId(order.customerIndex),
             total,
+            profit: orderProfit(items),
             status,
             version,
             createdAt: order.createdAt,

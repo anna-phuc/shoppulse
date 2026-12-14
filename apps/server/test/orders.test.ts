@@ -7,6 +7,7 @@ import { systemActor, userActor } from '../src/lib/actor.js';
 import { normalizeSearch } from '../src/lib/search.js';
 import { DAY_MS, vnDateStart } from '../src/lib/time.js';
 import { createOrdersService } from '../src/modules/orders/orders.service.js';
+import { orderProfit } from '../src/modules/orders/order-profit.js';
 import { errorOf } from './http.js';
 import { bodyAs, bulkBody, orderBody, orderDetailBody, ordersPageBody } from './schemas.js';
 import { createTestApp, createTestDb, recordingPublisher, tokenFor } from './setup.js';
@@ -65,6 +66,7 @@ async function freshOrder(status: string) {
       code: `SP${number}`,
       customerId: customer.id,
       total: product.price,
+      profit: orderProfit([{ price: product.price, cost: product.cost, qty: 1 }]),
       status,
       version: VERSION_OF[status] ?? 1,
       items: {

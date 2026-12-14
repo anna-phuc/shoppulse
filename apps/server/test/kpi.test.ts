@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DEMO_ACCOUNTS } from '../prisma/seed.js';
 import { formatVnIso, startOfVnDay } from '../src/lib/time.js';
 import { percentChange } from '../src/modules/kpi/kpi.service.js';
+import { orderProfit } from '../src/modules/orders/order-profit.js';
 import { errorOf } from './http.js';
 import { bodyAs, kpiSeriesBody, kpiTodayBody } from './schemas.js';
 import { createTestApp, createTestDb, tokenFor } from './setup.js';
@@ -30,6 +31,7 @@ async function addOrder(createdAt: string, status: string, lines: Line[]) {
       code: `SP${nextNumber}`,
       customerId: customer.id,
       total: lines.reduce((sum, l) => sum + l.price * l.qty, 0),
+      profit: orderProfit(lines),
       status,
       createdAt: new Date(createdAt),
       updatedAt: new Date(createdAt),
@@ -137,6 +139,17 @@ describe('hàm hỗ trợ', () => {
     expect(percentChange(1, 3)).toBe(-66.7);
     expect(percentChange(5, 0)).toBeNull();
     expect(percentChange(-50, -100)).toBe(50);
+  });
+
+  it('orderProfit: cộng (price − cost) × qty từng dòng, bán lỗ ra âm, đơn rỗng = 0', () => {
+    expect(
+      orderProfit([
+        { price: 100_000, cost: 60_000, qty: 2 },
+        { price: 50_000, cost: 40_000, qty: 1 },
+      ]),
+    ).toBe(90_000);
+    expect(orderProfit([{ price: 300_000, cost: 330_000, qty: 1 }])).toBe(-30_000);
+    expect(orderProfit([])).toBe(0);
   });
 
   it('mốc ngày và định dạng giờ Việt Nam', () => {
