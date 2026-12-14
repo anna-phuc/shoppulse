@@ -119,6 +119,42 @@ describe('Simulator – burst', () => {
     await simulator.stop();
   });
 
+  it('timer luôn chạy trễ 1 ms → vẫn ~50 nhịp/giây (hẹn theo mốc tuyệt đối, trễ không cộng dồn)', async () => {
+    const manual = createManualClock(1);
+    const late = {
+      ...manual.clock,
+      setTimeout: (fn: () => void, ms: number) => manual.clock.setTimeout(fn, ms + 1),
+    };
+    const { scenarios, calls } = fakeScenarios();
+    const simulator = new Simulator({
+      scenarios,
+      publisher: { publish: () => undefined },
+      clock: late,
+      logger: silentLogger(),
+      initialMode: 'paused',
+    });
+    simulator.start();
+    simulator.setMode('burst');
+    await manual.advance(30_000, () => simulator.idle());
+
+    // Hẹn lại tương đối (20 ms + 1 ms trễ mỗi nhịp) chỉ được ~1.428 nhịp.
+    expect(calls.order + calls.status).toBeGreaterThanOrEqual(1_490);
+    await simulator.stop();
+  });
+
+  it('log mỗi giây có đủ 30 dòng, kể cả giây cuối khi burst kết thúc', async () => {
+    const { simulator, logger, runFor } = setup('paused');
+    simulator.start();
+    simulator.setMode('burst');
+    await runFor(31_000);
+
+    const lines = logger.info.mock.calls
+      .map(([line]) => line)
+      .filter((line) => line.startsWith('simulator burst:'));
+    expect(lines).toHaveLength(30);
+    await simulator.stop();
+  });
+
   it('lượt trước chưa xong → bỏ lượt (không dồn hàng đợi), log ghi số lượt bỏ', async () => {
     let release: () => void = () => undefined;
     const slow: Scenarios = {

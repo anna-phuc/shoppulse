@@ -22,6 +22,9 @@ export const SIMULATOR_TIMING = {
   },
 } as const;
 
+/** Trễ quá số nhịp này thì bắt nhịp lại thay vì chạy bù. */
+const MAX_TICK_LAG = 5;
+
 type TimerName = 'order' | 'status' | 'chat' | 'burstTick' | 'burstEnd' | 'burstLog';
 type Task = () => Promise<boolean>;
 
@@ -118,16 +121,26 @@ export class Simulator {
 
   private scheduleBurst(): void {
     const { tickMs, orderShare, logEveryMs } = SIMULATOR_TIMING.burst;
-    const endsAt = this.burstEndsAt ?? this.deps.clock.now();
+    const { clock } = this.deps;
+    const endsAt = this.burstEndsAt ?? clock.now();
     this.burstStats = { events: 0, skipped: 0 };
 
+    // Hẹn theo mốc tuyệt đối (bắt đầu + n × 20 ms) thay vì "20 ms sau nhịp trước", để độ trễ của
+    // timer không cộng dồn (hẹn lại tương đối chỉ đạt ~47 nhịp/giây khi chạy thật).
+    let nextTickAt = clock.now() + tickMs;
+    const armTick = () => {
+      // Trễ quá xa (máy bị treo): bắt nhịp lại từ bây giờ, không chạy bù hàng loạt.
+      if (nextTickAt < clock.now() - MAX_TICK_LAG * tickMs) nextTickAt = clock.now() + tickMs;
+      this.set('burstTick', Math.max(0, nextTickAt - clock.now()), tick);
+    };
     const tick = () => {
-      this.set('burstTick', tickMs, tick);
+      nextTickAt += tickMs;
+      armTick();
       if (this.running > 0) {
         this.burstStats.skipped++;
         return;
       }
-      const createsOrder = this.deps.clock.random() < orderShare;
+      const createsOrder = clock.random() < orderShare;
       this.enqueue(async () => {
         const happened = createsOrder
           ? await this.deps.scenarios.createOrder({ restock: true })
@@ -136,18 +149,23 @@ export class Simulator {
         return happened;
       });
     };
-    const log = () => {
-      this.set('burstLog', logEveryMs, log);
+    const flushLog = () => {
       const { events, skipped } = this.burstStats;
       this.deps.logger.info(
         `simulator burst: ${String(events)} sự kiện/giây${skipped > 0 ? `, bỏ ${String(skipped)} lượt vì lượt trước chưa xong` : ''}`,
       );
       this.burstStats = { events: 0, skipped: 0 };
     };
+    const log = () => {
+      this.set('burstLog', logEveryMs, log);
+      flushLog();
+    };
 
-    this.set('burstTick', tickMs, tick);
+    armTick();
     this.set('burstLog', logEveryMs, log);
-    this.set('burstEnd', Math.max(0, endsAt - this.deps.clock.now()), () => {
+    this.set('burstEnd', Math.max(0, endsAt - clock.now()), () => {
+      // Giây cuối: chờ lượt đang chạy xong rồi log, vì hẹn giờ log bị huỷ khi đổi chế độ.
+      void this.idle().then(flushLog);
       this.setMode('normal');
     });
   }
