@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { ORDER_STATUSES, orderStatusSchema } from '../order-status';
+import { orderGroupSchema } from '../order-groups';
 import { idSchema, messageTextSchema } from './entities';
 
 // ---------- Socket.IO: client → server ----------
@@ -114,3 +115,60 @@ export const ordersQuerySchema = z
     message: '`from` phải nhỏ hơn hoặc bằng `to`',
     path: ['to'],
   });
+
+// ---------- REST (T04) ----------
+
+/** Số đơn tối đa trong một lần `POST /orders/bulk-status`. */
+export const BULK_STATUS_MAX_ITEMS = 50;
+
+/** Body của `POST /orders/bulk-status`. Mỗi đơn kèm `version` client đang thấy. */
+export const bulkUpdateOrderStatusSchema = z.object({
+  items: z
+    .array(z.object({ id: idSchema, version: z.number().int().min(1) }))
+    .min(1)
+    .max(BULK_STATUS_MAX_ITEMS)
+    .refine((items) => new Set(items.map((item) => item.id)).size === items.length, {
+      message: 'Mỗi đơn chỉ xuất hiện một lần',
+    }),
+  to: orderStatusSchema,
+});
+
+/** `true` / `false` trên query string; rỗng hoặc không có → `undefined`. */
+const queryBoolean = z
+  .string()
+  .optional()
+  .transform(blankToUndefined)
+  .pipe(z.enum(['true', 'false']).optional())
+  .transform((value) => (value === undefined ? undefined : value === 'true'));
+
+/** Query `GET /products`. */
+export const productsQuerySchema = z.object({
+  lowStock: queryBoolean,
+});
+
+/** Body `PATCH /products/:id`: chỉ cho sửa ngưỡng tồn kho; key lạ bị từ chối. */
+export const updateProductSchema = z.strictObject({
+  lowStockThreshold: z.number().int().min(0).max(1000),
+});
+
+export const KPI_RANGES = ['24h'] as const;
+
+/** Query `GET /kpi/series`. */
+export const kpiSeriesQuerySchema = z.object({
+  range: z.string().optional().transform(blankToUndefined).pipe(z.enum(KPI_RANGES).default('24h')),
+});
+
+/** Số tin tối đa mỗi trang của `GET /conversations/:id/messages`. */
+export const MESSAGES_PAGE_MAX = 50;
+
+/** Query `GET /conversations/:id/messages`: phân trang ngược theo thời gian. */
+export const messagesQuerySchema = z.object({
+  /** id tin cũ nhất client đang có; trả các tin cũ hơn tin này. */
+  before: z.string().optional().transform(blankToUndefined).pipe(idSchema.optional()),
+  limit: queryInt({ min: 1, max: MESSAGES_PAGE_MAX, fallback: 30 }),
+});
+
+/** Query `GET /me/orders`. Không có `group` → mọi nhóm. */
+export const meOrdersQuerySchema = z.object({
+  group: z.string().optional().transform(blankToUndefined).pipe(orderGroupSchema.optional()),
+});

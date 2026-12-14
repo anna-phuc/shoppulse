@@ -214,6 +214,83 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
 - Lint type-aware ở server mở rộng sang `test/`, `prisma/`, `scripts/`. Test đọc body response
   qua schema Zod (`test/http.ts`) thay vì `res.body` kiểu `any`.
 
+## D-023 – Đổi trạng thái đơn bằng một lệnh update có điều kiện; actor có `system`
+- Bối cảnh: REST (T04), Socket.IO (T05) và simulator (T06) cùng đổi trạng thái đơn;
+  hai admin có thể bấm cùng lúc.
+- Lựa chọn: `orders.service.updateStatus` chạy **một** `updateMany where { id, version,
+  status ∈ các trạng thái được phép chuyển sang "to" }`. Ghi được 1 dòng → thành công
+  (version + 1, phát `order:updated`). Ghi 0 dòng → đọc lại đơn để trả đúng lỗi:
+  không có → 404; version khác → 409 `CONFLICT` kèm đơn hiện tại; còn lại → 422
+  `INVALID_TRANSITION`. Bulk gọi lại đúng hàm này cho từng đơn, tuần tự; đơn lỗi không
+  ảnh hưởng đơn khác. Actor = `user` (AuthUser) hoặc `system` (simulator, không có
+  token); service tự chặn khách đổi trạng thái (403) để socket không cần nhớ chặn lại.
+  `createServices()` tạo service một lần, REST và socket dùng chung (D-101).
+- Lý do: kiểu "đọc → kiểm tra → ghi" có khe hở giữa đọc và ghi: hai request cùng đọc
+  version 3, cùng thấy hợp lệ, cùng ghi → một thay đổi bị mất. Đưa điều kiện vào câu
+  `UPDATE ... WHERE` thì database tự đảm bảo chỉ một bên ghi được, không cần khoá.
+  Bước đọc lại chỉ chạy khi đã thất bại, nên không ảnh hưởng tính đúng.
+
+## D-024 – Tìm tên khách bằng cột `Customer.nameSearch`; chặn ký tự đại diện của LIKE
+- Bối cảnh: SPEC yêu cầu tìm tên "không phân biệt hoa thường, dấu". `LOWER()` của
+  SQLite chỉ xử lý ASCII; Prisma không hỗ trợ `mode: 'insensitive'` trên SQLite.
+- Lựa chọn: thêm cột `nameSearch` (tên đã bỏ dấu, `đ`→`d`, chữ thường, gộp khoảng
+  trắng, hàm `normalizeSearch`), migration `customer_name_search`, seed ghi kèm. `q`
+  được chuẩn hoá cùng cách rồi so `contains` trên `nameSearch` hoặc `code`.
+- Phát hiện khi kiểm thử: `contains` của Prisma trên SQLite **không** escape `%` và `_`
+  (`q=%` trả cả 50 khách). Vì mã đơn và tên đã chuẩn hoá không bao giờ chứa hai ký tự
+  này, `q` có `%`/`_` trả rỗng luôn (`hasLikeWildcard`), không đưa vào câu LIKE.
+  Kết quả rỗng là kết quả đúng, không phải giải pháp tạm; `$queryRaw … ESCAPE` chỉ thêm
+  SQL viết tay mà không đổi kết quả. Nếu sau này tìm cả trường có thể chứa `%`/`_`
+  (ví dụ email) thì mới chuyển sang `ESCAPE`.
+- Đánh đổi: mọi chỗ tạo/sửa tên khách phải ghi `nameSearch` (T06 simulator khi tạo
+  khách). Không có index cho `contains '%x%'`; với vài nghìn khách vẫn đủ nhanh.
+
+## D-025 – Hình dạng response REST của T04
+- `GET /orders`: `Paginated<OrderListItem>` (đơn + `customerName`), sort luôn kèm `id`
+  để phân trang ổn định. `GET /orders/:id`: đơn + `customer`; khách xem đơn người khác
+  nhận 404 giống hệt đơn không tồn tại (không lộ id hợp lệ).
+- KPI: chỉ tính đơn tạo trong khoảng, **bỏ đơn `cancelled`**; lợi nhuận = Σ (price − cost)
+  × qty theo snapshot. "Hôm nay" = 00:00 giờ VN → hiện tại; `deltaPct` so với 00:00 hôm
+  qua → cùng giờ hôm qua, làm tròn 1 chữ số, hôm qua bằng 0 → `null`. Series 24h = 24
+  điểm theo giờ VN, điểm cuối là giờ hiện tại, `hour` dạng `YYYY-MM-DDTHH:00:00+07:00`.
+- Tin nhắn: phân trang ngược theo cặp `(createdAt, id)` với `before` = id tin cũ nhất đã
+  có; `before` không thuộc hội thoại → 400. Dùng cả id để tin cùng thời điểm không bị
+  trùng hay sót giữa hai trang.
+- `GET /me/orders`: `{ items, truncated }`, mới nhất trước, tối đa **100** đơn mỗi nhóm.
+  Không phân trang vì: khách demo có vài chục đơn, Portal hiển thị theo tab nhóm trên
+  một màn hình, và realtime chèn/chuyển đơn giữa các tab đơn giản hơn nhiều khi client
+  giữ trọn danh sách (không phải vá nhiều trang). Giới hạn 100 chặn response phình vô
+  hạn; `truncated: true` để UI ghi "chỉ hiển thị 100 đơn gần nhất". Khi cần xem hết →
+  thêm cursor `before` giống tin nhắn, không đổi hình dạng hiện tại.
+- Gửi tin trùng `(conversationId, clientId)` mà nội dung khác vẫn trả lại tin cũ: đó là
+  idempotency theo khoá, server không so nội dung. Quy ước: client sinh `clientId` mới
+  cho mỗi tin và không bao giờ dùng lại `clientId` cho nội dung khác (chỉ dùng lại khi
+  gửi lại chính tin đó).
+- Không có REST gửi/đọc tin: gửi và đánh dấu đã đọc chỉ qua Socket.IO (T05), đúng bảng
+  endpoint của SPEC. Logic nằm trong `chat.service` và đã có unit test ở T04.
+
+## D-026 – Lưu `Order.profit` trên đơn; `markRead` không ghi/phát khi không có thay đổi
+- Bối cảnh: từ T05, `kpi:tick` gọi `kpi.service` tới 1 lần/giây; simulator `normal`
+  tạo khoảng 15.000 đơn/ngày. Cộng lợi nhuận bằng JS buộc mỗi tick tải mọi đơn trong
+  ngày kèm items (hàng chục nghìn dòng vào buổi tối).
+- Lựa chọn: thêm cột `Order.profit Int` (không default) = Σ (price − cost) × qty, tính
+  bằng `orderProfit()` lúc tạo đơn (seed, `createOrder` ở T06). KPI dùng một câu
+  `order.aggregate({ _sum: { total, profit }, _count })`, không `$queryRaw`. Migration
+  `order_profit` backfill đơn cũ từ `OrderItem`. `getSeries` giữ nguyên (chỉ chọn
+  `createdAt`, `total`, chỉ gọi khi tải trang).
+- Lý do denormalize: items là snapshot, không bao giờ đổi sau khi tạo đơn, nên giá trị
+  lưu sẵn không thể lệch khỏi items. Cột không có default để mọi chỗ tạo đơn quên truyền
+  `profit` sẽ lỗi biên dịch thay vì âm thầm ghi 0. Test seed kiểm tra `profit` khớp items.
+  Nếu sau này cho sửa items của đơn, chỗ sửa phải tính lại `profit` trong cùng transaction.
+- Fixture test tạo đơn trực tiếp bằng Prisma cũng gọi `orderProfit()`; `expect` không đổi.
+- `markRead`: T15 gửi `chat:read` mỗi lần mở hội thoại và mỗi tin mới khi đang mở, nên
+  phần lớn lời gọi không đổi gì. Bộ đếm unread chỉ được ghi khi còn > 0 (điều kiện nằm
+  trong `updateMany`); không có tin nào được đánh dấu và bộ đếm đã bằng 0 → không ghi,
+  **không phát** `chat:read`, vẫn trả `{ readAt, updated: 0 }`.
+- Lý do: từ T05 mỗi lần `publish` chiếm một chỗ trong ring buffer 1.000 sự kiện (D-103).
+  Sự kiện thừa đẩy `order:*` ra khỏi buffer sớm hơn, khiến client mất kết nối phải
+  `resync` (tải lại qua REST) thường hơn. Không có thay đổi thì cũng không có gì để báo.
+
 ## D-101 – Service dùng chung cho REST và Socket.IO, publisher được inject
 - Bối cảnh: đổi trạng thái đơn và gửi chat có thể đến từ REST, Socket.IO hoặc simulator.
 - Lựa chọn: logic nghiệp vụ nằm trong service (`orders.service`, `chat.service`) nhận `prisma`

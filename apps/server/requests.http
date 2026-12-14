@@ -1,0 +1,83 @@
+# Gọi thử REST API của ShopPulse bằng extension "REST Client" (VS Code) hoặc HTTP Client (JetBrains).
+# Chạy `pnpm db:reset` và `pnpm -F @shoppulse/server dev` trước. Tài khoản demo lấy từ seed.
+
+@baseUrl = http://localhost:4000
+
+### Đăng nhập admin
+# @name adminLogin
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{ "email": "admin@shoppulse.dev", "password": "Admin@12345" }
+
+### Đăng nhập khách demo
+# @name customerLogin
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{ "email": "khach@shoppulse.dev", "password": "Khach@12345" }
+
+@adminToken = {{adminLogin.response.body.accessToken}}
+@customerToken = {{customerLogin.response.body.accessToken}}
+
+### Danh sách đơn: lọc trạng thái, tìm tên không dấu ("trinh" khớp "Trịnh"), sort, phân trang
+GET {{baseUrl}}/orders?status=pending,confirmed,delivered&q=trinh&sort=total:desc&page=1&pageSize=20
+Authorization: Bearer {{adminToken}}
+
+### Đơn theo khoảng ngày (giờ VN, gồm cả ngày `to`)
+GET {{baseUrl}}/orders?from=2026-12-01&to=2026-12-13
+Authorization: Bearer {{adminToken}}
+
+### Chi tiết đơn (thay id)
+# @name orderDetail
+GET {{baseUrl}}/orders/REPLACE_ORDER_ID
+Authorization: Bearer {{adminToken}}
+
+### Đổi trạng thái (version phải khớp; sai → 409, chuyển sai → 422)
+PATCH {{baseUrl}}/orders/REPLACE_ORDER_ID/status
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "to": "confirmed", "version": 1 }
+
+### Đổi trạng thái hàng loạt (tối đa 50 đơn, kết quả theo từng đơn)
+POST {{baseUrl}}/orders/bulk-status
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "items": [{ "id": "REPLACE_ORDER_ID", "version": 1 }], "to": "confirmed" }
+
+### KPI hôm nay
+GET {{baseUrl}}/kpi/today
+Authorization: Bearer {{adminToken}}
+
+### Doanh thu theo giờ, 24 giờ gần nhất
+GET {{baseUrl}}/kpi/series?range=24h
+Authorization: Bearer {{adminToken}}
+
+### Sản phẩm sắp hết hàng
+GET {{baseUrl}}/products?lowStock=true
+Authorization: Bearer {{adminToken}}
+
+### Đổi ngưỡng tồn kho
+PATCH {{baseUrl}}/products/REPLACE_PRODUCT_ID
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "lowStockThreshold": 10 }
+
+### Danh sách hội thoại (admin)
+GET {{baseUrl}}/conversations
+Authorization: Bearer {{adminToken}}
+
+### Tin nhắn, phân trang ngược bằng `before`
+GET {{baseUrl}}/conversations/REPLACE_CONVERSATION_ID/messages?limit=30
+Authorization: Bearer {{adminToken}}
+
+### Đơn của khách theo nhóm
+GET {{baseUrl}}/me/orders?group=processing
+Authorization: Bearer {{customerToken}}
+
+### Hội thoại của khách (chưa có thì tạo)
+GET {{baseUrl}}/me/conversation
+Authorization: Bearer {{customerToken}}

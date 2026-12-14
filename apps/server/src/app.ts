@@ -9,9 +9,16 @@ import type { PrismaClient } from './db/client.js';
 import { systemClock, type Clock } from './lib/clock.js';
 import { HttpError, createErrorHandler, notFoundHandler } from './lib/errors.js';
 import { consoleLogger, type Logger } from './lib/logger.js';
-import { createRequireAuth, requireRole } from './modules/auth/auth.middleware.js';
+import { createRequireAuth } from './modules/auth/auth.middleware.js';
 import { createAuthRouter } from './modules/auth/auth.routes.js';
 import { createAuthService } from './modules/auth/auth.service.js';
+import { createChatRouter } from './modules/chat/chat.routes.js';
+import { createKpiRouter } from './modules/kpi/kpi.routes.js';
+import { createMeRouter } from './modules/me/me.routes.js';
+import { createOrdersRouter } from './modules/orders/orders.routes.js';
+import { createProductsRouter } from './modules/products/products.routes.js';
+import { noopPublisher, type Publisher } from './realtime/publisher.js';
+import { createServices } from './services.js';
 
 export type RateLimitOptions = { limit: number; windowMs: number };
 
@@ -23,6 +30,8 @@ export type AppDeps = {
   env: Env;
   clock?: Clock;
   logger?: Logger;
+  /** Mặc định noopPublisher (T04); T05 truyền publisher thật. */
+  publisher?: Publisher;
   /** Mỗi app có store riêng, nên test này không làm test khác bị 429. */
   loginRateLimit?: RateLimitOptions;
 };
@@ -33,6 +42,7 @@ export function createApp({
   clock = systemClock,
   logger = consoleLogger,
   loginRateLimit = DEFAULT_LOGIN_RATE_LIMIT,
+  publisher = noopPublisher,
 }: AppDeps): Express {
   const app = express();
   const isProduction = env.NODE_ENV === 'production';
@@ -79,10 +89,13 @@ export function createApp({
     }),
   );
 
-  // Route tạm để test phân quyền; xoá ở T04.
-  app.get('/admin-only-ping', requireAuth, requireRole('admin'), (_req, res) => {
-    res.status(200).json({ ok: true });
-  });
+  // REST nghiệp vụ (T04): mọi route cần access token; phân quyền theo vai trò trong từng router.
+  const services = createServices({ prisma, publisher, clock, logger });
+  app.use('/orders', requireAuth, createOrdersRouter(services.orders));
+  app.use('/products', requireAuth, createProductsRouter(services.products));
+  app.use('/kpi', requireAuth, createKpiRouter(services.kpi));
+  app.use('/conversations', requireAuth, createChatRouter(services.chat));
+  app.use('/me', requireAuth, createMeRouter(services));
 
   app.use(notFoundHandler);
   app.use(createErrorHandler(logger));

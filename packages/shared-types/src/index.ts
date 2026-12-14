@@ -29,9 +29,22 @@ export {
   roleSchema,
 } from './schemas/entities';
 
+// Nhóm trạng thái cho khách
+export { ORDER_GROUPS, ORDER_GROUP_STATUSES, orderGroupOf, orderGroupSchema } from './order-groups';
+export type { OrderGroup } from './order-groups';
+
 // Schema request
 export {
+  BULK_STATUS_MAX_ITEMS,
+  KPI_RANGES,
+  MESSAGES_PAGE_MAX,
   ORDER_SORTS,
+  bulkUpdateOrderStatusSchema,
+  kpiSeriesQuerySchema,
+  meOrdersQuerySchema,
+  messagesQuerySchema,
+  productsQuerySchema,
+  updateProductSchema,
   chatReadSchema,
   chatSendSchema,
   chatTypingSchema,
@@ -85,10 +98,31 @@ export type {
 
 // DTO REST
 export type {
+  BulkStatusResponse,
+  BulkStatusResult,
+  BulkUpdateOrderStatusBody,
+  ConversationListItem,
+  ConversationsResponse,
+  KpiDeltaPct,
+  KpiMetric,
+  KpiRange,
+  KpiSeriesPoint,
+  KpiSeriesResponse,
+  KpiToday,
   LoginResponse,
+  MeOrdersQueryInput,
+  MeOrdersResponse,
   MeResponse,
+  MessagePreview,
+  MessagesPage,
+  MessagesQueryInput,
+  OrderDetail,
+  OrderListItem,
   OrderSort,
   OrdersQuery,
   OrdersQueryInput,
   Paginated,
+  ProductsQueryInput,
+  ProductsResponse,
+  UpdateProductBody,
 } from './api';
