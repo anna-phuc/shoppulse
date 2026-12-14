@@ -211,7 +211,12 @@ export function createChatService({ prisma, publisher, clock = systemClock }: Ch
       }
     },
 
-    /** Đánh dấu đã đọc mọi tin của phía bên kia; đưa unread phía người đọc về 0. */
+    /**
+     * Đánh dấu đã đọc mọi tin của phía bên kia; đưa unread phía người đọc về 0.
+     * Client gửi `chat:read` mỗi lần mở hội thoại và mỗi tin mới khi đang mở (T15), nên phần
+     * lớn lời gọi không đổi gì: khi đó không ghi conversation và **không phát** `chat:read`,
+     * để sự kiện thừa không chiếm chỗ trong ring buffer của sync (D-026).
+     */
     async markRead(input: {
       conversationId: string;
       actor: Actor;
@@ -220,24 +225,30 @@ export function createChatService({ prisma, publisher, clock = systemClock }: Ch
       const reader = actorRole(input.actor);
       const now = clock();
 
-      const updated = await prisma.$transaction(async (tx) => {
-        const { count } = await tx.message.updateMany({
+      const { updated, changed } = await prisma.$transaction(async (tx) => {
+        const messages = await tx.message.updateMany({
           where: { conversationId: conversation.id, sender: otherSide(reader), readAt: null },
           data: { readAt: now },
         });
-        await tx.conversation.update({
-          where: { id: conversation.id },
+        // Chỉ ghi khi bộ đếm còn > 0: điều kiện nằm trong câu UPDATE, không cần đọc trước.
+        const counter = await tx.conversation.updateMany({
+          where:
+            reader === 'admin'
+              ? { id: conversation.id, unreadByAdmin: { gt: 0 } }
+              : { id: conversation.id, unreadByCustomer: { gt: 0 } },
           data: reader === 'admin' ? { unreadByAdmin: 0 } : { unreadByCustomer: 0 },
         });
-        return count;
+        return { updated: messages.count, changed: messages.count > 0 || counter.count > 0 };
       });
 
       const readAt = now.toISOString();
-      publisher.publish('chat:read', [ROOMS.conversation(conversation.id)], {
-        conversationId: conversation.id,
-        reader,
-        readAt,
-      });
+      if (changed) {
+        publisher.publish('chat:read', [ROOMS.conversation(conversation.id)], {
+          conversationId: conversation.id,
+          reader,
+          readAt,
+        });
+      }
       return { readAt, updated };
     },
   };

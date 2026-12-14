@@ -332,6 +332,53 @@ describe('chat.service', () => {
     expect(message.readAt?.toISOString()).toBe('2026-12-13T09:00:00.000Z');
   });
 
+  it('markRead lần hai (không còn gì để đánh dấu) → không ghi conversation, không phát chat:read', async () => {
+    const { service, events } = newService();
+    const customer = await customerWithoutConversation();
+    const conversation = await service.getOrCreateForCustomer(customer.id);
+    await service.createMessage({
+      conversationId: conversation.id,
+      text: '1',
+      clientId: '1',
+      actor: customerActor(customer.id),
+    });
+    await service.markRead({ conversationId: conversation.id, actor: adminActor });
+    const before = await db.prisma.conversation.findUniqueOrThrow({
+      where: { id: conversation.id },
+    });
+    events.length = 0;
+
+    const second = await service.markRead({ conversationId: conversation.id, actor: adminActor });
+
+    expect(second.updated).toBe(0);
+    expect(events).toEqual([]);
+    expect(
+      await db.prisma.conversation.findUniqueOrThrow({ where: { id: conversation.id } }),
+    ).toEqual(before);
+  });
+
+  it('không có tin mới nhưng bộ đếm unread còn lệch > 0 → vẫn đưa về 0 và phát chat:read', async () => {
+    const { service, events } = newService();
+    const customer = await customerWithoutConversation();
+    const conversation = await service.getOrCreateForCustomer(customer.id);
+    await db.prisma.conversation.update({
+      where: { id: conversation.id },
+      data: { unreadByCustomer: 2 },
+    });
+
+    const result = await service.markRead({
+      conversationId: conversation.id,
+      actor: customerActor(customer.id),
+    });
+
+    expect(result.updated).toBe(0);
+    expect(
+      (await db.prisma.conversation.findUniqueOrThrow({ where: { id: conversation.id } }))
+        .unreadByCustomer,
+    ).toBe(0);
+    expect(events.map((e) => e.event)).toEqual(['chat:read']);
+  });
+
   it('getOrCreateForCustomer gọi song song → chỉ một hội thoại', async () => {
     const { service } = newService();
     const customer = await customerWithoutConversation();

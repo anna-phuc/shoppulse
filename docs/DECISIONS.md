@@ -276,6 +276,13 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
   `profit` sẽ lỗi biên dịch thay vì âm thầm ghi 0. Test seed kiểm tra `profit` khớp items.
   Nếu sau này cho sửa items của đơn, chỗ sửa phải tính lại `profit` trong cùng transaction.
 - Fixture test tạo đơn trực tiếp bằng Prisma cũng gọi `orderProfit()`; `expect` không đổi.
+- `markRead`: T15 gửi `chat:read` mỗi lần mở hội thoại và mỗi tin mới khi đang mở, nên
+  phần lớn lời gọi không đổi gì. Bộ đếm unread chỉ được ghi khi còn > 0 (điều kiện nằm
+  trong `updateMany`); không có tin nào được đánh dấu và bộ đếm đã bằng 0 → không ghi,
+  **không phát** `chat:read`, vẫn trả `{ readAt, updated: 0 }`.
+- Lý do: từ T05 mỗi lần `publish` chiếm một chỗ trong ring buffer 1.000 sự kiện (D-103).
+  Sự kiện thừa đẩy `order:*` ra khỏi buffer sớm hơn, khiến client mất kết nối phải
+  `resync` (tải lại qua REST) thường hơn. Không có thay đổi thì cũng không có gì để báo.
 
 ## D-101 – Service dùng chung cho REST và Socket.IO, publisher được inject
 - Bối cảnh: đổi trạng thái đơn và gửi chat có thể đến từ REST, Socket.IO hoặc simulator.
