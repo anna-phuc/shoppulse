@@ -21,6 +21,8 @@ export const LIMITS = {
 /** Tên room Socket.IO. Dùng hàm để không ai tự ghép chuỗi sai định dạng. */
 export const ROOMS = {
   admins: 'admins',
+  /** Mọi socket khách hàng; nhận `presence:admins` (T05). */
+  customers: 'customers',
   customer: (customerId: string): string => `customer:${customerId}`,
   conversation: (conversationId: string): string => `conversation:${conversationId}`,
 } as const;
