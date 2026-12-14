@@ -11,7 +11,7 @@ import type {
   SyncedEvent,
 } from './events';
 import type { OrderStatus } from './order-status';
-import type { AuthUser, KpiSnapshot, Message, Order } from './types';
+import type { AuthUser, KpiSnapshot, Message, Order, SimulatorModeState } from './types';
 
 type EnvelopeOf<K extends keyof ServerToClientEvents> = Parameters<ServerToClientEvents[K]>[0];
 type AckOf<K extends keyof ClientToServerEvents> = Parameters<ClientToServerEvents[K]>[1];
@@ -24,6 +24,10 @@ describe('ServerToClientEvents', () => {
 
   it('payload của kpi:tick là KpiSnapshot', () => {
     expectTypeOf<EnvelopeOf<'kpi:tick'>['payload']>().toEqualTypeOf<KpiSnapshot>();
+  });
+
+  it('payload của simulator:mode là SimulatorModeState', () => {
+    expectTypeOf<EnvelopeOf<'simulator:mode'>['payload']>().toEqualTypeOf<SimulatorModeState>();
   });
 
   it('envelope không lặp tên sự kiện (D-006)', () => {

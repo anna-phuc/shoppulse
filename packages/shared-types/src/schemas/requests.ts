@@ -168,6 +168,18 @@ export const messagesQuerySchema = z.object({
   limit: queryInt({ min: 1, max: MESSAGES_PAGE_MAX, fallback: 30 }),
 });
 
+// ---------- Simulator (T06) ----------
+
+/** Chế độ của order simulator; `normal` là mặc định. */
+export const SIMULATOR_MODES = ['normal', 'burst', 'paused'] as const;
+
+export const simulatorModeSchema = z.enum(SIMULATOR_MODES);
+
+/** Body `POST /simulator/mode`; key lạ bị từ chối. */
+export const setSimulatorModeSchema = z.strictObject({
+  mode: simulatorModeSchema,
+});
+
 /** Query `GET /me/orders`. Không có `group` → mọi nhóm. */
 export const meOrdersQuerySchema = z.object({
   group: z.string().optional().transform(blankToUndefined).pipe(orderGroupSchema.optional()),

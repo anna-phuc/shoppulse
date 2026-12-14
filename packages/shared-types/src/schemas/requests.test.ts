@@ -7,6 +7,7 @@ import {
   chatTypingSchema,
   loginSchema,
   ordersQuerySchema,
+  setSimulatorModeSchema,
   syncSinceSchema,
   updateOrderStatusBodySchema,
   updateOrderStatusSchema,
@@ -209,5 +210,20 @@ describe('ordersQuerySchema', () => {
 
   it('bỏ qua key lạ', () => {
     expect(ordersQuerySchema.parse({ foo: 'bar' })).not.toHaveProperty('foo');
+  });
+});
+
+describe('setSimulatorModeSchema', () => {
+  it.each(['normal', 'burst', 'paused'])('nhận mode %s', (mode) => {
+    expect(setSimulatorModeSchema.parse({ mode })).toEqual({ mode });
+  });
+
+  it.each([
+    ['mode không tồn tại', { mode: 'fast' }],
+    ['thiếu mode', {}],
+    ['mode viết hoa', { mode: 'BURST' }],
+    ['key lạ', { mode: 'burst', durationMs: 1000 }],
+  ])('từ chối: %s', (_label, input) => {
+    expect(setSimulatorModeSchema.safeParse(input).success).toBe(false);
   });
 });
