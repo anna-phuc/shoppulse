@@ -4,9 +4,10 @@
  * thêm bản đã chuẩn hoá (`Customer.nameSearch`) và từ khoá cũng chuẩn hoá giống vậy.
  */
 export function normalizeSearch(value: string): string {
+  // NFD tách chữ có dấu thành chữ gốc + dấu kết hợp (U+0300–U+036F), rồi bỏ phần dấu.
   return value
     .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
+    .replace(/[\u0300-\u036f]/g, '')
     .replace(/[đĐ]/g, 'd')
     .toLowerCase()
     .replace(/\s+/g, ' ')
