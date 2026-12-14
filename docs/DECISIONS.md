@@ -291,6 +291,99 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
   Sự kiện thừa đẩy `order:*` ra khỏi buffer sớm hơn, khiến client mất kết nối phải
   `resync` (tải lại qua REST) thường hơn. Không có thay đổi thì cũng không có gì để báo.
 
+## D-027 – Sự kiện tức thời có seq nhưng không vào event log
+- Bối cảnh: `kpi:tick` (tới 1 lần/giây), `presence:admins` và `chat:typing` là trạng thái tức
+  thời: chỉ bản mới nhất có ý nghĩa. Lưu chúng vào ring buffer 1.000 sự kiện (D-103) thì riêng
+  `kpi:tick` đã đẩy `order:*` ra khỏi buffer sau khoảng 16 phút, khiến client mất mạng phải
+  resync thường hơn.
+- Lựa chọn: `emitEphemeral()` cấp `seq` mới (để client không bỏ nhầm là trùng) nhưng không
+  `append` vào log; `sync:since` không trả lại chúng. Kiểu `EphemeralEventName` chỉ gồm 3 sự kiện
+  này, nên `order:*`/`chat:message`/`chat:read` không thể vô tình đi đường tắt.
+- Hệ quả: seq trong buffer không còn liền nhau, nên điều kiện "đã lỡ sự kiện" là
+  `lastSeq < seq lớn nhất đã bị đẩy khỏi buffer`. Khi mọi seq đều được lưu, điều kiện này trùng
+  với "seq cũ nhất − 1" của T05.
+- Bổ sung: admin vừa kết nối nhận ngay một `kpi:tick` riêng cho socket đó (snapshot hiện tại),
+  không phải chờ tick kế tiếp; khách vừa kết nối nhận ngay `presence:admins` hiện tại.
+- KPI ticker kiểm tra room `admins` có socket **trước khi** tính KPI (cả tick sau thay đổi đơn,
+  tick gộp và tick định kỳ 30 giây). Không có admin thì không tốn truy vấn nào; không mất dữ liệu
+  vì admin vừa kết nối nhận snapshot riêng ở trên.
+
+## D-028 – Hội thoại của khách nạp ở middleware; socket trả FORBIDDEN, REST giữ 404
+- Bước xác thực dựng `socket.data.user` từ claims, không truy vấn DB. Middleware thứ hai (chỉ với
+  khách) gọi `chat.getOrCreateForCustomer` và lưu `socket.data.conversationId`, để khi
+  `connection` chạy thì room `conversation:{id}` và handler đã sẵn sàng, không có khoảng hở bị lỡ
+  sự kiện. Khách chưa có hội thoại thì được tạo luôn (idempotent).
+- Khách gửi `chat:send`/`chat:typing`/`chat:read` với `conversationId` khác của mình → `FORBIDDEN`
+  ngay ở handler, dù id có tồn tại hay không, nên không lộ id hợp lệ. REST
+  `GET /conversations/:id/messages` vẫn trả 404 (D-025) vì ở REST khách không có sẵn id của mình.
+- Kiểu `ServerSocketData` (có `conversationId`) khai báo ở server; `SocketData` của shared-types
+  không đổi vì client không thấy `socket.data`.
+
+## D-029 – pingInterval 10 giây, pingTimeout 10 giây
+- Server phát hiện kết nối chết sau tối đa 20 giây (mặc định Socket.IO là 25 + 20 = 45 giây).
+  Nhờ đó presence "Shop đang online" tắt kịp khi admin mất mạng, và socket chết không giữ chỗ
+  trong room lâu. Timeout 10 giây (không ngắn hơn) để mạng di động chập chờn hoặc tab bị trình
+  duyệt hãm timer không bị ngắt oan; client tự reconnect + `sync:since` nên ngắt oan cũng không
+  mất dữ liệu.
+- Với presence, khách thấy admin offline chậm nhất khoảng 20 + 3 = 23 giây sau khi admin mất mạng
+  (cộng thời gian chờ chống nháy của D-034). Admin đóng tab hoặc F5 thì Socket.IO ngắt ngay, nên
+  chỉ còn 3 giây chờ.
+
+## D-030 – Ngắt socket đúng lúc access token hết hạn
+- Bối cảnh: token chỉ được kiểm tra ở handshake; không có cơ chế này thì một socket mở từ lúc
+  token còn hạn sẽ nhận sự kiện mãi, kể cả sau khi tài khoản bị khoá hoặc đăng xuất.
+- Lựa chọn: middleware xác thực chỉ ghi `exp` của token vào `socket.data.tokenExpiresAt`. Hẹn giờ
+  `socket.disconnect(true)` tại thời điểm đó được đặt trong `io.on('connection')` (tính bằng clock
+  inject được) và huỷ khi socket ngắt trước đó. `verifyAccessToken` giữ nguyên chữ ký, gọi lại
+  `verifyAccessTokenWithExpiry` (trả thêm `expiresAt`).
+- Vì sao không đặt hẹn giờ ngay ở middleware xác thực: nếu middleware sau (nạp hội thoại, D-028)
+  lỗi, socket không bao giờ kết nối nên `disconnect` không bao giờ bắn; timer sẽ treo tới 15 phút
+  và giữ tham chiếu tới socket. Có test cho đúng trường hợp này.
+- Phía client (T09): lý do ngắt là `io server disconnect`, và Socket.IO client không tự kết nối
+  lại với lý do này (khác với rớt mạng). Hành vi realtime-client cần có và test số 10 đã ghi vào
+  `docs/tasks/T09.md` (mục "Yêu cầu (API công khai)" và "Test bắt buộc").
+
+## D-031 – `chat:typing` và `chat:read` tới cả room `admins`
+- Bối cảnh: SPEC chỉ ghi room `conversation:{id}` cho hai sự kiện này, nhưng admin không ở room
+  hội thoại nào (chỉ ở `admins`). Theo đúng câu chữ, admin không bao giờ thấy "Khách đang gõ…"
+  hay "Đã xem", trong khi T15 cần cả hai. SPEC thiếu room cho phía admin.
+- Lựa chọn: định tuyến theo người gửi, luôn trừ socket gửi:
+  `chat:typing` của khách → `conversation:{id}` + `admins`; của admin → chỉ `conversation:{id}`
+  (admin khác không cần biết đồng nghiệp đang gõ). `chat:read` → `conversation:{id}` + `admins`
+  (giống `chat:message`). Payload có `sender`/`reader` để client tự lọc.
+- Đổi so với T04: `chat.service.markRead` phát `chat:read` tới thêm `admins`; `expect` rooms
+  trong `chat.test.ts` đổi theo, đã duyệt khi review plan T05 (đổi hành vi có chủ đích, không sửa
+  test cho pass).
+
+## D-032 – `sync:since` chỉ trả sự kiện thuộc room socket đang ở
+- Mỗi bản ghi trong event log lưu danh sách room nhận. `sync:since` trả bản ghi có seq > lastSeq
+  **và** có ít nhất một room trùng với `socket.rooms` (room của socket ở thời điểm gọi).
+- Lý do: event log là chung cho cả server. Không lọc thì một khách gọi `sync:since { lastSeq: 0 }`
+  sẽ nhận đơn hàng, tên, tổng tiền của mọi khách khác và tin nhắn của mọi hội thoại: rò rỉ dữ
+  liệu nghiêm trọng, và "phát lại" vượt qua mọi kiểm tra quyền lúc phát. Lọc theo room bảo đảm
+  phát lại đúng bằng những gì socket đó đã được phép nhận lúc phát trực tiếp.
+
+## D-033 – Giới hạn của seq và một instance
+- `seq` khởi đầu = `Date.now()` lúc khởi động (D-103) chỉ chắc chắn lớn hơn mọi seq cũ nếu lần
+  chạy trước phát ít sự kiện hơn số mili-giây nó đã chạy. Với tải dự kiến (khoảng 15.000 đơn/ngày,
+  vài sự kiện mỗi đơn) luôn đúng; nếu sau này tải vượt 1 sự kiện/ms thì chuyển sang lưu seq cuối
+  vào DB khi tắt, hoặc ghép `(epoch khởi động, bộ đếm)`.
+- Nhiều instance (ngoài phạm vi): cần `@socket.io/redis-adapter` để emit tới room trên mọi
+  instance; event log chuyển sang Redis Stream (XADD có MAXLEN, seq lấy từ INCR chung) để
+  `sync:since` trả được sự kiện do instance khác phát; presence đếm admin qua
+  `io.fetchSockets()`/Redis thay vì adapter cục bộ; rate limit chat chuyển sang Redis. Sticky
+  session vẫn cần nếu cho phép long-polling.
+
+## D-034 – Presence chờ 3 giây trước khi báo admin offline
+- Bối cảnh: admin F5 hoặc chuyển trang làm socket ngắt rồi nối lại trong khoảng 1 giây; phát ngay
+  `online: false` rồi `online: true` khiến khách thấy "Shop đang online" nháy tắt.
+- Lựa chọn (ở server, không đẩy sang UI T19): admin cuối cùng ngắt → hẹn giờ 3 giây. Có admin kết
+  nối lại trong lúc chờ → huỷ hẹn giờ và **không phát gì** (khách chưa từng thấy offline). Hết giờ
+  mà vẫn không có admin → phát `online: false`. `online: true` phát ngay khi từ 0 lên 1 admin mà
+  không có hẹn giờ offline đang chờ. `close()` dọn hẹn giờ.
+- Khách kết nối trong lúc chờ nhận trạng thái đã công bố (vẫn online), để mọi khách cùng thấy
+  một trạng thái. Thời gian phát hiện admin offline tối đa xem D-029.
+
 ## D-101 – Service dùng chung cho REST và Socket.IO, publisher được inject
 - Bối cảnh: đổi trạng thái đơn và gửi chat có thể đến từ REST, Socket.IO hoặc simulator.
 - Lựa chọn: logic nghiệp vụ nằm trong service (`orders.service`, `chat.service`) nhận `prisma`

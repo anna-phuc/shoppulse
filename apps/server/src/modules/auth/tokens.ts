@@ -54,16 +54,26 @@ export async function signAccessToken(user: AuthUser, options: TokenOptions): Pr
 
 const claimsSchema = z.object({
   sub: z.string(),
+  exp: z.number().int(),
   email: z.unknown(),
   role: z.unknown(),
   customerId: z.unknown(),
 });
 
+export type VerifiedAccessToken = {
+  user: AuthUser;
+  /** Thời điểm hết hạn (claim `exp`); Socket.IO hẹn giờ ngắt kết nối tại đây (T05). */
+  expiresAt: Date;
+};
+
 /**
- * Kiểm tra access token và trả `AuthUser`. Dùng chung cho REST (requireAuth)
- * và handshake Socket.IO (T05). Mọi lỗi đều thành `InvalidTokenError`.
+ * Kiểm tra access token, trả `AuthUser` kèm thời điểm hết hạn. Mọi lỗi đều thành
+ * `InvalidTokenError`. Handshake Socket.IO dùng hàm này để biết khi nào phải ngắt socket.
  */
-export async function verifyAccessToken(token: string, options: TokenOptions): Promise<AuthUser> {
+export async function verifyAccessTokenWithExpiry(
+  token: string,
+  options: TokenOptions,
+): Promise<VerifiedAccessToken> {
   try {
     const { payload } = await jwtVerify(token, keyFor(options.secret), {
       algorithms: [ALG],
@@ -73,15 +83,24 @@ export async function verifyAccessToken(token: string, options: TokenOptions): P
       requiredClaims: ['sub', 'exp', 'iat'],
     });
     const claims = claimsSchema.parse(payload);
-    return authUserSchema.parse({
+    const user = authUserSchema.parse({
       id: claims.sub,
       email: claims.email,
       role: claims.role,
       customerId: claims.customerId,
     });
+    return { user, expiresAt: new Date(claims.exp * 1000) };
   } catch (error) {
     throw new InvalidTokenError(undefined, { cause: error });
   }
+}
+
+/**
+ * Kiểm tra access token và trả `AuthUser`. Dùng cho REST (requireAuth).
+ * Mọi lỗi đều thành `InvalidTokenError`.
+ */
+export async function verifyAccessToken(token: string, options: TokenOptions): Promise<AuthUser> {
+  return (await verifyAccessTokenWithExpiry(token, options)).user;
 }
 
 /** Refresh token: 32 byte ngẫu nhiên, base64url. Chỉ nằm trong cookie, không lưu DB. */

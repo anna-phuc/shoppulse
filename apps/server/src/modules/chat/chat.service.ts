@@ -243,7 +243,8 @@ export function createChatService({ prisma, publisher, clock = systemClock }: Ch
 
       const readAt = now.toISOString();
       if (changed) {
-        publisher.publish('chat:read', [ROOMS.conversation(conversation.id)], {
+        // Cả room admins: admin không ở room hội thoại nhưng cần hiện "Đã xem" (D-031).
+        publisher.publish('chat:read', [ROOMS.conversation(conversation.id), ROOMS.admins], {
           conversationId: conversation.id,
           reader,
           readAt,

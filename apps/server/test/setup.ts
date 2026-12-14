@@ -65,6 +65,14 @@ export function createTestApp(
   prisma: PrismaClient,
   overrides: Partial<Omit<AppDeps, 'prisma'>> = {},
 ) {
+  return createTestAppParts(prisma, overrides).app;
+}
+
+/** Như createTestApp nhưng trả đủ app, services, event log và hàm gắn Socket.IO. */
+export function createTestAppParts(
+  prisma: PrismaClient,
+  overrides: Partial<Omit<AppDeps, 'prisma'>> = {},
+) {
   return createApp({
     prisma,
     env: testEnv(),

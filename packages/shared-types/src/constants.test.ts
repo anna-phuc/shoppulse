@@ -5,6 +5,7 @@ import { LIMITS, ROOMS } from './constants';
 describe('ROOMS', () => {
   it('tạo đúng tên room', () => {
     expect(ROOMS.admins).toBe('admins');
+    expect(ROOMS.customers).toBe('customers');
     expect(ROOMS.customer('cus_1')).toBe('customer:cus_1');
     expect(ROOMS.conversation('conv_1')).toBe('conversation:conv_1');
   });
