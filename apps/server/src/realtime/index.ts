@@ -1,0 +1,121 @@
+import type { Server as HttpServer } from 'node:http';
+
+import { LIMITS, ROOMS } from '@shoppulse/shared-types';
+
+import type { Clock } from '../lib/clock.js';
+import type { Logger } from '../lib/logger.js';
+import type { Services } from '../services.js';
+import { createCustomerConversationLoader, createSocketAuth } from './auth.middleware.js';
+import type { EventLog } from './event-log.js';
+import { registerChatHandlers } from './handlers/chat.js';
+import { registerOrderHandlers } from './handlers/orders.js';
+import { registerSyncHandlers } from './handlers/sync.js';
+import { createIo, type TypedServer } from './io.js';
+import { createKpiTicker } from './kpi-ticker.js';
+import { createPresence } from './presence.js';
+import type { RealtimePublisher } from './publisher.js';
+import { createRateLimiter, type RateLimitConfig } from './rate-limit.js';
+
+/** Tuỳ chọn khi gắn Socket.IO; test dùng giá trị nhỏ để không phải chờ lâu. */
+export type RealtimeOptions = {
+  pingInterval?: number;
+  pingTimeout?: number;
+  chatRateLimit?: RateLimitConfig;
+  kpiThrottleMs?: number;
+  kpiIntervalMs?: number;
+};
+
+export type RealtimeDeps = {
+  services: Services;
+  publisher: RealtimePublisher;
+  eventLog: EventLog;
+  allowedOrigins: readonly string[];
+  jwtSecret: string;
+  clock: Clock;
+  logger: Logger;
+};
+
+export type RealtimeServer = {
+  io: TypedServer;
+  /** Đóng mọi kết nối, timer và HTTP server bên dưới. */
+  close(): Promise<void>;
+};
+
+export function attachRealtimeServer(
+  httpServer: HttpServer,
+  deps: RealtimeDeps,
+  options: RealtimeOptions = {},
+): RealtimeServer {
+  const { services, publisher, eventLog, clock, logger } = deps;
+  const io = createIo(httpServer, {
+    allowedOrigins: deps.allowedOrigins,
+    ...(options.pingInterval === undefined ? {} : { pingInterval: options.pingInterval }),
+    ...(options.pingTimeout === undefined ? {} : { pingTimeout: options.pingTimeout }),
+  });
+  publisher.bind(io);
+
+  const chatLimiter = createRateLimiter(options.chatRateLimit ?? LIMITS.CHAT_RATE_LIMIT, clock);
+  const presence = createPresence(io, publisher);
+  const ticker = createKpiTicker({
+    getSnapshot: () => services.kpi.getSnapshot(),
+    emit: (snapshot) => {
+      publisher.emitEphemeral('kpi:tick', { rooms: [ROOMS.admins] }, snapshot);
+    },
+    logger,
+    ...(options.kpiThrottleMs === undefined ? {} : { throttleMs: options.kpiThrottleMs }),
+    ...(options.kpiIntervalMs === undefined ? {} : { intervalMs: options.kpiIntervalMs }),
+  });
+  const unsubscribe = publisher.onPublish((event) => {
+    if (event === 'order:created' || event === 'order:updated') ticker.trigger();
+  });
+  ticker.start();
+
+  io.use(createSocketAuth({ secret: deps.jwtSecret, clock }));
+  io.use(createCustomerConversationLoader(services.chat, logger));
+
+  io.on('connection', (socket) => {
+    const { user, conversationId } = socket.data;
+    if (user.role === 'admin') {
+      void socket.join(ROOMS.admins);
+    } else {
+      void socket.join([ROOMS.customer(user.customerId), ROOMS.customers]);
+      if (conversationId) void socket.join(ROOMS.conversation(conversationId));
+    }
+
+    registerOrderHandlers(socket, { orders: services.orders, logger });
+    registerChatHandlers(socket, { chat: services.chat, publisher, chatLimiter, logger });
+    registerSyncHandlers(socket, { eventLog, logger });
+
+    presence.onConnect(socket);
+    if (user.role === 'admin') {
+      // Admin vừa kết nối nhận ngay KPI hiện tại, không phải chờ tick kế tiếp.
+      services.kpi
+        .getSnapshot()
+        .then((snapshot) => {
+          if (socket.connected)
+            publisher.emitEphemeral('kpi:tick', { rooms: [socket.id] }, snapshot);
+        })
+        .catch((error: unknown) => {
+          logger.error('socket: không tính được KPI cho admin mới kết nối', error);
+        });
+    }
+
+    socket.on('disconnect', () => {
+      chatLimiter.forget(socket.id);
+      presence.onDisconnect(socket);
+    });
+  });
+
+  return {
+    io,
+    close: () =>
+      new Promise<void>((resolve, reject) => {
+        unsubscribe();
+        ticker.stop();
+        void io.close((error) => {
+          if (error) reject(error);
+          else resolve();
+        });
+      }),
+  };
+}
