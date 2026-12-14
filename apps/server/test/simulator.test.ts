@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { Scenarios } from '../src/simulator/scenarios.js';
 import { nextSimulatedStatus } from '../src/simulator/scenarios.js';
-import { seededRandom } from '../src/simulator/clock.js';
+import { realSimulatorClock, seededRandom } from '../src/simulator/clock.js';
 import { SIMULATOR_TIMING, Simulator } from '../src/simulator/simulator.js';
 import { recordingPublisher, silentLogger } from './setup.js';
 import { createManualClock } from './simulator/manual-clock.js';
@@ -209,6 +209,45 @@ describe('Simulator – paused, stop, setMode', () => {
     const before = calls.order + calls.status;
     await runFor(60_000);
     expect(calls.order + calls.status).toBe(before);
+  });
+
+  it('đồng hồ thật: sau stop(), mọi setTimeout simulator đã tạo đều đã chạy hoặc đã bị huỷ', async () => {
+    const created = new Set<unknown>();
+    const done = new Set<unknown>();
+    const realSet = globalThis.setTimeout;
+    const setSpy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((
+      fn: () => void,
+      ms?: number,
+    ) => {
+      const handle: unknown = realSet(() => {
+        done.add(handle);
+        fn();
+      }, ms);
+      created.add(handle);
+      return handle;
+    }) as typeof setTimeout);
+    const clearSpy = vi.spyOn(globalThis, 'clearTimeout');
+    try {
+      const { scenarios } = fakeScenarios();
+      const simulator = new Simulator({
+        scenarios,
+        publisher: { publish: () => undefined },
+        clock: realSimulatorClock,
+        logger: silentLogger(),
+        initialMode: 'burst',
+      });
+      simulator.setMode('burst');
+      simulator.start();
+      // Chờ có thật một ack: vài nhịp burst đã chạy (đợi sự kiện, không đợi thời gian cố định).
+      await vi.waitFor(() => expect(done.size).toBeGreaterThan(2), { interval: 5, timeout: 1_000 });
+      await simulator.stop();
+
+      for (const call of clearSpy.mock.calls) done.add(call[0]);
+      expect([...created].filter((handle) => !done.has(handle))).toEqual([]);
+    } finally {
+      setSpy.mockRestore();
+      clearSpy.mockRestore();
+    }
   });
 
   it('setMode cùng chế độ (không phải burst) → không làm gì, không phát', () => {

@@ -179,6 +179,33 @@ describe('paused', () => {
   });
 });
 
+// ---------- Ưu tiên đơn cũ ----------
+
+describe('đổi trạng thái ưu tiên đơn cũ', () => {
+  const w = world('oldest', 8);
+  afterAll(() => w.db.cleanup());
+
+  it('mỗi lượt chỉ chọn trong 10 đơn chưa kết thúc cũ nhất, đi tiếp đúng một bước', async () => {
+    for (let i = 0; i < 30; i++) {
+      const oldest = await w.db.prisma.order.findMany({
+        where: { status: { in: ['pending', 'confirmed', 'packing', 'shipping'] } },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        take: 10,
+        select: { id: true, status: true },
+      });
+      w.events.length = 0;
+      expect(await w.scenarios.advanceStatus()).toBe(true);
+
+      const [updated] = w.events.map((e) => e.payload as Order);
+      const before = oldest.find((o) => o.id === updated?.id);
+      expect(before).toBeDefined();
+      expect(
+        canTransition(orderStatusSchema.parse(before?.status), updated?.status ?? 'pending'),
+      ).toBe(true);
+    }
+  });
+});
+
 // ---------- Tin nhắn khách giả ----------
 
 describe('tin nhắn khách giả', () => {

@@ -199,6 +199,53 @@ describe('createOrder', () => {
   });
 });
 
+describe('createOrder – trùng số đơn', () => {
+  it('lần đầu đọc phải số đơn cũ (như bị request khác chen) → trùng unique → thử lại và thành công', async () => {
+    const customer = await someCustomer();
+    const product = await productWith(30, 0, 11);
+    const { _max } = await db.prisma.order.aggregate({ _max: { number: true } });
+    const ordersBefore = await db.prisma.order.count();
+
+    // Lần thử đầu: aggregate trong transaction trả max − 1, nên number mới trùng với đơn đã có.
+    const original = db.prisma.$transaction.bind(db.prisma) as (
+      fn: (tx: Prisma.TransactionClient) => Promise<unknown>,
+    ) => Promise<unknown>;
+    const staleMax = (tx: Prisma.TransactionClient): Prisma.TransactionClient =>
+      new Proxy(tx, {
+        get(target, prop, receiver) {
+          if (prop !== 'order') return Reflect.get(target, prop, receiver) as unknown;
+          return new Proxy(target.order, {
+            get(order, key, orderReceiver) {
+              if (key === 'aggregate') {
+                return () => Promise.resolve({ _max: { number: (_max.number ?? 1) - 1 } });
+              }
+              return Reflect.get(order, key, orderReceiver) as unknown;
+            },
+          });
+        },
+      });
+    const spy = vi
+      .spyOn(db.prisma, '$transaction')
+      .mockImplementationOnce((fn: (tx: Prisma.TransactionClient) => Promise<unknown>) =>
+        original((tx) => fn(staleMax(tx))),
+      );
+
+    try {
+      const { order } = await orders.createOrder({
+        customerId: customer.id,
+        items: [{ productId: product.id, qty: 2 }],
+      });
+      expect(order.code).toBe(`SP${String((_max.number ?? 0) + 1)}`);
+      expect(spy).toHaveBeenCalledTimes(2); // trước mockRestore(), vì restore xoá số lần gọi
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await db.prisma.order.count()).toBe(ordersBefore + 1);
+    expect(await stockOf(product.id)).toBe(28); // lần thử lỗi đã rollback, chỉ trừ một lần
+    expect(events.filter((e) => e.event === 'order:created')).toHaveLength(1);
+  });
+});
+
 describe('inventory:low', () => {
   it('chỉ phát khi vượt qua ngưỡng (trước ≥ ngưỡng, sau < ngưỡng); lần sau không phát lại', async () => {
     const customer = await someCustomer();
