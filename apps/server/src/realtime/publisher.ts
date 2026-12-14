@@ -73,23 +73,56 @@ export function createSocketPublisher({
     return { seq: eventLog.nextSeq(), ts: clock().toISOString(), payload };
   }
 
-  function emit(rooms: readonly string[], exceptSocketId: string | undefined, synced: SyncedEvent) {
-    if (!io || rooms.length === 0) return;
-    const target = exceptSocketId ? io.to([...rooms]).except(exceptSocketId) : io.to([...rooms]);
-    // emit nhận (tên, payload) khớp nhau nhờ SyncedEvent là union có phân biệt theo `event`.
-    target.emit(synced.event, synced.envelope as never);
+  function emit(target: EphemeralTarget, synced: SyncedEvent): void {
+    if (!io || target.rooms.length === 0) return;
+    const operator = target.exceptSocketId
+      ? io.to([...target.rooms]).except(target.exceptSocketId)
+      : io.to([...target.rooms]);
+    // Thu hẹp union theo tên sự kiện để emit có kiểu chính xác, không cần ép kiểu.
+    switch (synced.event) {
+      case 'order:created':
+        operator.emit(synced.event, synced.envelope);
+        return;
+      case 'order:updated':
+        operator.emit(synced.event, synced.envelope);
+        return;
+      case 'kpi:tick':
+        operator.emit(synced.event, synced.envelope);
+        return;
+      case 'inventory:low':
+        operator.emit(synced.event, synced.envelope);
+        return;
+      case 'chat:message':
+        operator.emit(synced.event, synced.envelope);
+        return;
+      case 'chat:typing':
+        operator.emit(synced.event, synced.envelope);
+        return;
+      case 'chat:read':
+        operator.emit(synced.event, synced.envelope);
+        return;
+      case 'presence:admins':
+        operator.emit(synced.event, synced.envelope);
+        return;
+      default: {
+        // Thêm sự kiện mới vào shared-types mà quên nhánh ở đây → lỗi biên dịch.
+        const unhandled: never = synced;
+        throw new Error(`Sự kiện chưa được hỗ trợ: ${JSON.stringify(unhandled)}`);
+      }
+    }
   }
 
   return {
     publish(event, rooms, payload) {
-      const synced = toSynced(event, envelopeOf(payload));
-      eventLog.append({ seq: synced.envelope.seq, rooms: [...rooms], synced });
-      emit(rooms, undefined, synced);
+      const envelope = envelopeOf(payload);
+      const synced = toSynced(event, envelope);
+      eventLog.append({ seq: envelope.seq, rooms: [...rooms], synced });
+      emit({ rooms }, synced);
       for (const listener of listeners) listener(event);
     },
 
     emitEphemeral(event, target, payload) {
-      emit(target.rooms, target.exceptSocketId, toSynced(event, envelopeOf(payload)));
+      emit(target, toSynced(event, envelopeOf(payload)));
     },
 
     bind(server) {
