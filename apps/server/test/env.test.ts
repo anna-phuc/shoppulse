@@ -24,6 +24,7 @@ describe('parseEnv', () => {
         DATABASE_URL: 'file:./dev.db',
         JWT_SECRET: SECRET,
         ALLOWED_ORIGINS: ['http://localhost:3000', 'http://localhost:3001'],
+        SIMULATOR_MODE: 'normal',
       },
     });
   });
@@ -45,8 +46,27 @@ describe('parseEnv', () => {
         DATABASE_URL: 'file:/var/data/shoppulse.db',
         JWT_SECRET: SECRET,
         ALLOWED_ORIGINS: ['https://shoppulse-admin.vercel.app', 'https://shoppulse.vercel.app'],
+        SIMULATOR_MODE: 'normal',
       },
     });
+  });
+
+  it('SIMULATOR_MODE: nhận normal/burst/paused; giá trị khác → lỗi nêu tên biến', () => {
+    const modeOf = (source: Record<string, string>) => {
+      const result = parseEnv({ JWT_SECRET: SECRET, ...source });
+      return result.ok ? result.env.SIMULATOR_MODE : null;
+    };
+    expect(modeOf({ SIMULATOR_MODE: 'burst' })).toBe('burst');
+    expect(modeOf({ SIMULATOR_MODE: 'paused' })).toBe('paused');
+    expect(modeOf({ SIMULATOR_MODE: '  ' })).toBe('normal');
+    expect(errorsOf({ JWT_SECRET: SECRET, SIMULATOR_MODE: 'fast' })).toEqual([
+      'SIMULATOR_MODE: phải là normal, burst hoặc paused',
+    ]);
+  });
+
+  it('NODE_ENV=test luôn paused, kể cả khi SIMULATOR_MODE được đặt', () => {
+    const result = parseEnv({ NODE_ENV: 'test', JWT_SECRET: SECRET, SIMULATOR_MODE: 'burst' });
+    expect(result.ok && result.env.SIMULATOR_MODE).toBe('paused');
   });
 
   it('thiếu JWT_SECRET → lỗi nêu tên biến', () => {

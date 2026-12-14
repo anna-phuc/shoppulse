@@ -52,6 +52,7 @@ export function testEnv(overrides: Partial<Env> = {}): Env {
     DATABASE_URL: 'file:./test/.tmp/unused.db',
     JWT_SECRET: TEST_JWT_SECRET,
     ALLOWED_ORIGINS: ['http://localhost:3000', ALLOWED_ORIGIN],
+    SIMULATOR_MODE: 'paused',
     ...overrides,
   };
 }

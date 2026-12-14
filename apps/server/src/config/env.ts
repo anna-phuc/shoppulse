@@ -1,3 +1,4 @@
+import { SIMULATOR_MODES } from '@shoppulse/shared-types';
 import { z } from 'zod';
 
 import { DEFAULT_DATABASE_URL } from '../db/sqlite-url.js';
@@ -58,6 +59,8 @@ const envSchema = z.object({
         .filter((item) => item !== ''),
     )
     .pipe(z.array(originSchema).min(1, { error: 'cần ít nhất một origin' })),
+  /** Chế độ simulator lúc khởi động (T06); NODE_ENV=test luôn `paused`. */
+  SIMULATOR_MODE: z.enum(SIMULATOR_MODES, { error: 'phải là normal, burst hoặc paused' }),
 });
 
 export type Env = z.output<typeof envSchema>;
@@ -66,7 +69,14 @@ export type EnvSource = Readonly<Record<string, string | undefined>>;
 
 export type ParseEnvResult = { ok: true; env: Env } | { ok: false; errors: string[] };
 
-const ENV_KEYS = ['NODE_ENV', 'PORT', 'DATABASE_URL', 'JWT_SECRET', 'ALLOWED_ORIGINS'] as const;
+const ENV_KEYS = [
+  'NODE_ENV',
+  'PORT',
+  'DATABASE_URL',
+  'JWT_SECRET',
+  'ALLOWED_ORIGINS',
+  'SIMULATOR_MODE',
+] as const;
 
 /**
  * Đọc và kiểm tra biến môi trường. Hàm thuần: không đọc `process.env`, không thoát process.
@@ -86,6 +96,8 @@ export function parseEnv(source: EnvSource): ParseEnvResult {
   } else {
     raw.PORT ??= DEV_DEFAULTS.PORT;
   }
+  // Test không bao giờ chạy simulator, kể cả khi máy dev có đặt SIMULATOR_MODE.
+  raw.SIMULATOR_MODE = raw.NODE_ENV === 'test' ? 'paused' : (raw.SIMULATOR_MODE ?? 'normal');
 
   const result = envSchema.safeParse(raw);
   if (result.success) {
