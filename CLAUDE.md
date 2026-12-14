@@ -23,6 +23,9 @@ Task hiện tại: docs/tasks/<ID>.md.
 - Feature-based folder như SPEC mục "Cấu trúc thư mục".
 - Khi không chắc API của thư viện ở phiên bản đang cài, đọc docs chính thức
   hoặc type trong node_modules; không đoán theo phiên bản cũ.
+- Test tích hợp realtime chờ sự kiện phía server (hoặc ack), không dựa vào
+  thời gian phía client; chỉ dùng thời gian cố định khi đó là một phần của
+  kịch bản và ghi comment giải thích.
 
 ## Quy trình mỗi task
 1. Đọc docs/tasks/<ID>.md và các mục SPEC được nêu.
