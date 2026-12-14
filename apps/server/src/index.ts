@@ -1,3 +1,5 @@
+import { createServer } from 'node:http';
+
 import { formatEnvErrors, parseEnv } from './config/env.js';
 import { serverRootFrom } from './config/paths.js';
 import { createPrismaClient } from './db/client.js';
@@ -15,15 +17,25 @@ const { env } = parsed;
 const serverRoot = serverRootFrom(import.meta.dirname);
 const prisma = createPrismaClient(resolveSqliteUrl(env.DATABASE_URL, serverRoot));
 
-const server = createApp({ prisma, env }).listen(env.PORT, () => {
-  console.log(`ShopPulse server listening on http://localhost:${env.PORT}`);
+const { app, attachRealtime } = createApp({ prisma, env });
+const server = createServer(app);
+const realtime = attachRealtime(server);
+
+server.listen(env.PORT, () => {
+  console.log(`ShopPulse server listening on http://localhost:${env.PORT} (REST + Socket.IO)`);
 });
 
 function shutdown(signal: string): void {
   console.log(`Nhận ${signal}, đang tắt server…`);
-  server.close(() => {
-    void prisma.$disconnect().finally(() => process.exit(0));
-  });
+  // io.close() ngắt mọi socket, dừng timer realtime và đóng HTTP server.
+  realtime
+    .close()
+    .catch((error: unknown) => {
+      console.error('Lỗi khi đóng server', error);
+    })
+    .finally(() => {
+      void prisma.$disconnect().finally(() => process.exit(0));
+    });
 }
 
 process.once('SIGINT', () => shutdown('SIGINT'));

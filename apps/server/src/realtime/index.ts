@@ -70,8 +70,15 @@ export function attachRealtimeServer(
   });
   ticker.start();
 
-  io.use(createSocketAuth({ secret: deps.jwtSecret, clock }));
-  io.use(createCustomerConversationLoader(services.chat, logger));
+  // Middleware async: Socket.IO chỉ chờ `next`, nên bọc để promise không bị bỏ lơ.
+  const authenticate = createSocketAuth({ secret: deps.jwtSecret, clock });
+  const loadConversation = createCustomerConversationLoader(services.chat, logger);
+  io.use((socket, next) => {
+    void authenticate(socket, next);
+  });
+  io.use((socket, next) => {
+    void loadConversation(socket, next);
+  });
 
   io.on('connection', (socket) => {
     const { user, conversationId } = socket.data;

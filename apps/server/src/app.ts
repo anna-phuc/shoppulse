@@ -1,3 +1,6 @@
+import type { Server as HttpServer } from 'node:http';
+
+import { LIMITS } from '@shoppulse/shared-types';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express, { type Express } from 'express';
@@ -17,8 +20,14 @@ import { createKpiRouter } from './modules/kpi/kpi.routes.js';
 import { createMeRouter } from './modules/me/me.routes.js';
 import { createOrdersRouter } from './modules/orders/orders.routes.js';
 import { createProductsRouter } from './modules/products/products.routes.js';
-import { noopPublisher, type Publisher } from './realtime/publisher.js';
-import { createServices } from './services.js';
+import { createEventLog, type EventLog } from './realtime/event-log.js';
+import {
+  attachRealtimeServer,
+  type RealtimeOptions,
+  type RealtimeServer,
+} from './realtime/index.js';
+import { createSocketPublisher, type Publisher } from './realtime/publisher.js';
+import { createServices, type Services } from './services.js';
 
 export type RateLimitOptions = { limit: number; windowMs: number };
 
@@ -30,10 +39,23 @@ export type AppDeps = {
   env: Env;
   clock?: Clock;
   logger?: Logger;
-  /** Mặc định noopPublisher (T04); T05 truyền publisher thật. */
+  /**
+   * Publisher phụ nhận cùng mọi sự kiện service phát, song song với publisher Socket.IO.
+   * Test REST dùng để ghi lại sự kiện mà không cần socket.
+   */
   publisher?: Publisher;
+  /** Event log của `sync:since`: kích thước buffer và seq khởi đầu (mặc định `clock()` lúc tạo app). */
+  realtime?: { bufferSize?: number; startSeq?: number };
   /** Mỗi app có store riêng, nên test này không làm test khác bị 429. */
   loginRateLimit?: RateLimitOptions;
+};
+
+export type CreatedApp = {
+  app: Express;
+  services: Services;
+  eventLog: EventLog;
+  /** Gắn Socket.IO vào HTTP server; REST và socket dùng chung services và publisher. */
+  attachRealtime: (httpServer: HttpServer, options?: RealtimeOptions) => RealtimeServer;
 };
 
 export function createApp({
@@ -42,8 +64,9 @@ export function createApp({
   clock = systemClock,
   logger = consoleLogger,
   loginRateLimit = DEFAULT_LOGIN_RATE_LIMIT,
-  publisher = noopPublisher,
-}: AppDeps): Express {
+  publisher,
+  realtime = {},
+}: AppDeps): CreatedApp {
   const app = express();
   const isProduction = env.NODE_ENV === 'production';
   const allowedOrigins = env.ALLOWED_ORIGINS;
@@ -90,7 +113,21 @@ export function createApp({
   );
 
   // REST nghiệp vụ (T04): mọi route cần access token; phân quyền theo vai trò trong từng router.
-  const services = createServices({ prisma, publisher, clock, logger });
+  // Seq khởi đầu = thời điểm khởi động, để sau khi restart seq mới luôn lớn hơn seq cũ (D-103).
+  const eventLog = createEventLog({
+    capacity: realtime.bufferSize ?? LIMITS.SEQ_BUFFER_SIZE,
+    startSeq: realtime.startSeq ?? clock().getTime(),
+  });
+  const socketPublisher = createSocketPublisher({ eventLog, clock });
+  const servicesPublisher: Publisher = publisher
+    ? {
+        publish: (event, rooms, payload) => {
+          socketPublisher.publish(event, rooms, payload);
+          publisher.publish(event, rooms, payload);
+        },
+      }
+    : socketPublisher;
+  const services = createServices({ prisma, publisher: servicesPublisher, clock, logger });
   app.use('/orders', requireAuth, createOrdersRouter(services.orders));
   app.use('/products', requireAuth, createProductsRouter(services.products));
   app.use('/kpi', requireAuth, createKpiRouter(services.kpi));
@@ -100,5 +137,23 @@ export function createApp({
   app.use(notFoundHandler);
   app.use(createErrorHandler(logger));
 
-  return app;
+  return {
+    app,
+    services,
+    eventLog,
+    attachRealtime: (httpServer, options) =>
+      attachRealtimeServer(
+        httpServer,
+        {
+          services,
+          publisher: socketPublisher,
+          eventLog,
+          allowedOrigins,
+          jwtSecret: env.JWT_SECRET,
+          clock,
+          logger,
+        },
+        options,
+      ),
+  };
 }
