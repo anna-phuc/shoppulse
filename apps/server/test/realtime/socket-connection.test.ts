@@ -173,6 +173,7 @@ describe('presence:admins', () => {
 
     const setSpy = vi.spyOn(globalThis, 'setTimeout');
     const clearSpy = vi.spyOn(globalThis, 'clearTimeout');
+    // Nhận ra hẹn giờ offline qua setTimeout toàn cục với đúng OFFLINE_DELAY; nếu presence chuyển sang đồng hồ inject thì cập nhật test theo.
     const offlineTimers = () =>
       setSpy.mock.results
         .filter((_r, i) => setSpy.mock.calls[i]?.[1] === OFFLINE_DELAY)
