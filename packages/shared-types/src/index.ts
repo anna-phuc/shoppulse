@@ -58,6 +58,9 @@ export {
   updateOrderStatusSchema,
 } from './schemas/requests';
 
+// Schema response (client kiểm tra lúc chạy)
+export { apiErrorBodySchema, loginResponseSchema } from './schemas/responses';
+
 // Type
 export type {
   AuthUser,
