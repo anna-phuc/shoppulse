@@ -159,32 +159,46 @@ describe('presence:admins', () => {
     ]);
   });
 
-  it('admin F5 trong thời gian chờ → khách nhận 0 presence:admins từ lúc ngắt tới sau khi hết giờ chờ', async () => {
-    const OFFLINE_DELAY = 100;
+  it('admin F5 trong thời gian chờ → server huỷ hẹn giờ offline, khách không nhận presence:admins nào', async () => {
+    // Thời gian chờ dài hơn hẳn timeout của test, nên lần kết nối lại luôn nằm trong thời gian chờ
+    // dù máy tải nặng tới đâu. Không đo thời gian phía client: chứng minh bằng việc hẹn giờ offline
+    // đã bị huỷ. Logic thời gian (đúng 3 giây, tính từ lần ngắt cuối) có unit test với fake timers
+    // trong presence.test.ts; test này kiểm tra phần nối dây qua socket thật.
+    const OFFLINE_DELAY = 60_000;
     const h = await start({ realtime: { presenceOfflineDelayMs: OFFLINE_DELAY } });
     const customer = await h.connect(customerToken);
     const admin = await h.connect(adminToken);
     await waitFor(customer, 'presence:admins', (p) => p.online);
     const before = customer.payloads('presence:admins').length;
 
-    // Chờ server xử lý xong `disconnect` (presence đã đặt hẹn giờ), không chỉ phía client.
-    const serverSide = h.realtime.io.sockets.sockets.get(admin.socket.id ?? '');
-    expect(serverSide).toBeDefined();
-    const serverGone = new Promise<void>((resolve) =>
-      serverSide?.once('disconnect', () => resolve()),
-    );
-    const disconnectedAt = Date.now();
-    admin.socket.disconnect();
-    await serverGone;
-    // F5 thật luôn có khoảng trống (trình duyệt tải lại trang); 20 ms vẫn nằm trong thời gian chờ.
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    await h.connect(adminToken);
-    expect(Date.now() - disconnectedAt).toBeLessThan(OFFLINE_DELAY); // còn trong thời gian chờ
+    const setSpy = vi.spyOn(globalThis, 'setTimeout');
+    const clearSpy = vi.spyOn(globalThis, 'clearTimeout');
+    // Nhận ra hẹn giờ offline qua setTimeout toàn cục với đúng OFFLINE_DELAY; nếu presence chuyển sang đồng hồ inject thì cập nhật test theo.
+    const offlineTimers = () =>
+      setSpy.mock.results
+        .filter((_r, i) => setSpy.mock.calls[i]?.[1] === OFFLINE_DELAY)
+        .map((r) => r.value as unknown);
+    try {
+      // Chờ server xử lý xong `disconnect` (presence đã đặt hẹn giờ), không chỉ phía client.
+      const serverSide = h.realtime.io.sockets.sockets.get(admin.socket.id ?? '');
+      expect(serverSide).toBeDefined();
+      const serverGone = new Promise<void>((resolve) =>
+        serverSide?.once('disconnect', () => resolve()),
+      );
+      admin.socket.disconnect();
+      await serverGone;
+      expect(offlineTimers()).toHaveLength(1);
+      expect(clearSpy.mock.calls.map((c) => c[0] as unknown)).not.toContain(offlineTimers()[0]);
 
-    // Chờ qua mốc hết giờ tính từ lúc ngắt (tổng thời gian chờ thật 170 ms), rồi barrier.
-    await new Promise((resolve) => setTimeout(resolve, OFFLINE_DELAY + 50));
+      // Barrier: ack về nghĩa là server đã chạy xong handler kết nối (presence.onConnect).
+      await barrier(await h.connect(adminToken));
+      expect(clearSpy.mock.calls.map((c) => c[0] as unknown)).toContain(offlineTimers()[0]);
+    } finally {
+      setSpy.mockRestore();
+      clearSpy.mockRestore();
+    }
+
     await barrier(customer);
-
     expect(customer.payloads('presence:admins').slice(before)).toEqual([]);
   });
 
