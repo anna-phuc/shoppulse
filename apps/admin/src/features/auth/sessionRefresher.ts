@@ -2,8 +2,16 @@ import { loginResponseSchema, type LoginResponse } from '@shoppulse/shared-types
 
 import { API_URL } from '@/config';
 
+/**
+ * Kết quả refresh, tách theo việc có nên kết thúc phiên hay không (D-045):
+ * - `admin`: có phiên admin mới.
+ * - `rejected`: server trả lời rõ là phiên không dùng được cho Admin (401: cookie hết hạn, bị thu
+ *   hồi hoặc không có; hoặc phiên của khách, D-043) → kết thúc phiên.
+ * - `unavailable`: không có câu trả lời dùng được (lỗi mạng, 5xx, status khác, body sai hợp đồng)
+ *   → chưa biết phiên còn hay không, **không** đăng xuất; lần sau thử lại.
+ */
 export type RefreshOutcome =
-  { kind: 'admin'; session: LoginResponse } | { kind: 'not-admin' } | { kind: 'failed' };
+  { kind: 'admin'; session: LoginResponse } | { kind: 'rejected' } | { kind: 'unavailable' };
 
 export type SessionRefresher = {
   /**
@@ -24,15 +32,20 @@ export function createSessionRefresher(): SessionRefresher {
         method: 'POST',
         credentials: 'include',
       });
-      if (!response.ok) return { kind: 'failed' };
+      // Chỉ 401 nghĩa là refresh token không còn hiệu lực (server đã xoá cookie). 403 (origin),
+      // 429, 5xx… không nói gì về phiên.
+      if (response.status === 401) return { kind: 'rejected' };
+      if (!response.ok) return { kind: 'unavailable' };
       const parsed = loginResponseSchema.safeParse(await response.json());
-      if (!parsed.success) return { kind: 'failed' };
+      // Body sai hợp đồng (proxy, server lỗi): cookie có thể đã xoay vòng và vẫn hợp lệ.
+      if (!parsed.success) return { kind: 'unavailable' };
       // Cookie dùng chung với Customer (D-043): phiên khách không phải phiên Admin.
       return parsed.data.user.role === 'admin'
         ? { kind: 'admin', session: parsed.data }
-        : { kind: 'not-admin' };
+        : { kind: 'rejected' };
     } catch {
-      return { kind: 'failed' };
+      // Lỗi mạng, CORS, JSON hỏng.
+      return { kind: 'unavailable' };
     }
   }
 

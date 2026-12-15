@@ -25,9 +25,15 @@ export const authenticated = (accessToken = 'old'): AuthState => ({
   user: ADMIN,
   accessToken,
   status: 'authenticated',
+  restoreUnavailable: false,
 });
 
-export const anonymous: AuthState = { user: null, accessToken: null, status: 'anonymous' };
+export const anonymous: AuthState = {
+  user: null,
+  accessToken: null,
+  status: 'anonymous',
+  restoreUnavailable: false,
+};
 
 /** Render trong Provider + ThemeProvider như app thật (không có SessionBootstrap). */
 export function renderWithStore(

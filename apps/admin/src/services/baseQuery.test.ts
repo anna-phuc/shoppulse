@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { sessionEnded, tokenRefreshed } from '@/features/auth/authSlice';
 import { makeStore } from '@/store';
 import { api as apiUrl, deferred, server } from '@/test/msw';
-import { ADMIN, CUSTOMER, authenticated } from '@/test/render';
+import { ADMIN, CUSTOMER, anonymous, authenticated } from '@/test/render';
 
 import { api } from './api';
 
@@ -168,10 +168,8 @@ describe('baseQueryWithReauth', () => {
       'phiên khách (cookie dùng chung)',
       () => HttpResponse.json({ accessToken: 'k', user: CUSTOMER }),
     ],
-    ['body sai hợp đồng', () => HttpResponse.json({ token: 'x' })],
-    ['lỗi mạng', () => HttpResponse.error()],
   ])(
-    'refresh thất bại (%s) → kết thúc phiên, xoá cache dữ liệu server',
+    'server từ chối refresh (%s) → kết thúc phiên, xoá cache dữ liệu server',
     async (_label, refreshResponse) => {
       const store = makeStore({ auth: authenticated('old') });
       server.use(http.get(apiUrl('/test/ping'), () => HttpResponse.json({ n: 1 })));
@@ -183,8 +181,58 @@ describe('baseQueryWithReauth', () => {
 
       // resetApiState huỷ cả query vừa nhận 401 (AbortError), nên chỉ cần là lỗi.
       expect(result.isError).toBe(true);
-      expect(store.getState().auth).toEqual({ user: null, accessToken: null, status: 'anonymous' });
+      expect(store.getState().auth).toEqual(anonymous);
       expect(testApi.endpoints.ping.select(1)(store.getState()).data).toBeUndefined();
+    },
+  );
+
+  it.each([
+    [
+      '500',
+      () => HttpResponse.json({ error: { code: 'INTERNAL', message: 'Lỗi' } }, { status: 500 }),
+    ],
+    ['502 trang HTML của proxy', () => HttpResponse.text('<html>502</html>', { status: 502 })],
+    ['503', () => new HttpResponse(null, { status: 503 })],
+    [
+      '403 origin',
+      () => HttpResponse.json({ error: { code: 'FORBIDDEN', message: 'Origin' } }, { status: 403 }),
+    ],
+    ['429', () => new HttpResponse(null, { status: 429 })],
+    ['body sai hợp đồng', () => HttpResponse.json({ token: 'x' })],
+    ['lỗi mạng', () => HttpResponse.error()],
+  ])(
+    'không làm mới được (%s) → KHÔNG đăng xuất, giữ cache; request này lỗi, request sau refresh lại',
+    async (_label, refreshResponse) => {
+      const store = makeStore({ auth: authenticated('old') });
+      server.use(http.get(apiUrl('/test/ping'), () => HttpResponse.json({ n: 1 })));
+      await store.dispatch(testApi.endpoints.ping.initiate(1));
+
+      let refreshCalls = 0;
+      server.use(
+        pingAcceptingOnly('new'),
+        http.post(apiUrl('/auth/refresh'), () => {
+          refreshCalls++;
+          return refreshResponse();
+        }),
+      );
+      const failed = await store.dispatch(testApi.endpoints.ping.initiate(2));
+
+      expect(failed.error).toMatchObject({ status: 401 });
+      expect(store.getState().auth).toEqual(authenticated('old'));
+      expect(testApi.endpoints.ping.select(1)(store.getState()).data).toEqual({ n: 1 });
+
+      // Server hoạt động lại: request kế tiếp refresh (lần mới, không dùng lại promise cũ) và thành công.
+      server.use(
+        http.post(apiUrl('/auth/refresh'), () => {
+          refreshCalls++;
+          return refreshOk('new');
+        }),
+      );
+      const recovered = await store.dispatch(testApi.endpoints.ping.initiate(3));
+
+      expect(recovered.data).toEqual({ n: 3 });
+      expect(refreshCalls).toBe(2);
+      expect(store.getState().auth).toEqual(authenticated('new'));
     },
   );
 });

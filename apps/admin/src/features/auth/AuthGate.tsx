@@ -8,10 +8,12 @@ import { useAppSelector } from '@/store/hooks';
 
 import { selectAuthStatus } from './authSlice';
 import { loginUrl } from './safeNext';
+import { SessionPending } from './SessionPending';
 
 /**
  * Bảo vệ `/admin/*` phía client (server Next không đọc được cookie refresh của domain API).
- * Chưa biết phiên → màn chờ; chưa đăng nhập → `/admin/login?next=<trang hiện tại>`.
+ * Chưa biết phiên → màn chờ (hoặc "Thử lại" nếu máy chủ không trả lời, D-045); chưa đăng nhập →
+ * `/admin/login?next=<trang hiện tại>`.
  */
 export function AuthGate({ children }: { children: ReactNode }) {
   const status = useAppSelector(selectAuthStatus);
@@ -25,6 +27,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     }
   }, [status, router, pathname, search]);
 
-  if (status !== 'authenticated') return <FullScreenSpinner />;
+  if (status === 'unknown') return <SessionPending />;
+  if (status === 'anonymous') return <FullScreenSpinner />; // đang chuyển tới trang đăng nhập
   return children;
 }

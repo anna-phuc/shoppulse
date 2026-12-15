@@ -1,4 +1,5 @@
 import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { StrictMode } from 'react';
 import { describe, expect, it } from 'vitest';
@@ -126,6 +127,73 @@ describe('khôi phục phiên khi khởi động', () => {
     } finally {
       globalThis.fetch = realFetch;
     }
+  });
+});
+
+describe('khôi phục phiên khi máy chủ không trả lời (D-045)', () => {
+  it('F5 lúc server 503 → báo lỗi + Thử lại, không chuyển về login; thử lại khi server lên → vào trang', async () => {
+    let refreshCalls = 0;
+    let serverUp = false;
+    const retryReceived = deferred();
+    const releaseRetry = deferred();
+    server.use(
+      http.post(apiUrl('/auth/refresh'), async () => {
+        refreshCalls++;
+        if (!serverUp) return new HttpResponse(null, { status: 503 });
+        retryReceived.resolve();
+        await releaseRetry.promise; // giữ response để kiểm tra màn hình trong lúc thử lại
+        return HttpResponse.json({ accessToken: 'tok', user: ADMIN });
+      }),
+    );
+    setLocation('/admin/orders');
+    const store = renderApp(
+      <AuthGate>
+        <p>Trang đơn hàng</p>
+      </AuthGate>,
+    );
+
+    expect(await screen.findByText('Không kết nối được máy chủ')).toBeTruthy();
+    // StrictMode chạy effect 2 lần nhưng vẫn 1 request; không tự lặp lại sau khi lỗi.
+    expect(refreshCalls).toBe(1);
+    expect(store().getState().auth.status).toBe('unknown');
+    expect(navigation.router.replace).not.toHaveBeenCalled();
+    expect(screen.queryByText('Trang đơn hàng')).toBeNull();
+
+    serverUp = true;
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Thử lại' }));
+    await retryReceived.promise;
+    // Đang thử lại: màn chờ, không còn thông báo lỗi cũ.
+    expect(screen.getByRole('status')).toBeTruthy();
+    expect(screen.queryByText('Không kết nối được máy chủ')).toBeNull();
+    releaseRetry.resolve();
+
+    expect(await screen.findByText('Trang đơn hàng')).toBeTruthy();
+    expect(refreshCalls).toBe(2);
+    expect(navigation.router.replace).not.toHaveBeenCalled();
+  });
+
+  it('mở trang login lúc mất mạng → báo lỗi thay vì form; thử lại, server nói chưa đăng nhập → hiện form', async () => {
+    let online = false;
+    server.use(
+      http.post(apiUrl('/auth/refresh'), () =>
+        online
+          ? HttpResponse.json(
+              { error: { code: 'UNAUTHORIZED', message: 'Thiếu token' } },
+              { status: 401 },
+            )
+          : HttpResponse.error(),
+      ),
+    );
+    setLocation('/admin/login');
+    renderApp(<LoginScreen />);
+
+    expect(await screen.findByText('Không kết nối được máy chủ')).toBeTruthy();
+    expect(screen.queryByLabelText('Email')).toBeNull();
+
+    online = true;
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Thử lại' }));
+
+    expect(await screen.findByLabelText('Email')).toBeTruthy();
   });
 });
 

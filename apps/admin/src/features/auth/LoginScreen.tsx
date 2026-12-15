@@ -12,6 +12,7 @@ import { selectAuthStatus, sessionStarted } from './authSlice';
 import { DEMO_ADMIN } from './demoAccount';
 import { NOT_ADMIN_MESSAGE, loginErrorMessage } from './loginError';
 import { safeNext } from './safeNext';
+import { SessionPending } from './SessionPending';
 
 export function LoginScreen() {
   const status = useAppSelector(selectAuthStatus);
@@ -28,8 +29,10 @@ export function LoginScreen() {
     if (status === 'authenticated') router.replace(next);
   }, [status, router, next]);
 
-  // Chưa biết phiên hoặc đã đăng nhập (đang chuyển trang): không cho form chớp qua.
-  if (status !== 'anonymous') return <FullScreenSpinner />;
+  // Chưa biết phiên (hoặc máy chủ không trả lời) / đã đăng nhập (đang chuyển trang): không cho
+  // form chớp qua.
+  if (status === 'unknown') return <SessionPending />;
+  if (status === 'authenticated') return <FullScreenSpinner />;
 
   async function onFinish(values: LoginBody) {
     setError(null);
