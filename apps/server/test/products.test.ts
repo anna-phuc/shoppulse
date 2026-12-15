@@ -1,13 +1,15 @@
+import { ROOMS } from '@shoppulse/shared-types';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { DEMO_ACCOUNTS, SEED_COUNTS } from '../prisma/seed.js';
 import { errorOf } from './http.js';
 import { bodyAs, productBody, productsBody } from './schemas.js';
-import { createTestApp, createTestDb, tokenFor } from './setup.js';
+import { createTestApp, createTestDb, recordingPublisher, tokenFor } from './setup.js';
 
 const db = createTestDb('products');
-const app = createTestApp(db.prisma);
+const { publisher, events } = recordingPublisher();
+const app = createTestApp(db.prisma, { publisher });
 let adminToken = '';
 
 beforeAll(async () => {
@@ -69,6 +71,29 @@ describe('GET /products', () => {
 });
 
 describe('PATCH /products/:id', () => {
+  beforeEach(() => {
+    events.length = 0;
+  });
+
+  it('thành công → phát product:updated tới admins, payload giống response (D-040)', async () => {
+    const product = await db.prisma.product.findFirstOrThrow({ orderBy: { sku: 'asc' }, skip: 2 });
+    const res = await patch(product.id, { lowStockThreshold: 17 }).expect(200);
+
+    expect(events).toEqual([
+      { event: 'product:updated', rooms: [ROOMS.admins], payload: bodyAs(res, productBody) },
+    ]);
+  });
+
+  it('400 / 404 / 403 → không phát gì', async () => {
+    const product = await db.prisma.product.findFirstOrThrow();
+    const customerToken = await tokenFor(db.prisma, DEMO_ACCOUNTS.customer.email);
+    await patch(product.id, { lowStockThreshold: -1 }).expect(400);
+    await patch('khong-ton-tai', { lowStockThreshold: 5 }).expect(404);
+    await patch(product.id, { lowStockThreshold: 5 }, customerToken).expect(403);
+
+    expect(events).toEqual([]);
+  });
+
   it('đổi ngưỡng → 200, DB cập nhật, lowStock phản ánh ngưỡng mới', async () => {
     const product = await db.prisma.product.findFirstOrThrow({
       where: { stock: { gt: 0 } },

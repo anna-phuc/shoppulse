@@ -81,3 +81,28 @@ Authorization: Bearer {{customerToken}}
 ### Hội thoại của khách (chưa có thì tạo)
 GET {{baseUrl}}/me/conversation
 Authorization: Bearer {{customerToken}}
+
+### Chế độ simulator hiện tại (admin)
+GET {{baseUrl}}/simulator/mode
+Authorization: Bearer {{adminToken}}
+
+### Bật burst: ~50 sự kiện/giây trong 30 giây rồi tự về normal (xem log server)
+POST {{baseUrl}}/simulator/mode
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "mode": "burst" }
+
+### Tạm dừng simulator
+POST {{baseUrl}}/simulator/mode
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "mode": "paused" }
+
+### Khách đổi chế độ → 403
+POST {{baseUrl}}/simulator/mode
+Authorization: Bearer {{customerToken}}
+Content-Type: application/json
+
+{ "mode": "burst" }

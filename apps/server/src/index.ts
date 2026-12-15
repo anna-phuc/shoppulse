@@ -17,19 +17,22 @@ const { env } = parsed;
 const serverRoot = serverRootFrom(import.meta.dirname);
 const prisma = createPrismaClient(resolveSqliteUrl(env.DATABASE_URL, serverRoot));
 
-const { app, attachRealtime } = createApp({ prisma, env });
+const { app, attachRealtime, simulator } = createApp({ prisma, env });
 const server = createServer(app);
 const realtime = attachRealtime(server);
 
 server.listen(env.PORT, () => {
   console.log(`ShopPulse server listening on http://localhost:${env.PORT} (REST + Socket.IO)`);
+  simulator.start();
 });
 
 function shutdown(signal: string): void {
   console.log(`Nhận ${signal}, đang tắt server…`);
-  // io.close() ngắt mọi socket, dừng timer realtime và đóng HTTP server.
-  realtime
-    .close()
+  // Dừng simulator trước (huỷ hẹn giờ, chờ lượt đang ghi DB xong), rồi io.close() ngắt mọi
+  // socket, dừng timer realtime và đóng HTTP server.
+  simulator
+    .stop()
+    .then(() => realtime.close())
     .catch((error: unknown) => {
       console.error('Lỗi khi đóng server', error);
     })

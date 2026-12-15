@@ -4,6 +4,9 @@ import type { DbClient, Prisma } from '../../db/client.js';
 import { hasLikeWildcard, normalizeSearch } from '../../lib/search.js';
 import { DAY_MS, vnDateStart } from '../../lib/time.js';
 
+/** Số của đơn đầu tiên khi DB chưa có đơn nào (`code` = SP1001). Seed dùng cùng giá trị. */
+export const FIRST_ORDER_NUMBER = 1001;
+
 /** Items theo thứ tự tạo, để response ổn định giữa các lần gọi. */
 const itemsInclude = { orderBy: { id: 'asc' } } satisfies Prisma.Order$itemsArgs;
 
@@ -91,6 +94,35 @@ export function createOrdersRepo(db: DbClient) {
         data: { status: args.to, version: { increment: 1 }, updatedAt: args.now },
       });
       return count;
+    },
+
+    /**
+     * Trừ kho bằng **một** lệnh update có điều kiện `stock >= qty`: không bao giờ âm, kể cả khi
+     * có lệnh ghi khác chen vào. Không đủ hàng → `null`; đủ → sản phẩm sau khi trừ.
+     */
+    async reserveStock(client: DbClient, productId: string, qty: number) {
+      const { count } = await client.product.updateMany({
+        where: { id: productId, stock: { gte: qty } },
+        data: { stock: { decrement: qty } },
+      });
+      if (count === 0) return null;
+      return client.product.findUniqueOrThrow({
+        where: { id: productId },
+        select: {
+          id: true,
+          name: true,
+          price: true,
+          cost: true,
+          stock: true,
+          lowStockThreshold: true,
+        },
+      });
+    },
+
+    /** Số đơn kế tiếp (đơn đầu tiên là FIRST_ORDER_NUMBER). */
+    async nextOrderNumber(client: DbClient): Promise<number> {
+      const { _max } = await client.order.aggregate({ _max: { number: true } });
+      return (_max.number ?? FIRST_ORDER_NUMBER - 1) + 1;
     },
 
     findForCustomer(

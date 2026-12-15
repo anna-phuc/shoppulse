@@ -24,6 +24,7 @@ import { DEFAULT_DATABASE_URL, resolveSqliteUrl } from '../src/db/sqlite-url.js'
 import { normalizeSearch } from '../src/lib/search.js';
 import { hashPassword } from '../src/modules/auth/password.js';
 import { orderProfit } from '../src/modules/orders/order-profit.js';
+import { FIRST_ORDER_NUMBER } from '../src/modules/orders/orders.repo.js';
 
 // ---------- Hằng số ----------
 
@@ -44,7 +45,6 @@ export const SEED_COUNTS = {
 
 const CONTENT_SEED = 20_261_213;
 const TIME_SEED = 7;
-const FIRST_ORDER_NUMBER = 1001;
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;

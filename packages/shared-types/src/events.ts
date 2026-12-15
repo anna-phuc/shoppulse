@@ -11,6 +11,8 @@ import type {
   Message,
   Order,
   PresencePayload,
+  Product,
+  SimulatorModeState,
   SyncSincePayload,
   UpdateOrderStatusPayload,
 } from './types';
@@ -37,6 +39,10 @@ export type ServerEventPayloads = {
   'chat:typing': ChatTypingBroadcast;
   'chat:read': ChatReadBroadcast;
   'presence:admins': PresencePayload;
+  /** Đổi chế độ simulator (T06), tới `admins`. */
+  'simulator:mode': SimulatorModeState;
+  /** Sản phẩm vừa đổi tồn kho hoặc ngưỡng ngoài luồng đặt đơn (nạp kho, sửa ngưỡng), tới `admins`. */
+  'product:updated': Product;
 };
 
 export type ServerEventName = keyof ServerEventPayloads;

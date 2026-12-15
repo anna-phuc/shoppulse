@@ -16,6 +16,8 @@ import type {
   chatSendSchema,
   chatTypingSchema,
   loginSchema,
+  setSimulatorModeSchema,
+  simulatorModeSchema,
   syncSinceSchema,
   updateOrderStatusBodySchema,
   updateOrderStatusSchema,
@@ -66,4 +68,16 @@ export type ChatReadBroadcast = {
 
 export type PresencePayload = {
   online: boolean;
+};
+
+// ---------- Simulator (T06) ----------
+
+export type SimulatorMode = z.infer<typeof simulatorModeSchema>;
+export type SetSimulatorModeBody = z.input<typeof setSimulatorModeSchema>;
+
+/** Response `GET/POST /simulator/mode` và payload sự kiện `simulator:mode`. */
+export type SimulatorModeState = {
+  mode: SimulatorMode;
+  /** ISO 8601; chỉ có khi `mode` là `burst`. */
+  burstEndsAt?: string;
 };

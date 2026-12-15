@@ -28,6 +28,10 @@ import {
 } from './realtime/index.js';
 import { createSocketPublisher, type Publisher } from './realtime/publisher.js';
 import { createServices, type Services } from './services.js';
+import { realSimulatorClock, type SimulatorClock } from './simulator/clock.js';
+import { createScenarios } from './simulator/scenarios.js';
+import { createSimulatorRouter } from './simulator/simulator.routes.js';
+import { Simulator } from './simulator/simulator.js';
 
 export type RateLimitOptions = { limit: number; windowMs: number };
 
@@ -48,12 +52,16 @@ export type AppDeps = {
   realtime?: { bufferSize?: number; startSeq?: number };
   /** Mỗi app có store riêng, nên test này không làm test khác bị 429. */
   loginRateLimit?: RateLimitOptions;
+  /** Đồng hồ + random của simulator (test dùng đồng hồ thủ công). */
+  simulatorClock?: SimulatorClock;
 };
 
 export type CreatedApp = {
   app: Express;
   services: Services;
   eventLog: EventLog;
+  /** Chưa chạy cho tới khi gọi `start()` (index.ts gọi sau khi server listen). */
+  simulator: Simulator;
   /** Gắn Socket.IO vào HTTP server; REST và socket dùng chung services và publisher. */
   attachRealtime: (httpServer: HttpServer, options?: RealtimeOptions) => RealtimeServer;
 };
@@ -65,6 +73,7 @@ export function createApp({
   logger = consoleLogger,
   loginRateLimit = DEFAULT_LOGIN_RATE_LIMIT,
   publisher,
+  simulatorClock: simulatorClockOverride,
   realtime = {},
 }: AppDeps): CreatedApp {
   const app = express();
@@ -134,6 +143,17 @@ export function createApp({
   app.use('/conversations', requireAuth, createChatRouter(services.chat));
   app.use('/me', requireAuth, createMeRouter(services));
 
+  // Simulator (T06) đi qua chính các service trên, nên sự kiện của nó giống hệt khi admin thao tác.
+  const simulatorClock = simulatorClockOverride ?? realSimulatorClock;
+  const simulator = new Simulator({
+    scenarios: createScenarios({ prisma, services, random: simulatorClock.random, logger }),
+    publisher: servicesPublisher,
+    clock: simulatorClock,
+    logger,
+    initialMode: env.SIMULATOR_MODE,
+  });
+  app.use('/simulator', requireAuth, createSimulatorRouter(simulator));
+
   app.use(notFoundHandler);
   app.use(createErrorHandler(logger));
 
@@ -141,6 +161,7 @@ export function createApp({
     app,
     services,
     eventLog,
+    simulator,
     attachRealtime: (httpServer, options) =>
       attachRealtimeServer(
         httpServer,
