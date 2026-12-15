@@ -16,6 +16,9 @@ describe('safeNext', () => {
     [null],
     [''],
     ['https://evil.com/admin'],
+    // URL ngoài bị bỏ hẳn, không giữ lại path của nó.
+    ['https://evil.com/admin/orders'],
+    ['//evil.com/admin/inbox'],
     ['//evil.com/admin'],
     ['/\\evil.com'],
     ['/admin\\@evil.com'],
