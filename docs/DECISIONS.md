@@ -437,6 +437,39 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
   Mỗi bản ghi chỉ vài trăm byte, nên 5.000 bản ghi tốn khoảng 1–2 MB bộ nhớ. Hằng số nằm ở
   shared-types nên đổi một chỗ là đủ; chưa đổi trong T06.
 
+## D-040 – `product:updated` khi tồn kho/ngưỡng đổi ngoài luồng đặt đơn
+- Bối cảnh: T14 trừ `stock` trong cache theo `order:created` (không refetch). Burst nạp lại kho
+  (D-038) và admin sửa ngưỡng làm sản phẩm đổi mà client không biết, nên trang Tồn kho sẽ hiển
+  thị sai sau burst.
+- Lựa chọn: sự kiện `product:updated` (payload `Product`) tới `admins`, **lưu** event log (là dữ
+  liệu, `sync:since` bù được). `products.service` phát sau khi ghi, đọc lại sản phẩm làm payload:
+  khi `restock` thật sự nạp (trả `true`) và khi `PATCH /products/:id` thành công. Ghi thất bại
+  (400/404/403) hoặc kho đã đủ thì không phát.
+- Đơn mới vẫn chỉ báo bằng `order:created` (client tự trừ), không phát thêm `product:updated`
+  cho từng sản phẩm, để burst không nhân đôi số sự kiện. Thứ tự trong burst: `product:updated`
+  (kho = 200) rồi mới `order:created` trừ tiếp, nên cache luôn đúng.
+- Phía Admin (T14): `product:updated` → thay sản phẩm trong cache bằng payload (ghi đè stock và
+  ngưỡng); đã ghi vào `docs/tasks/T14.md`.
+
+## D-041 – Normal: số đơn chuyển mỗi lượt tăng theo tồn đọng
+- Bối cảnh: nhịp ban đầu tạo ~0,18 đơn/giây (3–8 giây một đơn) nhưng chỉ ~0,13 lần chuyển/giây
+  (5–10 giây một lượt, mỗi lượt 1 đơn), trong khi mỗi đơn cần ~4 lần chuyển (5% bị huỷ sớm, nên
+  trung bình ~3,9). Đơn mở tăng không giới hạn, và vì ưu tiên đơn cũ nên đơn mới gần như không bao
+  giờ được chuyển.
+- Lựa chọn: lượt đổi trạng thái mỗi **2–4 giây**, mỗi lượt chuyển
+  **k = min(10, max(1, ceil(sốĐơnMở / 50)))** đơn khác nhau, chọn ngẫu nhiên trong **30 đơn mở cũ
+  nhất**. Mỗi đơn vẫn đi qua `orders.service.updateStatus`; đơn gặp race (409/422) thì bỏ đơn đó,
+  các đơn còn lại trong lượt chạy tiếp. Burst giữ mỗi nhịp 1 đơn để vẫn 50 sự kiện/giây.
+- Vì sao cân bằng: cần ~0,18 × 3,9 ≈ 0,71 lần chuyển/giây. Với lượt trung bình 3 giây, k = 2
+  (51–100 đơn mở) cho ~0,67/giây, hơi thiếu; k = 3 (101–150) cho ~1/giây, dư. Nên tồn đọng tự
+  dừng quanh 100 đơn. Sau burst (~1.000 đơn mở), k = 10 cho ~3,3 lần chuyển/giây và tồn đọng
+  giảm dần. Chọn trong 30 đơn cũ nhất (thay vì 10) để đơn mới vào vùng được chọn sớm hơn.
+- Kiểm chứng bằng đồng hồ giả trên DB thật (`simulator-backlog.test.ts`): 2 giờ normal luôn dưới
+  200 và giờ thứ hai dưới 150; đơn tạo trong 10 phút cuối có đơn đã được chuyển; sau burst giảm
+  về dưới 200 trong 60 phút. Chạy thử 4 giờ với 5 seed: cân bằng quanh 75–100 đơn mở; sau burst
+  ~1.000 đơn mở, mất 24–25 phút giả lập để xuống dưới 200.
+- Muốn đổi tốc độ: chỉnh 50 (số đơn mở cho mỗi bậc k) hoặc mức trần 10 trong `scenarios.ts`.
+
 ## D-101 – Service dùng chung cho REST và Socket.IO, publisher được inject
 - Bối cảnh: đổi trạng thái đơn và gửi chat có thể đến từ REST, Socket.IO hoặc simulator.
 - Lựa chọn: logic nghiệp vụ nằm trong service (`orders.service`, `chat.service`) nhận `prisma`
