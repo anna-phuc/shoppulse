@@ -1,0 +1,65 @@
+import { cleanup } from '@testing-library/react';
+import { afterAll, afterEach, beforeAll, vi } from 'vitest';
+
+import { server } from './msw';
+import { resetNavigation } from './navigation';
+
+vi.mock('next/navigation', async () => (await import('./navigation')).nextNavigationMock);
+
+// AntD (Grid, Sider responsive) cần matchMedia; jsdom không có.
+Object.defineProperty(window, 'matchMedia', {
+  writable: true,
+  value: (query: string): MediaQueryList => ({
+    matches: false,
+    media: query,
+    onchange: null,
+    addListener: () => undefined,
+    removeListener: () => undefined,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+    dispatchEvent: () => false,
+  }),
+});
+
+// Tooltip/Dropdown của AntD (rc-resize-observer) cần ResizeObserver; jsdom không có, và không đo layout.
+class NoopResizeObserver implements ResizeObserver {
+  observe(): void {}
+  unobserve(): void {}
+  disconnect(): void {}
+}
+Object.defineProperty(window, 'ResizeObserver', { writable: true, value: NoopResizeObserver });
+
+// Request không có handler là lỗi: test không được gọi mạng ngoài ý muốn. msw 3 đổi tên tuỳ chọn
+// thành `onUnhandledFrame`; ghi lại rồi làm fail test ở afterEach (lỗi trong fetch có thể bị
+// code bắt mất nên không đủ).
+const unhandled: string[] = [];
+beforeAll(() => {
+  server.listen({
+    onUnhandledFrame: async ({ frame, defaults }) => {
+      unhandled.push(await frame.getUnhandledMessage());
+      defaults.error();
+    },
+  });
+});
+
+afterEach(() => {
+  const leaked = unhandled.splice(0);
+  if (leaked.length > 0) {
+    throw new Error(`Request không có handler MSW:\n${leaked.join('\n')}`);
+  }
+});
+
+afterEach(() => {
+  cleanup();
+  server.resetHandlers();
+  resetNavigation();
+  window.localStorage.clear();
+  for (const pair of document.cookie.split(';')) {
+    const name = pair.split('=')[0]?.trim();
+    if (name) document.cookie = `${name}=; Path=/; Max-Age=0`;
+  }
+});
+
+afterAll(() => {
+  server.close();
+});
