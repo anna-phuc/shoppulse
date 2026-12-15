@@ -9,7 +9,8 @@ import type { Scenarios } from './scenarios.js';
 export const SIMULATOR_TIMING = {
   normal: {
     order: [3_000, 8_000],
-    status: [5_000, 10_000],
+    /** Mỗi lượt chuyển k đơn theo số đơn mở (D-041). */
+    status: [2_000, 4_000],
     chat: [40_000, 90_000],
   },
   burst: {
@@ -112,7 +113,7 @@ export class Simulator {
     if (this.mode === 'normal') {
       const { order, status, chat } = SIMULATOR_TIMING.normal;
       this.repeat('order', order, () => this.deps.scenarios.createOrder({ restock: false }));
-      this.repeat('status', status, () => this.deps.scenarios.advanceStatus());
+      this.repeat('status', status, () => this.deps.scenarios.advanceStatus({ batch: true }));
       this.repeat('chat', chat, () => this.deps.scenarios.sendCustomerMessage());
     } else if (this.mode === 'burst') {
       this.scheduleBurst();
@@ -144,7 +145,7 @@ export class Simulator {
       this.enqueue(async () => {
         const happened = createsOrder
           ? await this.deps.scenarios.createOrder({ restock: true })
-          : await this.deps.scenarios.advanceStatus();
+          : await this.deps.scenarios.advanceStatus({ batch: false });
         if (happened) this.burstStats.events++;
         return happened;
       });

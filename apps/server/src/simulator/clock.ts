@@ -44,3 +44,14 @@ export function randomInt(random: () => number, min: number, max: number): numbe
 export function pickOne<T>(random: () => number, items: readonly T[]): T | undefined {
   return items[Math.floor(random() * items.length)];
 }
+
+/** Chọn ngẫu nhiên `count` phần tử khác nhau (Fisher–Yates một phần); ít hơn thì lấy hết. */
+export function pickSome<T>(random: () => number, items: readonly T[], count: number): T[] {
+  const pool = [...items];
+  const picked: T[] = [];
+  while (picked.length < count && pool.length > 0) {
+    const [item] = pool.splice(Math.floor(random() * pool.length), 1);
+    if (item !== undefined) picked.push(item);
+  }
+  return picked;
+}

@@ -11,7 +11,12 @@ import { systemClock } from '../src/lib/clock.js';
 import { HttpError } from '../src/lib/errors.js';
 import { createServices } from '../src/services.js';
 import { seededRandom } from '../src/simulator/clock.js';
-import { RESTOCK_TO, createScenarios } from '../src/simulator/scenarios.js';
+import {
+  RESTOCK_TO,
+  STATUS_CANDIDATES,
+  createScenarios,
+  statusBatchSize,
+} from '../src/simulator/scenarios.js';
 import { SIMULATOR_TIMING, Simulator } from '../src/simulator/simulator.js';
 import { createTestDb, recordingPublisher, silentLogger } from './setup.js';
 import { createManualClock } from './simulator/manual-clock.js';
@@ -181,30 +186,84 @@ describe('paused', () => {
   });
 });
 
-// ---------- Ưu tiên đơn cũ ----------
+// ---------- Ưu tiên đơn cũ, số đơn mỗi lượt ----------
 
-describe('đổi trạng thái ưu tiên đơn cũ', () => {
+const OPEN = ['pending', 'confirmed', 'packing', 'shipping'];
+
+async function oldestOpen(w: ReturnType<typeof world>) {
+  return w.db.prisma.order.findMany({
+    where: { status: { in: OPEN } },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    take: STATUS_CANDIDATES,
+    select: { id: true, status: true },
+  });
+}
+
+/** Tạo thêm đơn pending tới khi có ít nhất `target` đơn mở (để k ≥ 2). */
+async function fillOpenOrders(w: ReturnType<typeof world>, target: number) {
+  const customer = await w.db.prisma.customer.findFirstOrThrow();
+  const product = await w.db.prisma.product.findFirstOrThrow({ orderBy: { sku: 'asc' } });
+  await w.db.prisma.product.update({ where: { id: product.id }, data: { stock: 10_000 } });
+  while ((await w.db.prisma.order.count({ where: { status: { in: OPEN } } })) < target) {
+    await w.services.orders.createOrder({
+      customerId: customer.id,
+      items: [{ productId: product.id, qty: 1 }],
+    });
+  }
+  w.events.length = 0;
+}
+
+describe('đổi trạng thái ưu tiên đơn cũ (D-041)', () => {
   const w = world('oldest', 8);
   afterAll(() => w.db.cleanup());
 
-  it('mỗi lượt chỉ chọn trong 10 đơn chưa kết thúc cũ nhất, đi tiếp đúng một bước', async () => {
-    for (let i = 0; i < 30; i++) {
-      const oldest = await w.db.prisma.order.findMany({
-        where: { status: { in: ['pending', 'confirmed', 'packing', 'shipping'] } },
-        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-        take: 10,
-        select: { id: true, status: true },
-      });
+  it('batch: false (burst) → mỗi lượt đúng 1 đơn, trong 30 đơn mở cũ nhất, đi tiếp đúng một bước', async () => {
+    for (let i = 0; i < 20; i++) {
+      const oldest = await oldestOpen(w);
       w.events.length = 0;
-      expect(await w.scenarios.advanceStatus()).toBe(true);
+      expect(await w.scenarios.advanceStatus({ batch: false })).toBe(true);
 
-      const [updated] = w.events.map((e) => e.payload as Order);
-      const before = oldest.find((o) => o.id === updated?.id);
+      const updated = w.events.map((e) => e.payload as Order);
+      expect(updated).toHaveLength(1);
+      const before = oldest.find((o) => o.id === updated[0]?.id);
       expect(before).toBeDefined();
       expect(
-        canTransition(orderStatusSchema.parse(before?.status), updated?.status ?? 'pending'),
+        canTransition(orderStatusSchema.parse(before?.status), updated[0]?.status ?? 'pending'),
       ).toBe(true);
     }
+  });
+
+  it('batch: true (normal) → đúng k = statusBatchSize(số đơn mở) đơn khác nhau, đều trong 30 đơn cũ nhất', async () => {
+    await fillOpenOrders(w, 260);
+    for (let i = 0; i < 10; i++) {
+      const openCount = await w.db.prisma.order.count({ where: { status: { in: OPEN } } });
+      const oldestIds = new Set((await oldestOpen(w)).map((o) => o.id));
+      w.events.length = 0;
+      expect(await w.scenarios.advanceStatus({ batch: true })).toBe(true);
+
+      const ids = w.events.map((e) => (e.payload as Order).id);
+      expect(ids).toHaveLength(statusBatchSize(openCount));
+      expect(new Set(ids).size).toBe(ids.length);
+      for (const id of ids) expect(oldestIds.has(id)).toBe(true);
+    }
+    expect(statusBatchSize(260)).toBe(6); // khẳng định test thật sự chạy với k > 1
+  });
+
+  it('một đơn gặp race → bỏ đơn đó, các đơn còn lại trong lượt vẫn được chuyển', async () => {
+    const openCount = await w.db.prisma.order.count({ where: { status: { in: OPEN } } });
+    const k = statusBatchSize(openCount);
+    expect(k).toBeGreaterThanOrEqual(3);
+    const spy = vi
+      .spyOn(w.services.orders, 'updateStatus')
+      .mockRejectedValueOnce(new HttpError(409, 'CONFLICT', 'admin vừa đổi'));
+    w.events.length = 0;
+    try {
+      expect(await w.scenarios.advanceStatus({ batch: true })).toBe(true);
+      expect(spy).toHaveBeenCalledTimes(k);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(count(w.events, 'order:updated')).toBe(k - 1);
   });
 });
 
@@ -250,7 +309,7 @@ describe('đụng độ với admin', () => {
   ])('updateStatus ném %s → advanceStatus bỏ lượt (false), không ném', async (_label, error) => {
     const spy = vi.spyOn(w.services.orders, 'updateStatus').mockRejectedValueOnce(error);
     try {
-      await expect(w.scenarios.advanceStatus()).resolves.toBe(false);
+      await expect(w.scenarios.advanceStatus({ batch: false })).resolves.toBe(false);
       expect(spy).toHaveBeenCalledTimes(1);
     } finally {
       spy.mockRestore();
@@ -262,7 +321,7 @@ describe('đụng độ với admin', () => {
       .spyOn(w.services.orders, 'updateStatus')
       .mockRejectedValueOnce(new Error('DB hỏng'));
     try {
-      await expect(w.scenarios.advanceStatus()).rejects.toThrow('DB hỏng');
+      await expect(w.scenarios.advanceStatus({ batch: false })).rejects.toThrow('DB hỏng');
     } finally {
       spy.mockRestore();
     }

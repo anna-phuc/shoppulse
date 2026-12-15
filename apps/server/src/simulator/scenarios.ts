@@ -5,12 +5,15 @@ import { systemActor } from '../lib/actor.js';
 import { HttpError } from '../lib/errors.js';
 import type { Logger } from '../lib/logger.js';
 import type { Services } from '../services.js';
-import { pickOne, randomInt } from './clock.js';
+import { pickOne, pickSome, randomInt } from './clock.js';
 
 /** Đơn chưa kết thúc mà simulator có thể chuyển tiếp. */
 const OPEN_STATUSES: readonly OrderStatus[] = ['pending', 'confirmed', 'packing', 'shipping'];
 /** Chọn ngẫu nhiên trong số đơn chưa kết thúc cũ nhất này ("ưu tiên đơn cũ"). */
-const OLDEST_CANDIDATES = 10;
+export const STATUS_CANDIDATES = 30;
+/** Mỗi 50 đơn mở thêm 1 đơn được chuyển mỗi lượt (normal), tối đa 10 (D-041). */
+const OPEN_ORDERS_PER_STEP = 50;
+const MAX_STATUS_BATCH = 10;
 /** Tỉ lệ đơn pending/confirmed bị huỷ thay vì đi tiếp. */
 const CANCEL_RATE = 0.05;
 /** Burst: sản phẩm còn dưới mức này thì nạp lại lên RESTOCK_TO trước khi đặt. */
@@ -39,7 +42,11 @@ export const CUSTOMER_MESSAGES: readonly string[] = [
 /** Kết quả một lượt: `true` nếu đã tạo ra sự kiện (đơn mới, đổi trạng thái, tin nhắn). */
 export type Scenarios = {
   createOrder: (options: { restock: boolean }) => Promise<boolean>;
-  advanceStatus: () => Promise<boolean>;
+  /**
+   * `batch` (normal): chuyển `statusBatchSize(số đơn mở)` đơn; không batch (burst): 1 đơn.
+   * `true` nếu có ít nhất một đơn được chuyển.
+   */
+  advanceStatus: (options: { batch: boolean }) => Promise<boolean>;
   sendCustomerMessage: () => Promise<boolean>;
 };
 
@@ -58,6 +65,14 @@ const isRaceError = (error: unknown): boolean =>
 function randomQty(random: () => number): number {
   const roll = random();
   return roll < 0.7 ? 1 : roll < 0.9 ? 2 : 3;
+}
+
+/**
+ * Số đơn chuyển trong một lượt normal: k = min(10, max(1, ceil(sốĐơnMở / 50))). Đơn mở càng nhiều
+ * thì chuyển càng nhanh, nên tồn đọng tự cân bằng quanh ~100 đơn và tự giảm sau burst (D-041).
+ */
+export function statusBatchSize(openCount: number): number {
+  return Math.min(MAX_STATUS_BATCH, Math.max(1, Math.ceil(openCount / OPEN_ORDERS_PER_STEP)));
 }
 
 /** Trạng thái kế tiếp của đơn; pending/confirmed có CANCEL_RATE bị huỷ. */
@@ -133,30 +148,34 @@ export function createScenarios({ prisma, services, random, logger }: ScenarioDe
       return false;
     },
 
-    async advanceStatus() {
+    async advanceStatus({ batch }) {
+      const open = { status: { in: [...OPEN_STATUSES] } };
+      const size = batch ? statusBatchSize(await prisma.order.count({ where: open })) : 1;
       const candidates = await prisma.order.findMany({
-        where: { status: { in: [...OPEN_STATUSES] } },
+        where: open,
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-        take: OLDEST_CANDIDATES,
+        take: STATUS_CANDIDATES,
         select: { id: true, status: true, version: true },
       });
-      const order = pickOne(random, candidates);
-      if (!order) return false;
-      const to = nextSimulatedStatus(orderStatusSchema.parse(order.status), random);
-      if (!to) return false;
-      try {
-        await services.orders.updateStatus({
-          orderId: order.id,
-          to,
-          version: order.version,
-          actor: systemActor('admin'),
-        });
-        return true;
-      } catch (error) {
-        // Admin vừa đổi đơn này cùng lúc: bỏ lượt.
-        if (isRaceError(error)) return false;
-        throw error;
+      let moved = 0;
+      // Mỗi đơn vẫn đi qua updateStatus (sự kiện, optimistic lock như admin đổi).
+      for (const order of pickSome(random, candidates, size)) {
+        const to = nextSimulatedStatus(orderStatusSchema.parse(order.status), random);
+        if (!to) continue;
+        try {
+          await services.orders.updateStatus({
+            orderId: order.id,
+            to,
+            version: order.version,
+            actor: systemActor('admin'),
+          });
+          moved++;
+        } catch (error) {
+          // Admin vừa đổi đơn này cùng lúc: bỏ đơn này, các đơn khác trong lượt vẫn chạy.
+          if (!isRaceError(error)) throw error;
+        }
       }
+      return moved > 0;
     },
 
     async sendCustomerMessage() {

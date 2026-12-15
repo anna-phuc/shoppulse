@@ -2,23 +2,24 @@ import { ROOMS } from '@shoppulse/shared-types';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { Scenarios } from '../src/simulator/scenarios.js';
-import { nextSimulatedStatus } from '../src/simulator/scenarios.js';
-import { realSimulatorClock, seededRandom } from '../src/simulator/clock.js';
+import { nextSimulatedStatus, statusBatchSize } from '../src/simulator/scenarios.js';
+import { pickSome, realSimulatorClock, seededRandom } from '../src/simulator/clock.js';
 import { SIMULATOR_TIMING, Simulator } from '../src/simulator/simulator.js';
 import { recordingPublisher, silentLogger } from './setup.js';
 import { createManualClock } from './simulator/manual-clock.js';
 
 /** Scenario giả: đếm số lượt, luôn "có sự kiện". */
 function fakeScenarios() {
-  const calls = { order: 0, status: 0, chat: 0, restock: 0 };
+  const calls = { order: 0, status: 0, chat: 0, restock: 0, batch: 0 };
   const scenarios: Scenarios = {
     createOrder: ({ restock }) => {
       calls.order++;
       if (restock) calls.restock++;
       return Promise.resolve(true);
     },
-    advanceStatus: () => {
+    advanceStatus: ({ batch }) => {
       calls.status++;
+      if (batch) calls.batch++;
       return Promise.resolve(true);
     },
     sendCustomerMessage: () => {
@@ -46,7 +47,7 @@ function setup(mode: 'normal' | 'burst' | 'paused', seed = 1, scenarios = fakeSc
 
 describe('Simulator – normal', () => {
   it.each(Array.from({ length: 20 }, (_, i) => i + 1))(
-    'seed %i: 60 giây có 8–20 đơn mới, 6–12 lần đổi trạng thái, tối đa 1 tin nhắn',
+    'seed %i: 60 giây có 8–20 đơn mới, 15–30 lượt đổi trạng thái (2–4 giây), tối đa 1 tin nhắn',
     async (seed) => {
       const { simulator, calls, runFor } = setup('normal', seed);
       simulator.start();
@@ -54,13 +55,25 @@ describe('Simulator – normal', () => {
 
       expect(calls.order).toBeGreaterThanOrEqual(8);
       expect(calls.order).toBeLessThanOrEqual(20);
-      expect(calls.status).toBeGreaterThanOrEqual(6);
-      expect(calls.status).toBeLessThanOrEqual(12);
+      expect(calls.status).toBeGreaterThanOrEqual(15);
+      expect(calls.status).toBeLessThanOrEqual(30);
       expect(calls.chat).toBeLessThanOrEqual(1);
       expect(calls.restock).toBe(0);
+      expect(calls.batch).toBe(calls.status); // normal: mỗi lượt chuyển k đơn
       await simulator.stop();
     },
   );
+
+  it('burst: đổi trạng thái không batch (mỗi nhịp 1 đơn, giữ 50 sự kiện/giây)', async () => {
+    const { simulator, calls, runFor } = setup('paused');
+    simulator.start();
+    simulator.setMode('burst');
+    await runFor(29_000);
+
+    expect(calls.status).toBeGreaterThan(300);
+    expect(calls.batch).toBe(0);
+    await simulator.stop();
+  });
 
   it('tin nhắn khách giả: 40–90 giây một tin', async () => {
     const { simulator, calls, runFor } = setup('normal', 3);
@@ -97,9 +110,10 @@ describe('Simulator – burst', () => {
       ['simulator:mode', [ROOMS.admins], { mode: 'normal' }],
     ]);
 
-    // Đã về nhịp normal: 10 giây sau chỉ thêm vài lượt.
+    // Đã về nhịp normal: 10 giây sau chỉ thêm vài lượt (tối đa 3 đơn mỗi ≥3 giây + 5 lượt đổi
+    // trạng thái mỗi ≥2 giây).
     await runFor(10_000);
-    expect(calls.order + calls.status - burstCalls).toBeLessThanOrEqual(6);
+    expect(calls.order + calls.status - burstCalls).toBeLessThanOrEqual(8);
     await simulator.stop();
   });
 
@@ -164,7 +178,7 @@ describe('Simulator – burst', () => {
     };
     const { simulator, manual, logger } = setup('burst', 1, {
       scenarios: slow,
-      calls: { order: 0, status: 0, chat: 0, restock: 0 },
+      calls: { order: 0, status: 0, chat: 0, restock: 0, batch: 0 },
     });
     simulator.setMode('burst');
     simulator.start();
@@ -186,7 +200,7 @@ describe('Simulator – paused, stop, setMode', () => {
     simulator.start();
     await runFor(300_000);
 
-    expect(calls).toEqual({ order: 0, status: 0, chat: 0, restock: 0 });
+    expect(calls).toEqual({ order: 0, status: 0, chat: 0, restock: 0, batch: 0 });
     expect(events).toEqual([]);
     expect(manual.pendingTimers()).toBe(0);
   });
@@ -332,5 +346,33 @@ describe('nextSimulatedStatus', () => {
     expect(nextSimulatedStatus('shipping', () => 0)).toBe('delivered');
     expect(nextSimulatedStatus('delivered', () => 0)).toBeNull();
     expect(nextSimulatedStatus('cancelled', () => 0)).toBeNull();
+  });
+});
+
+describe('statusBatchSize và pickSome (D-041)', () => {
+  it.each([
+    [0, 1],
+    [1, 1],
+    [50, 1],
+    [51, 2],
+    [100, 2],
+    [101, 3],
+    [450, 9],
+    [451, 10],
+    [500, 10],
+    [5_000, 10],
+  ])('%i đơn mở → k = %i', (open, k) => {
+    expect(statusBatchSize(open)).toBe(k);
+  });
+
+  it('pickSome: đúng số lượng, không trùng, ít hơn thì lấy hết', () => {
+    const random = seededRandom(7);
+    const items = Array.from({ length: 30 }, (_, i) => i);
+    for (let i = 0; i < 50; i++) {
+      const picked = pickSome(random, items, 10);
+      expect(picked).toHaveLength(10);
+      expect(new Set(picked).size).toBe(10);
+    }
+    expect(pickSome(random, [1, 2], 5).toSorted()).toEqual([1, 2]);
   });
 });
