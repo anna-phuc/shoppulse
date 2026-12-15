@@ -1,4 +1,5 @@
 import {
+  ROOMS,
   canTransition,
   orderStatusSchema,
   type Order,
@@ -219,8 +220,18 @@ describe('products.restock', () => {
     await w.db.prisma.product.update({ where: { id: low.id }, data: { stock: 3 } });
     await w.db.prisma.product.update({ where: { id: high.id }, data: { stock: 250 } });
 
+    w.events.length = 0;
     expect(await w.services.products.restock(low.id, RESTOCK_TO)).toBe(true);
     expect(await w.services.products.restock(high.id, RESTOCK_TO)).toBe(false);
+
+    // Chỉ lần nạp thật mới phát product:updated, payload có stock mới (D-040).
+    expect(w.events).toEqual([
+      {
+        event: 'product:updated',
+        rooms: [ROOMS.admins],
+        payload: expect.objectContaining({ id: low.id, stock: RESTOCK_TO }) as unknown,
+      },
+    ]);
 
     const stockOf = async (id: string) =>
       (await w.db.prisma.product.findUniqueOrThrow({ where: { id } })).stock;

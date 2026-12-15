@@ -1,3 +1,4 @@
+import { productSchema } from '@shoppulse/shared-types';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -17,6 +18,7 @@ let h: RealtimeHarness;
 let adminToken = '';
 let demoCustomerId = '';
 let admin: TestClient;
+let otherAdmin: TestClient;
 let customer: TestClient;
 let otherCustomer: TestClient;
 
@@ -30,6 +32,7 @@ beforeAll(async () => {
   ).id;
   h = await startRealtime(db.prisma);
   admin = await h.connect(adminToken);
+  otherAdmin = await h.connect(adminToken);
   customer = await h.connect(await tokenFor(db.prisma, DEMO_ACCOUNTS.customer.email));
   otherCustomer = await h.connect(await tokenForCustomer(otherCustomerId));
 });
@@ -85,5 +88,43 @@ describe('simulator:mode', () => {
     const events = sync.ok && 'events' in sync.data ? sync.data.events : [];
     expect(events.map((e) => e.event)).toContain('simulator:mode');
     await h.simulator.stop();
+  });
+});
+
+describe('product:updated (D-040)', () => {
+  it('burst nạp kho → admin nhận product:updated với stock mới; khách không nhận', async () => {
+    const product = await db.prisma.product.update({
+      where: { id: (await db.prisma.product.findFirstOrThrow({ orderBy: { sku: 'asc' } })).id },
+      data: { stock: 2 },
+    });
+
+    expect(await h.services.products.restock(product.id, 200)).toBe(true);
+
+    const { payload } = await waitFor(admin, 'product:updated', (p) => p.id === product.id);
+    expect(payload).toEqual(productSchema.parse({ ...product, stock: 200 }));
+    await barrier(customer);
+    expect(customer.payloads('product:updated')).toEqual([]);
+  });
+
+  it('admin sửa ngưỡng qua REST → admin khác nhận; sync:since có sự kiện này', async () => {
+    const product = await db.prisma.product.findFirstOrThrow({ orderBy: { sku: 'desc' } });
+    const lastSeqBefore = otherAdmin.lastSeq();
+
+    const res = await request(h.app)
+      .patch(`/products/${product.id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ lowStockThreshold: 42 })
+      .expect(200);
+    const updated = productSchema.parse(res.body);
+    expect(updated.lowStockThreshold).toBe(42);
+
+    const { payload } = await waitFor(otherAdmin, 'product:updated', (p) => p.id === product.id);
+    expect(payload).toEqual(updated);
+
+    const sync = await syncAck(otherAdmin, { lastSeq: lastSeqBefore });
+    const events = sync.ok && 'events' in sync.data ? sync.data.events : [];
+    expect(
+      events.filter((e) => e.event === 'product:updated').map((e) => e.envelope.payload),
+    ).toEqual([updated]);
   });
 });

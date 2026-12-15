@@ -107,6 +107,9 @@ export function createSocketPublisher({
       case 'simulator:mode':
         operator.emit(synced.event, synced.envelope);
         return;
+      case 'product:updated':
+        operator.emit(synced.event, synced.envelope);
+        return;
       default: {
         // Thêm sự kiện mới vào shared-types mà quên nhánh ở đây → lỗi biên dịch.
         const unhandled: never = synced;
