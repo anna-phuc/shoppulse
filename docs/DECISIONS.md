@@ -470,6 +470,51 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
   ~1.000 đơn mở, mất 24–25 phút giả lập để xuống dưới 200.
 - Muốn đổi tốc độ: chỉnh 50 (số đơn mở cho mỗi bậc k) hoặc mức trần 10 trong `scenarios.ts`.
 
+## D-042 – Theme Admin lưu ở cookie, server đọc trước lần paint đầu (khác SPEC)
+- Bối cảnh: SPEC ghi "ui slice lưu localStorage". Nhưng localStorage chỉ đọc được sau khi
+  JavaScript chạy, nên bật dark mode rồi F5 sẽ thấy trang sáng chớp qua, hoặc phải chèn script
+  chặn render vào `<head>`.
+- Lựa chọn: cookie `sp_admin_theme` (`light` | `dark`, `Path=/`, 1 năm, `SameSite=Lax`, `Secure`
+  khi https), **chỉ** dùng cookie, không lưu bản sao ở localStorage. Root layout `await cookies()`
+  → `<html data-theme style="color-scheme; background">` và store khởi tạo đúng theme, nên
+  `AntdRegistry` trích CSS của đúng theme ngay khi SSR. Đổi theme: dispatch `themeChanged` →
+  `ConfigProvider` render lại (không reload), listener ghi cookie, effect cập nhật `<html>`.
+- Không giữ localStorage cho theme vì không có lý do kỹ thuật: cookie đã là nguồn duy nhất server
+  đọc được; hai nơi lưu thì phải đồng bộ và có thể lệch nhau.
+- Trạng thái thu gọn Sider vẫn lưu localStorage (`shoppulse.admin.ui`) như SPEC: Sider chỉ hiện
+  sau khi khôi phục phiên ở client, nên không ảnh hưởng lần paint đầu; đọc sau khi mount để không
+  lệch hydration.
+- Hệ quả: root layout đọc cookie nên mọi route Admin render động (ƒ), không prerender tĩnh. Chấp
+  nhận được vì mọi trang Admin đều cần đăng nhập và dữ liệu realtime.
+- `PAGE_BACKGROUND` (nền `<html>`) là hằng số; test so với `theme.getDesignToken(...).colorBgLayout`
+  để đổi token mà quên cập nhật thì test báo.
+
+## D-043 – Cookie `sp_refresh` dùng chung giữa Admin và Customer (giới hạn đã biết)
+- Bối cảnh: cookie refresh đặt trên domain API, `path=/auth` (D-009), nên cả hai app gửi cùng một
+  cookie. Đăng nhập Customer rồi mở Admin thì `/auth/refresh` trả phiên khách; đăng nhập Admin rồi
+  mở Customer thì ngược lại. Mỗi trình duyệt chỉ có một phiên cho cả hai app.
+- Cách Admin xử lý (T07):
+  - Khởi động, refresh trả phiên `customer` → coi là chưa đăng nhập, **không** gọi `/auth/logout`
+    (để không đăng xuất người dùng khỏi Customer chỉ vì mở trang Admin).
+  - Đăng nhập bằng tài khoản khách ở trang Admin → server đã đặt cookie, nên Admin gọi ngay
+    `/auth/logout` để thu hồi phiên vừa tạo rồi báo "không có quyền".
+  - Giữa phiên, refresh trả phiên khách (người dùng vừa đăng nhập Customer ở tab khác) → kết thúc
+    phiên Admin như refresh thất bại.
+- Hạn chế còn lại: đăng nhập tài khoản khách ở Admin sẽ đăng xuất phiên Customer đang mở (cookie bị
+  ghi đè rồi thu hồi). Sửa tận gốc ở task server T23: login gửi kèm audience, server từ chối sai
+  vai trò **trước khi** đặt cookie, rồi tách cookie thành `sp_refresh_admin` / `sp_refresh`.
+
+## D-044 – Route guard của Admin chạy ở client
+- Bối cảnh: Next (Vercel) và API khác domain; cookie refresh httpOnly thuộc domain API nên server
+  Next (proxy/layout) không đọc được để biết người dùng đã đăng nhập chưa.
+- Lựa chọn: `SessionBootstrap` gọi `/auth/refresh` một lần khi app khởi động; trong lúc
+  `status = 'unknown'` cả trang dashboard lẫn trang login chỉ hiện màn chờ (không chớp form đăng
+  nhập). `AuthGate` (layout `(dashboard)`) chuyển người chưa đăng nhập tới
+  `/admin/login?next=<đường dẫn + query>`; trang login chuyển người đã đăng nhập tới `next`.
+- `next` chỉ nhận đường dẫn nội bộ `/admin...` (`safeNext`): chặn `//evil.com`, `\`, URL tuyệt
+  đối, `javascript:` và chính trang login, để không thành open redirect.
+- Đây là bảo vệ trải nghiệm, không phải bảo mật: dữ liệu vẫn chỉ trả khi API kiểm tra token.
+
 ## D-101 – Service dùng chung cho REST và Socket.IO, publisher được inject
 - Bối cảnh: đổi trạng thái đơn và gửi chat có thể đến từ REST, Socket.IO hoặc simulator.
 - Lựa chọn: logic nghiệp vụ nằm trong service (`orders.service`, `chat.service`) nhận `prisma`
@@ -495,6 +540,21 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
   các request khác chờ cùng promise rồi thử lại.
 - Lý do: refresh token xoay vòng (D-009) – hai lần refresh song song sẽ khiến lần sau
   dùng token đã bị thu hồi và bị đăng xuất nhầm.
+- Triển khai ở Admin (T07):
+  - `createSessionRefresher()` giữ một promise `inFlight`: lời gọi đầu tạo request, các lời gọi
+    tới trong lúc chờ nhận **cùng** promise; xong thì xoá để lần hết hạn sau refresh lại được.
+    Mỗi store có một refresher (truyền qua `thunk.extraArgument`), không có biến toàn cục, nên
+    SSR không chia sẻ trạng thái giữa các request và mỗi test có store riêng.
+  - Bootstrap lúc khởi động và `baseQueryWithReauth` dùng chung refresher đó: StrictMode chạy
+    effect hai lần, hoặc request đầu tiên 401 đúng lúc bootstrap đang refresh, vẫn chỉ có một
+    lần `/auth/refresh`.
+  - Mỗi request ghi lại token lúc gửi. Nhận 401: token trong store vẫn là token đã gửi → chờ
+    refresher; token đã khác (request khác vừa refresh xong) → thử lại ngay, không refresh nữa;
+    token đã bị xoá (phiên vừa kết thúc) → trả 401. Mỗi request thử lại tối đa một lần, nên
+    refresh xong mà vẫn 401 thì trả lỗi, không lặp.
+  - Refresh thất bại (401, lỗi mạng, body sai hợp đồng, hoặc phiên không phải admin) →
+    `sessionEnded` → listener `resetApiState` xoá cache dữ liệu server → `AuthGate` chuyển về
+    trang đăng nhập. 401 của chính `/auth/login|refresh|logout` không kích hoạt refresh.
 
 ## D-105 – realtime-client thuần TypeScript, không phụ thuộc framework
 - Lựa chọn: package `@shoppulse/realtime-client` lo kết nối, reconnect, ack, batch, sync;
