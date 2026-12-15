@@ -235,17 +235,21 @@ describe('đổi trạng thái ưu tiên đơn cũ (D-041)', () => {
 
   it('batch: true (normal) → đúng k = statusBatchSize(số đơn mở) đơn khác nhau, đều trong 30 đơn cũ nhất', async () => {
     await fillOpenOrders(w, 260);
+    let pickedBeyondTenth = 0;
     for (let i = 0; i < 10; i++) {
       const openCount = await w.db.prisma.order.count({ where: { status: { in: OPEN } } });
-      const oldestIds = new Set((await oldestOpen(w)).map((o) => o.id));
+      const oldestIds = (await oldestOpen(w)).map((o) => o.id);
       w.events.length = 0;
       expect(await w.scenarios.advanceStatus({ batch: true })).toBe(true);
 
       const ids = w.events.map((e) => (e.payload as Order).id);
       expect(ids).toHaveLength(statusBatchSize(openCount));
       expect(new Set(ids).size).toBe(ids.length);
-      for (const id of ids) expect(oldestIds.has(id)).toBe(true);
+      for (const id of ids) expect(oldestIds).toContain(id);
+      pickedBeyondTenth += ids.filter((id) => oldestIds.indexOf(id) >= 10).length;
     }
+    // Vùng chọn là cả 30 đơn, không chỉ 10 đơn cũ nhất (đơn mới vào vùng được chọn sớm hơn).
+    expect(pickedBeyondTenth).toBeGreaterThan(0);
     expect(statusBatchSize(260)).toBe(6); // khẳng định test thật sự chạy với k > 1
   });
 
