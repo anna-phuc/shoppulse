@@ -4,9 +4,10 @@ import {
   type Order,
   type OrderStatus,
 } from '@shoppulse/shared-types';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { systemClock } from '../src/lib/clock.js';
+import { HttpError } from '../src/lib/errors.js';
 import { createServices } from '../src/services.js';
 import { seededRandom } from '../src/simulator/clock.js';
 import { RESTOCK_TO, createScenarios } from '../src/simulator/scenarios.js';
@@ -202,6 +203,57 @@ describe('đổi trạng thái ưu tiên đơn cũ', () => {
       expect(
         canTransition(orderStatusSchema.parse(before?.status), updated?.status ?? 'pending'),
       ).toBe(true);
+    }
+  });
+});
+
+// ---------- Nạp lại kho và đụng độ ----------
+
+describe('products.restock', () => {
+  const w = world('restock', 4);
+  afterAll(() => w.db.cleanup());
+
+  it('chỉ nạp khi kho đang thấp hơn mức đích; kho đủ thì không ghi đè', async () => {
+    const [low, high] = await w.db.prisma.product.findMany({ orderBy: { sku: 'asc' }, take: 2 });
+    if (!low || !high) throw new Error('seed thiếu sản phẩm');
+    await w.db.prisma.product.update({ where: { id: low.id }, data: { stock: 3 } });
+    await w.db.prisma.product.update({ where: { id: high.id }, data: { stock: 250 } });
+
+    expect(await w.services.products.restock(low.id, RESTOCK_TO)).toBe(true);
+    expect(await w.services.products.restock(high.id, RESTOCK_TO)).toBe(false);
+
+    const stockOf = async (id: string) =>
+      (await w.db.prisma.product.findUniqueOrThrow({ where: { id } })).stock;
+    expect(await stockOf(low.id)).toBe(RESTOCK_TO);
+    expect(await stockOf(high.id)).toBe(250);
+  });
+});
+
+describe('đụng độ với admin', () => {
+  const w = world('race', 6);
+  afterAll(() => w.db.cleanup());
+
+  it.each([
+    ['409 CONFLICT', new HttpError(409, 'CONFLICT', 'đã đổi')],
+    ['422 INVALID_TRANSITION', new HttpError(422, 'INVALID_TRANSITION', 'không hợp lệ')],
+  ])('updateStatus ném %s → advanceStatus bỏ lượt (false), không ném', async (_label, error) => {
+    const spy = vi.spyOn(w.services.orders, 'updateStatus').mockRejectedValueOnce(error);
+    try {
+      await expect(w.scenarios.advanceStatus()).resolves.toBe(false);
+      expect(spy).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('lỗi khác (không phải đụng độ) → ném ra để simulator log', async () => {
+    const spy = vi
+      .spyOn(w.services.orders, 'updateStatus')
+      .mockRejectedValueOnce(new Error('DB hỏng'));
+    try {
+      await expect(w.scenarios.advanceStatus()).rejects.toThrow('DB hỏng');
+    } finally {
+      spy.mockRestore();
     }
   });
 });

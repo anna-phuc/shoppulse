@@ -211,6 +211,49 @@ describe('Simulator – paused, stop, setMode', () => {
     expect(calls.order + calls.status).toBe(before);
   });
 
+  it('stop() chỉ resolve sau khi lượt đang ghi DB chạy xong', async () => {
+    let finishOrder: () => void = () => undefined;
+    let orderStarted = false;
+    const scenarios: Scenarios = {
+      createOrder: () => {
+        orderStarted = true;
+        return new Promise<boolean>((resolve) => {
+          finishOrder = () => resolve(true);
+        });
+      },
+      advanceStatus: () => Promise.resolve(true),
+      sendCustomerMessage: () => Promise.resolve(true),
+    };
+    const manual = createManualClock(1);
+    const simulator = new Simulator({
+      scenarios,
+      publisher: { publish: () => undefined },
+      clock: manual.clock,
+      logger: silentLogger(),
+      initialMode: 'normal',
+    });
+    simulator.start();
+    // Lượt tạo đơn đầu tiên đến hạn trong 3–8 giây; không chờ settle vì lượt này cố ý treo.
+    await manual.advance(SIMULATOR_TIMING.normal.order[1], () => Promise.resolve());
+    // Hàng đợi gọi task ở microtask sau: chờ điều kiện (không chờ thời gian cố định).
+    await vi.waitFor(() => {
+      expect(orderStarted).toBe(true);
+    });
+
+    let stopped = false;
+    const stopping = simulator.stop().then(() => {
+      stopped = true;
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(stopped).toBe(false);
+
+    finishOrder();
+    await stopping;
+    expect(stopped).toBe(true);
+    expect(manual.pendingTimers()).toBe(0);
+  });
+
   it('đồng hồ thật: sau stop(), mọi setTimeout simulator đã tạo đều đã chạy hoặc đã bị huỷ', async () => {
     const created = new Set<unknown>();
     const done = new Set<unknown>();
