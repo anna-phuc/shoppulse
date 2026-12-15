@@ -515,6 +515,27 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
   đối, `javascript:` và chính trang login, để không thành open redirect.
 - Đây là bảo vệ trải nghiệm, không phải bảo mật: dữ liệu vẫn chỉ trả khi API kiểm tra token.
 
+## D-045 – Refresh thất bại tách thành `rejected` và `unavailable`
+- Bối cảnh: bản đầu của T07 coi mọi lần refresh không thành công là hết phiên. Mạng chập chờn
+  hoặc server khởi động lại (5xx) sẽ đăng xuất admin đang làm việc và xoá cache, dù refresh token
+  vẫn hợp lệ.
+- Lựa chọn: `RefreshOutcome` có 3 loại.
+  - `admin`: có phiên admin mới.
+  - `rejected`: server nói rõ phiên không dùng được cho Admin: **401** (cookie không có, hết hạn,
+    bị thu hồi; server đã xoá cookie) hoặc phiên của khách (D-043). → kết thúc phiên.
+  - `unavailable`: không có câu trả lời dùng được: lỗi mạng/CORS, 5xx, status khác (403 origin,
+    429…), body sai hợp đồng hoặc không phải JSON. → chưa biết phiên còn hay không, **không**
+    đăng xuất.
+- Giữa phiên (`baseQueryWithReauth`): `unavailable` → giữ token và cache, request đó trả 401 của
+  nó; refresher không giữ kết quả lỗi, nên request kế tiếp refresh lại và tự hồi phục khi server
+  lên.
+- Lúc khởi động (`restoreSession`): `unavailable` → `status` vẫn `unknown`, bật
+  `auth.restoreUnavailable`; trang dashboard và trang login hiện "Không kết nối được máy chủ" +
+  nút "Thử lại" thay vì đưa về trang đăng nhập (phiên có thể vẫn còn). Không tự thử lại theo hẹn
+  giờ, để không bắn request liên tục khi server sập; StrictMode vẫn chỉ một request.
+- Khác T07.md: `AuthState` thêm trường `restoreUnavailable` ngoài `{ user, accessToken, status }`;
+  giữ `status` đúng 3 giá trị để các task sau không phải xử lý thêm trạng thái.
+
 ## D-101 – Service dùng chung cho REST và Socket.IO, publisher được inject
 - Bối cảnh: đổi trạng thái đơn và gửi chat có thể đến từ REST, Socket.IO hoặc simulator.
 - Lựa chọn: logic nghiệp vụ nằm trong service (`orders.service`, `chat.service`) nhận `prisma`
@@ -552,9 +573,10 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
     refresher; token đã khác (request khác vừa refresh xong) → thử lại ngay, không refresh nữa;
     token đã bị xoá (phiên vừa kết thúc) → trả 401. Mỗi request thử lại tối đa một lần, nên
     refresh xong mà vẫn 401 thì trả lỗi, không lặp.
-  - Refresh thất bại (401, lỗi mạng, body sai hợp đồng, hoặc phiên không phải admin) →
-    `sessionEnded` → listener `resetApiState` xoá cache dữ liệu server → `AuthGate` chuyển về
-    trang đăng nhập. 401 của chính `/auth/login|refresh|logout` không kích hoạt refresh.
+  - Server từ chối refresh (401, hoặc phiên không phải admin) → `sessionEnded` → listener
+    `resetApiState` xoá cache dữ liệu server → `AuthGate` chuyển về trang đăng nhập. Không làm
+    mới được (lỗi mạng, 5xx…) thì **không** đăng xuất (D-045). 401 của chính
+    `/auth/login|refresh|logout` không kích hoạt refresh.
 
 ## D-105 – realtime-client thuần TypeScript, không phụ thuộc framework
 - Lựa chọn: package `@shoppulse/realtime-client` lo kết nối, reconnect, ack, batch, sync;
