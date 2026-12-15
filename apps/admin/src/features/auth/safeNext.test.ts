@@ -25,8 +25,18 @@ describe('safeNext', () => {
     ['javascript:alert(1)'],
     ['/admin/login'],
     ['/admin/login?next=/admin'],
+    // Kiểm tra trên đường dẫn đã chuẩn hoá: `..`, `%2e%2e`, `\\` không được thoát khỏi /admin.
+    ['/admin/../../x'],
+    ['/admin/..\\..\\x'],
+    ['/admin/%2e%2e/customer'],
+    ['/admin/orders/../login'],
+    ['/admin/%2E%2E/admin/login'],
   ])('đích không an toàn hoặc vô nghĩa %s → /admin', (input) => {
     expect(safeNext(input)).toBe('/admin');
+  });
+
+  it('trả về đường dẫn đã chuẩn hoá', () => {
+    expect(safeNext('/admin/./orders/../inbox?x=1')).toBe('/admin/inbox?x=1');
   });
 
   it('loginUrl mã hoá trang hiện tại vào next', () => {
