@@ -1,5 +1,12 @@
-import { PageTitle } from '@/shared/PageTitle';
+import { Suspense } from 'react';
 
-export default function OrdersPage() {
-  return <PageTitle>Đơn hàng</PageTitle>;
+import { OrdersPage } from '@/features/orders/OrdersPage';
+import { FullScreenSpinner } from '@/shared/FullScreenSpinner';
+
+export default function OrdersRoute() {
+  return (
+    <Suspense fallback={<FullScreenSpinner />}>
+      <OrdersPage />
+    </Suspense>
+  );
 }

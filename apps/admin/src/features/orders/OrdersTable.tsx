@@ -1,0 +1,176 @@
+'use client';
+
+import type { OrderListItem, OrderSort, Paginated } from '@shoppulse/shared-types';
+import { Button, Empty, Table, Typography, type TableColumnsType, type TableProps } from 'antd';
+import type { SortOrder } from 'antd/es/table/interface';
+
+import { formatVnd } from '@/shared/formatVnd';
+import { RelativeTime } from '@/shared/RelativeTime';
+import { StatusTag } from '@/shared/StatusTag';
+
+import { DEFAULT_ORDER_FILTERS, hasActiveFilters, type OrderFilters } from './orderFilters';
+
+const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
+
+type SortField = 'total' | 'createdAt';
+
+function sortOrderOf(sort: OrderSort, field: SortField): SortOrder {
+  const [sortField, direction] = sort.split(':');
+  if (sortField !== field) return null;
+  return direction === 'asc' ? 'ascend' : 'descend';
+}
+
+const totalQuantity = (order: OrderListItem) =>
+  order.items.reduce((sum, item) => sum + item.qty, 0);
+
+type Props = {
+  data: Paginated<OrderListItem> | undefined;
+  isFetching: boolean;
+  filters: OrderFilters;
+  selectedIds: readonly string[];
+  onSelect: (ids: string[]) => void;
+  onPageChange: (page: number, pageSize: number) => void;
+  onSortChange: (sort: OrderSort) => void;
+  onOpen: (id: string) => void;
+  onClear: () => void;
+  onFirstPage: () => void;
+};
+
+/**
+ * `data` là kết quả thành công gần nhất (không phải `currentData`): đổi trang hay bộ lọc thì
+ * bảng giữ các dòng cũ + spinner cho tới khi có dữ liệu mới, không nháy trống.
+ */
+export function OrdersTable({
+  data,
+  isFetching,
+  filters,
+  selectedIds,
+  onSelect,
+  onPageChange,
+  onSortChange,
+  onOpen,
+  onClear,
+  onFirstPage,
+}: Props) {
+  const columns: TableColumnsType<OrderListItem> = [
+    {
+      title: 'Mã đơn',
+      dataIndex: 'code',
+      render: (code: string, order) => (
+        <Typography.Link
+          strong
+          onClick={(event) => {
+            event.stopPropagation();
+            onOpen(order.id);
+          }}
+        >
+          {code}
+        </Typography.Link>
+      ),
+    },
+    { title: 'Khách', dataIndex: 'customerName' },
+    {
+      title: 'Số lượng',
+      key: 'quantity',
+      align: 'right',
+      render: (_, order) => totalQuantity(order),
+    },
+    {
+      title: 'Tổng tiền',
+      dataIndex: 'total',
+      key: 'total',
+      align: 'right',
+      sorter: true,
+      sortOrder: sortOrderOf(filters.sort, 'total'),
+      render: (total: number) => formatVnd(total),
+    },
+    {
+      title: 'Trạng thái',
+      dataIndex: 'status',
+      render: (status: OrderListItem['status']) => <StatusTag status={status} />,
+    },
+    {
+      title: 'Thời gian',
+      dataIndex: 'createdAt',
+      key: 'createdAt',
+      sorter: true,
+      sortOrder: sortOrderOf(filters.sort, 'createdAt'),
+      render: (createdAt: string) => <RelativeTime iso={createdAt} />,
+    },
+  ];
+
+  const handleChange: TableProps<OrderListItem>['onChange'] = (
+    pagination,
+    _filters,
+    sorter,
+    extra,
+  ) => {
+    if (extra.action === 'sort') {
+      const one = Array.isArray(sorter) ? sorter[0] : sorter;
+      const field = one?.columnKey;
+      if ((field === 'total' || field === 'createdAt') && one?.order) {
+        onSortChange(`${field}:${one.order === 'ascend' ? 'asc' : 'desc'}`);
+      } else {
+        onSortChange(DEFAULT_ORDER_FILTERS.sort);
+      }
+      return;
+    }
+    if (extra.action === 'paginate') {
+      onPageChange(pagination.current ?? 1, pagination.pageSize ?? filters.pageSize);
+    }
+  };
+
+  const emptyText = isFetching ? (
+    // Đang tải: chưa kết luận "không có đơn" (không chớp trạng thái rỗng).
+    <div style={{ height: 120 }} />
+  ) : data && data.total > 0 ? (
+    <Empty description="Trang này không còn đơn nào.">
+      <Button onClick={onFirstPage}>Về trang 1</Button>
+    </Empty>
+  ) : hasActiveFilters(filters) ? (
+    <Empty description="Không có đơn nào khớp bộ lọc. Thử bỏ bớt điều kiện hoặc xoá lọc.">
+      <Button type="primary" onClick={onClear}>
+        Xoá lọc
+      </Button>
+    </Empty>
+  ) : (
+    <Empty description="Chưa có đơn hàng nào." />
+  );
+
+  return (
+    <Table<OrderListItem>
+      rowKey="id"
+      columns={columns}
+      dataSource={data?.items ?? []}
+      loading={isFetching}
+      locale={{ emptyText }}
+      onChange={handleChange}
+      rowSelection={{
+        selectedRowKeys: [...selectedIds],
+        onChange: (keys) => {
+          onSelect(keys.map(String));
+        },
+      }}
+      onRow={(order) => ({
+        onClick: (event) => {
+          // Bấm ô chọn (checkbox) không mở Drawer.
+          if (
+            event.target instanceof Element &&
+            event.target.closest('.ant-table-selection-column')
+          )
+            return;
+          onOpen(order.id);
+        },
+        style: { cursor: 'pointer' },
+      })}
+      pagination={{
+        current: filters.page,
+        pageSize: filters.pageSize,
+        total: data?.total ?? 0,
+        showSizeChanger: true,
+        pageSizeOptions: PAGE_SIZE_OPTIONS,
+        showTotal: (total) => `${String(total)} đơn`,
+      }}
+    />
+  );
+}
