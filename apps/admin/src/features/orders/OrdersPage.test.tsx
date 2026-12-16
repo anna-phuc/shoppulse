@@ -130,6 +130,25 @@ describe('Orders: bộ lọc trên URL', () => {
 });
 
 describe('Orders: bảng giữ dữ liệu cũ khi tải', () => {
+  it('lần tải đầu: chưa có dữ liệu thì không hiện "chưa có đơn", tải xong mới hiện', async () => {
+    const first = deferred();
+    mockOrdersApi({
+      list: async () => {
+        await first.promise;
+        return page([]);
+      },
+    });
+    renderPage('/admin/orders');
+
+    await waitFor(() => {
+      expect(document.querySelector('.ant-spin-spinning')).not.toBeNull();
+    });
+    expect(screen.queryByText('Chưa có đơn hàng nào.')).toBeNull();
+
+    first.resolve();
+    expect(await screen.findByText('Chưa có đơn hàng nào.')).toBeTruthy();
+  });
+
   it('chuyển trang: dòng cũ vẫn hiện trong lúc tải trang mới, không nháy trống', async () => {
     const page2 = deferred();
     const calls = mockOrdersApi({
@@ -447,22 +466,27 @@ describe('Orders: xác nhận hàng loạt', () => {
     expect(screen.queryByRole('button', { name: /Xác nhận \d+ đơn/ })).toBeNull();
   });
 
-  it('đổi trang thì bỏ chọn', async () => {
+  it('đổi trang thì bỏ chọn: quay lại trang cũ không còn đơn đã chọn', async () => {
+    const first = makeOrder({ id: 'o_p1', code: 'SP0001' });
     mockOrdersApi({
       list: (url) =>
         url.searchParams.get('page') === '2'
           ? page([makeOrder({ code: 'SP0021' })], { page: 2, total: 25 })
-          : page([makeOrder({ code: 'SP0001' })], { total: 25 }),
+          : page([first], { total: 25 }),
     });
     const user = userEvent.setup();
     renderPage('/admin/orders');
-    await user.click(
-      within(rowOf(await screen.findByText('SP0001').then(() => 'SP0001'))).getByRole('checkbox'),
-    );
+    await screen.findByText('SP0001');
+    await user.click(within(rowOf('SP0001')).getByRole('checkbox'));
     expect(screen.getByRole('button', { name: 'Xác nhận 1 đơn' })).toBeTruthy();
 
     await user.click(screen.getByRole('button', { name: 'Trang 2' }));
     await screen.findByText('SP0021');
+    expect(screen.queryByRole('button', { name: /Xác nhận \d+ đơn/ })).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Trang 1' }));
+    await screen.findByText('SP0001');
+    expect(within(rowOf('SP0001')).getByRole<HTMLInputElement>('checkbox').checked).toBe(false);
     expect(screen.queryByRole('button', { name: /Xác nhận \d+ đơn/ })).toBeNull();
   });
 });
