@@ -545,6 +545,10 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
 - Nút X: Drawer được mở trong app bằng `push` và URL nền vẫn như lúc mở → `router.back()` (sau đó
   bấm Back không quay lại URL có `?order=`). Vào thẳng bằng link/F5, hoặc đã đổi bộ lọc trong lúc
   mở → `replace` bỏ `?order=` (`back()` lúc đó sẽ rời trang hoặc về URL lọc cũ).
+- `router.replace` của Next là điều hướng bất đồng bộ (chờ RSC của trang); trong lúc chờ,
+  `useSearchParams` vẫn trả URL cũ. Thử tay thấy chọn nhanh 2 trạng thái chỉ còn trạng thái sau.
+  `useOrderFilters` nhớ query vừa yêu cầu và dùng nó cho tới khi URL thật bắt kịp; URL đổi sang
+  nơi khác (Back, link) thì URL thắng.
 - URL sai (sửa tay, link cũ) không bao giờ làm hỏng trang: parse **từng field** bằng
   `ordersQuerySchema.shape[field]`, field nào sai chỉ field đó về mặc định; `from > to` bỏ cả hai.
   Server vẫn trả VALIDATION cho query sai (D-014); fallback là việc của frontend.
