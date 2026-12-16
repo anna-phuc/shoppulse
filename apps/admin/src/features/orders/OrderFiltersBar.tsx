@@ -60,7 +60,7 @@ export function OrderFiltersBar({ filters, onChange, onClear }: Props) {
         placeholder="Trạng thái"
         aria-label="Lọc theo trạng thái"
         style={{ minWidth: 240 }}
-        maxTagCount="responsive"
+        maxTagCount={2}
         options={statusOptions}
         value={filters.status ?? []}
         onChange={(values) => {
