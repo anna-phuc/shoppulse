@@ -5,7 +5,7 @@ import { HttpResponse } from 'msw';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { deferred } from '@/test/msw';
-import { historyState, navigation, startHistory } from '@/test/navigation';
+import { historyState, navigation, setLocation, startHistory } from '@/test/navigation';
 import { authenticated, renderWithStore } from '@/test/render';
 
 import { SEARCH_DEBOUNCE_MS } from './OrderFiltersBar';
@@ -75,6 +75,55 @@ describe('Orders: bộ lọc trên URL', () => {
       expect(calls.list.at(-1)?.searchParams.get('status')).toBe('shipping');
     });
     expect(calls.list.at(-1)?.searchParams.get('page')).toBeNull();
+  });
+
+  it('chọn 2 trạng thái liên tiếp khi URL chưa kịp đổi (Next đang tải RSC) → cộng dồn, không đè', async () => {
+    const calls = mockOrdersApi({ list: () => page([makeOrder()]) });
+    const user = userEvent.setup();
+    // Chế độ mặc định của mock: router.replace chỉ ghi lời gọi, URL đứng yên như lúc Next chưa xong.
+    setLocation('/admin/orders', '?q=nguyen');
+    renderWithStore(<OrdersPage />, { auth: authenticated() });
+    await waitFor(() => {
+      expect(calls.list).toHaveLength(1);
+    });
+
+    await user.click(screen.getByRole('combobox', { name: 'Lọc theo trạng thái' }));
+    await user.click(await screen.findByTitle('Chờ xác nhận'));
+    await user.click(screen.getByTitle('Đã xác nhận'));
+
+    expect(navigation.router.replace).toHaveBeenLastCalledWith(
+      '/admin/orders?status=pending%2Cconfirmed&q=nguyen',
+      { scroll: false },
+    );
+    await waitFor(() => {
+      expect(calls.list.at(-1)?.searchParams.get('status')).toBe('pending,confirmed');
+    });
+  });
+
+  it('URL đã bắt kịp rồi Back về đúng URL cũ → hiện theo URL, không bị giá trị đang chờ đè', async () => {
+    const calls = mockOrdersApi({ list: () => page([makeOrder()]) });
+    const user = userEvent.setup();
+    renderPage('/admin/orders?status=pending', ['/admin/orders?status=pending']);
+    await waitFor(() => {
+      expect(calls.list).toHaveLength(1);
+    });
+
+    await user.click(screen.getByRole('combobox', { name: 'Lọc theo trạng thái' }));
+    await user.click(await screen.findByTitle('Đang giao'));
+    expect(historyState().current).toBe('/admin/orders?status=pending%2Cshipping');
+
+    act(() => {
+      navigation.router.back();
+    });
+    expect(historyState().current).toBe('/admin/orders?status=pending');
+    // Trang `status=pending` đã có trong cache RTK Query nên không có request mới; kiểm tra trên UI.
+    const select = screen
+      .getByRole('combobox', { name: 'Lọc theo trạng thái' })
+      .closest('.ant-select');
+    await waitFor(() => {
+      expect(select?.textContent).not.toContain('Đang giao');
+    });
+    expect(select?.textContent).toContain('Chờ xác nhận');
   });
 
   it('(3) gõ 5 ký tự nhanh → chỉ 1 request sau 300ms, không có lệnh push nào', async () => {
