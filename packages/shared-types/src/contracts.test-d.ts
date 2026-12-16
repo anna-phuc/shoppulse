@@ -1,8 +1,9 @@
 import { describe, expectTypeOf, it } from 'vitest';
+import type { z } from 'zod';
 
-import type { OrdersQuery } from './api';
+import type { LoginResponse, OrdersQuery } from './api';
 import { ROOMS } from './constants';
-import type { AckCallback, AckResult } from './errors';
+import type { AckCallback, AckResult, ApiErrorBody } from './errors';
 import type {
   ClientToServerEvents,
   ServerEnvelope,
@@ -11,6 +12,7 @@ import type {
   SyncedEvent,
 } from './events';
 import type { OrderStatus } from './order-status';
+import type { apiErrorBodySchema, loginResponseSchema } from './schemas/responses';
 import type { AuthUser, KpiSnapshot, Message, Order, Product, SimulatorModeState } from './types';
 
 type EnvelopeOf<K extends keyof ServerToClientEvents> = Parameters<ServerToClientEvents[K]>[0];
@@ -102,5 +104,15 @@ describe('OrdersQuery', () => {
     expectTypeOf<OrdersQuery['sort']>().toEqualTypeOf<
       'createdAt:desc' | 'createdAt:asc' | 'total:desc' | 'total:asc'
     >();
+  });
+});
+
+describe('schema response khớp kiểu có sẵn (T07)', () => {
+  it('z.infer<apiErrorBodySchema> = ApiErrorBody', () => {
+    expectTypeOf<z.infer<typeof apiErrorBodySchema>>().toEqualTypeOf<ApiErrorBody>();
+  });
+
+  it('z.infer<loginResponseSchema> = LoginResponse', () => {
+    expectTypeOf<z.infer<typeof loginResponseSchema>>().toEqualTypeOf<LoginResponse>();
   });
 });
