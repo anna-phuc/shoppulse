@@ -24,6 +24,10 @@ export function OrdersPage() {
     viewKey,
     ids: [],
   });
+  if (selection.viewKey !== viewKey) {
+    // Xoá hẳn (không chỉ ẩn), để quay lại trang/bộ lọc cũ không hiện lại lựa chọn cũ.
+    setSelection({ viewKey, ids: [] });
+  }
   const selectedIds = selection.viewKey === viewKey ? selection.ids : [];
   const selectedRows = (data?.items ?? []).filter((order) => selectedIds.includes(order.id));
 
