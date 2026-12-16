@@ -536,6 +536,39 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
 - Khác T07.md: `AuthState` thêm trường `restoreUnavailable` ngoài `{ user, accessToken, status }`;
   giữ `status` đúng 3 giá trị để các task sau không phải xử lý thêm trạng thái.
 
+## D-046 – Orders: bộ lọc `replace`, Drawer `push`, đóng Drawer tuỳ cách mở
+- Bộ lọc, trang, sắp xếp nằm trên URL và đổi bằng `router.replace(url, { scroll: false })`: gõ tìm
+  kiếm (debounce 300 ms) hay chuyển trang không thêm mục lịch sử; Back rời màn Orders chứ không
+  lùi qua từng ký tự. Đổi bộ lọc/sắp xếp → về trang 1.
+- Mở Drawer `?order=<id>` bằng `push`, để Back của trình duyệt đóng Drawer. Đang mở đơn này mà
+  chọn đơn khác → `replace` (không chồng thêm mục).
+- Nút X: Drawer được mở trong app bằng `push` và URL nền vẫn như lúc mở → `router.back()` (sau đó
+  bấm Back không quay lại URL có `?order=`). Vào thẳng bằng link/F5, hoặc đã đổi bộ lọc trong lúc
+  mở → `replace` bỏ `?order=` (`back()` lúc đó sẽ rời trang hoặc về URL lọc cũ).
+- URL sai (sửa tay, link cũ) không bao giờ làm hỏng trang: parse **từng field** bằng
+  `ordersQuerySchema.shape[field]`, field nào sai chỉ field đó về mặc định; `from > to` bỏ cả hai.
+  Server vẫn trả VALIDATION cho query sai (D-014); fallback là việc của frontend.
+
+## D-047 – Orders: giữ dữ liệu cũ khi tải bằng `data` của RTK Query
+- Bảng dùng `data` (kết quả thành công gần nhất, giữ nguyên khi args đổi) với
+  `loading={isFetching}`, không dùng `currentData` (về `undefined` khi args đổi). Chuyển trang/đổi
+  bộ lọc: các dòng cũ + spinner cho tới khi có kết quả mới; bảng không nháy trống, không nhảy
+  chiều cao.
+- Trạng thái rỗng ("Không có đơn nào khớp bộ lọc" + "Xoá lọc") chỉ hiện khi **không** `isFetching`
+  và kết quả rỗng. Drawer thì ngược lại, dùng `currentData`, để đổi đơn không hiện tạm đơn trước.
+
+## D-048 – Orders: cập nhật một đơn không tải lại cả bảng
+- Đổi trạng thái thành công: ghi đơn server trả về vào cache chi tiết (`updateQueryData`, giữ
+  `customer` vì PATCH chỉ trả `Order`) và vá dòng đó trong **mọi** trang `getOrders` đang cache
+  (`selectCachedArgsForQuery`), rồi invalidate `{ type: 'Order', id: 'LIST' }` vì đơn có thể
+  không còn khớp bộ lọc. Bulk làm tương tự cho các kết quả `ok`.
+- 409: `message.warning`, gọi lại riêng `GET /orders/:id` (`forceRefetch`) rồi vá dòng của đơn
+  đó trong các trang danh sách. **Không** invalidate tag: invalidate `Order` sẽ tải lại mọi bảng
+  đang mở; dữ liệu chỉ sai ở đúng một đơn.
+- Mọi lần vá bỏ qua bản có `version` nhỏ hơn bản trong cache, để phản hồi đến muộn không ghi đè
+  dữ liệu mới hơn (cùng quy tắc với listener realtime ở T11, D-106).
+- Chờ server trả về rồi mới cập nhật; optimistic update để T12.
+
 ## D-101 – Service dùng chung cho REST và Socket.IO, publisher được inject
 - Bối cảnh: đổi trạng thái đơn và gửi chat có thể đến từ REST, Socket.IO hoặc simulator.
 - Lựa chọn: logic nghiệp vụ nằm trong service (`orders.service`, `chat.service`) nhận `prisma`
