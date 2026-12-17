@@ -732,6 +732,50 @@ Bổ sung (T10), không đổi mục 1–5:
   - Còn mở, chưa làm: `online` khi đang `reconnecting` (Manager chờ backoff, không có refresh chờ)
     chưa đặt lại backoff; trình duyệt thường đã báo `offline` trước nên hiếm gặp.
 
+## D-053 – Admin T11: realtime vào Redux, một lần ghi cache cho mỗi lô
+- Luồng: `RealtimeClient.onBatch` → `socket/eventsReceived(events)` → listener vá cache RTK Query.
+  Client tạo **lười** ở `socket/connect` đầu tiên, trong closure của `createSocketMiddleware()` (mỗi
+  store một client; SSR và store thừa do StrictMode tạo không mở socket). Callback của client đăng
+  ký một lần lúc tạo. `socket/connect` / `socket/disconnect` tự dispatch khi `auth.status` vào / rời
+  `authenticated`.
+- `refreshToken` dùng refresher có mutex của T07: `admin` → `tokenRefreshed`, `true`; `rejected` →
+  `false`; `unavailable` → `'unavailable'` (D-045, D-051 mục 6). `onAuthFailed` → thunk `logout()`
+  (thu hồi refresh token, đúng cả ca D-051 mục 2). Hai callback này bọc `try/catch`, lỗi tới
+  `onListenerError`; `refreshToken` lỗi trả `false` (nghĩa D-051). Cờ `NEXT_PUBLIC_DEMO_TOOLS=true`
+  → `enableDemoTools`.
+- **Một lần ghi cache cho mỗi lô:** listener tính data mới của mọi entry `getOrders`/`getOrder` bị
+  ảnh hưởng (`createNextState`, áp cả lô theo thứ tự) rồi ghi bằng **một**
+  `upsertQueryEntries(entries, { keepRequestState: true, keepUnusedDataTimer: true })`.
+  `keepRequestState` chỉ đổi `data`, fetch đang chạy vẫn hạ cánh. Không dùng `updateQueryData`
+  (một action mỗi entry) và `batch` của react-redux 9 (no-op, không giảm số lần store báo
+  subscriber). Số đếm banner và highlight tính trong reducer của chính `eventsReceived`, nên mỗi lô
+  có tối đa 2 lần commit.
+- **Banner đếm theo bảng đang xem** (khác cách đọc sát chữ "mỗi cache" của T11.md): màn Orders báo
+  bộ lọc đang hiện (`ordersViewChanged`, `null` khi rời màn); đơn mới mà bảng đó không hiện được
+  (`acceptsNewOrder`) → `newOrdersPending + 1`. Đếm theo từng cache thì cache trang khác còn giữ 60
+  giây sẽ làm hiện banner trên trang 1, và nhiều cache đếm trùng. Về trang 1 không lọc (cỡ trang
+  bất kỳ) → về 0. "Xem": trang 1, bỏ lọc, sort `createdAt:desc`, giữ `pageSize` và Drawer, tải lại
+  đúng bảng đó (`forceRefetch`).
+- Chèn đơn mới khi bảng là trang 1, sort mới nhất, bộ lọc trạng thái/ngày (ngày VN, D-102) khớp.
+  **Có `q` → coi là không khớp:** server tìm `q` theo `nameSearch` đã chuẩn hoá (D-024) và theo
+  mã; chép lại cách so đó ở client dễ lệch, nên báo bằng banner thay vì chèn có thể sai. Đơn đã có
+  trong trang không chèn lại. `order:updated` chỉ nhận `version` lớn hơn (chặt); đơn không còn khớp
+  bộ lọc trạng thái giữ nguyên chỗ, làm mờ.
+- **Tên khách:** dòng mới lấy `customerName` từ chính payload `order:created` (D-108 đổi payload
+  thành `OrderListItem`), qua một hàm duy nhất `orderRowFromCreated`. Không tra tên trong cache.
+  `order:updated` và response/ack cập nhật trạng thái vẫn là `Order`: luôn **gộp** trường của
+  `Order` vào bản cache (`mergeOrderFields`), giữ `customerName` của dòng và `customer` của chi tiết.
+- **Resync invalidate cả type `Order`** (khác T11.md ghi `{ type: 'Order', id: 'LIST' }`), cùng
+  `Kpi`, `Product`, `Conversation`, `Message`: Drawer đang mở (`getOrder`) cũng có thể đã lỡ
+  `order:updated`.
+- Lệch nhỏ khác: slice `connection` có `lastConnectedAt` (theo T11.md), không có `lastSeq` (SPEC);
+  badge thêm `connecting` (vàng "Đang kết nối…"), `idle` thì ẩn; banner dùng `role="status"` thay
+  `alert` để burst không đọc to liên tục; highlight 2 giây bằng một hẹn giờ tới mốc hết hạn sớm
+  nhất, CSS transition tắt khi `prefers-reduced-motion`. Chưa có `socket/emit` (không ack); T15
+  thêm khi cần.
+- Rủi ro đã biết: fetch danh sách bắt đầu **trước** khi đơn được tạo mà hạ cánh **sau** lần chèn
+  sẽ ghi đè, đơn đó chỉ hiện ở lần tải sau (ví dụ ngay sau khi bấm "Xem").
+
 ## D-101 – Service dùng chung cho REST và Socket.IO, publisher được inject
 - Bối cảnh: đổi trạng thái đơn và gửi chat có thể đến từ REST, Socket.IO hoặc simulator.
 - Lựa chọn: logic nghiệp vụ nằm trong service (`orders.service`, `chat.service`) nhận `prisma`

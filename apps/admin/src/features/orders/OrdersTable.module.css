@@ -1,0 +1,24 @@
+/*
+ * Dòng của bảng Orders. Chọn theo thuộc tính data-* (OrdersTable đặt), tiền tố `.ant-table-tbody`
+ * để thắng nền mặc định của ô AntD; hover/chọn dòng của AntD vẫn ưu tiên hơn.
+ */
+
+/* Đơn mới: nền nổi bật, bỏ highlight sau 2 giây thì nhạt dần. */
+.table :global(.ant-table-tbody) > tr[data-highlighted] > td {
+  background-color: var(--ant-color-warning-bg, #fffbe6);
+}
+
+.table :global(.ant-table-tbody) > tr > td {
+  transition: background-color 800ms ease-out;
+}
+
+/* Đơn đã đổi trạng thái, không còn khớp bộ lọc: giữ chỗ (không nhảy dòng) nhưng làm mờ. */
+.table :global(.ant-table-tbody) > tr[data-stale] > td {
+  opacity: 0.5;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .table :global(.ant-table-tbody) > tr > td {
+    transition: none;
+  }
+}

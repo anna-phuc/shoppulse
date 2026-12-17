@@ -7,6 +7,14 @@ import { resetNavigation } from './navigation';
 
 vi.mock('next/navigation', async () => (await import('./navigation')).nextNavigationMock);
 
+// Mặc định không store nào trong test mở socket thật (đăng nhập → `socket/connect`, T11). Test cần
+// điều khiển client thì truyền `makeStore({ realtime: { createClient } })`.
+vi.mock('@/socket/realtimeClient', async () => {
+  // Module này chỉ có một export lúc chạy (còn lại là type).
+  const { createFakeClientFactory } = await import('@/socket/fakeRealtimeClient');
+  return { createRealtimeClient: createFakeClientFactory().createClient };
+});
+
 // AntD (Grid, Sider responsive) cần matchMedia; jsdom không có.
 Object.defineProperty(window, 'matchMedia', {
   writable: true,
