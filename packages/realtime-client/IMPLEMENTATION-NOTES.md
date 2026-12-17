@@ -303,3 +303,124 @@ Socket.IO "v4" là của dòng 4.x; changelog liệt kê 4.8.4 là bản mới n
 - Vitest type test (`*.test-d.ts`): https://vitest.dev/guide/testing-types
 
 Khi docs và type đã cài khác nhau, tin type trong `node_modules/socket.io-client/build/esm/*.d.ts`.
+
+---
+
+# T10 – Ghi chú cho phiên viết code
+
+Phiên viết test đã để lại 34 test runtime đỏ, 3 type test mới (đã xanh) và các khai báo trong
+`src/`. Làm cho test xanh mà **không sửa file test**; test có vẻ sai thì dừng lại và báo người dùng
+(docs/tasks/T10.md, "Chế độ làm việc").
+
+Đọc trước: `docs/tasks/T10.md` (cả phần "API công khai" và mục 6 thêm khi duyệt plan),
+`docs/DECISIONS.md` D-051 (mục 6 mới), D-052, D-027, D-032, D-103; phần T09 ở trên, nhất là
+"Nguyên tắc: làm việc với socket trước, báo listener sau" và "Hàng đợi `onStatusChange`".
+
+## Hiện trạng
+
+| Đường dẫn                | Nội dung                                                                                                                                                                                                                                                     |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `src/batcher.ts`         | `BatcherOptions<T>`, `Batcher<T>` (`push`, `setWindowMs`), `export declare function createBatcher`. Thay bằng hàm thật, giữ chữ ký; được thêm thành viên (ví dụ bỏ buffer khi client dừng).                                                                  |
+| `src/realtime-client.ts` | Các thành viên `declare` (không sinh code): `lastSeq`, `onBatch`, `onResyncRequired`, `setBatchWindow`, `simulateOffline`. Thay bằng getter/method thật, giữ chữ ký. Promise refresh đã đổi kiểu sang `RefreshResult`, **hành vi chưa đổi**.                 |
+| `src/types.ts`           | `RefreshResult = boolean \| 'unavailable'`; option `batchWindowMs`, `enableDemoTools`.                                                                                                                                                                       |
+| `test/batcher.test.ts`   | 1–4, B5 (batcher thuần), B6–B7 (batcher trong client).                                                                                                                                                                                                       |
+| `test/sync.test.ts`      | 5–9, Y1, Y1b, 7b, 7c, Y2, Y4, Y4b, D1, D2.                                                                                                                                                                                                                   |
+| `test/network.test.ts`   | 10, 10b, 11, O1–O3, S2, S3, Y3, Y3b, U-a, U-b, U-c.                                                                                                                                                                                                          |
+| `test/helpers/`          | Server test thêm `sync:since` (`syncSinces`, `waitForSyncSinces`, `setSyncReply`, `holdSyncReplies`; mặc định ack `{ events: [] }`), `browser.ts` (`installFakeBrowser`), fixtures `envelope(payload, seq?)`, `synced`, `makeKpi`, `makeMessage`. Không sửa. |
+
+Tổng: 98 test (86 runtime + 12 type). Hiện 64 xanh (61 của T09 + 3 type test T10), 34 đỏ.
+
+Lệnh (Node 26: `.nvmrc`; nếu `node -v` ra bản khác, `nvm use` trước; `--force` để bỏ cache turbo):
+
+```bash
+pnpm turbo run typecheck lint test --filter=@shoppulse/realtime-client --force
+pnpm -F @shoppulse/realtime-client exec vitest run test/sync.test.ts -t "^.*7b\."
+```
+
+## Thứ tự nên làm
+
+Mỗi bước dựa trên bước trước. Sau mỗi bước, 61 test của T09 phải vẫn xanh.
+
+1. **Batcher thuần** – `createBatcher`: 1–4, B5. Throttle-window: hẹn giờ bắt đầu khi item vào
+   buffer rỗng, xả sau đúng `windowMs`; không xả lô rỗng; `immediate` → **một** lần xả
+   `[...buffer, item]` và huỷ hẹn giờ đang chờ; `windowMs = 0` xả đồng bộ trong `push`.
+2. **Một đường nhận tin** (D-052): 5, B6, B7. `on()` không gắn thẳng handler vào socket nữa: giữ
+   registry handler của client, socket chỉ có một listener cho mỗi tên sự kiện (hoặc `onAny`), đưa
+   tin vào: bỏ trùng (`seq <= lastSeq`) → cập nhật `lastSeq` → batcher → xả: gọi handler `on()` từng
+   tin, rồi `onBatch()` cả lô. `immediate` = `event.startsWith('chat:')`. Lỗi của handler `on()`/
+   `onBatch()` → `onListenerError`, handler khác vẫn được gọi (B7). Giữ hành vi 8, 8b, 8c.
+3. **Sync khi kết nối lại**: 9, 6, 8, Y1, Y1b. Gửi `sync:since { lastSeq }` trong handler `connect`
+   của socket, chỉ khi phiên này đã từng `connected` (cờ, xoá trong `stop()`). Kết quả `events` sắp
+   theo `seq`; `resync: true` → gọi mọi callback `onResyncRequired`.
+4. **Giữ tin khi sync chờ**: 7, 7b, 7c, Y2, Y4, Y4b. Từ lúc gửi sync tới lúc có kết quả, tin mới
+   không vào batcher và **không tăng `lastSeq`**. Có kết quả: gộp `events` với tin đang giữ, sắp theo
+   `seq`, bỏ trùng, rồi mới đưa vào batcher. Ack lỗi (`ok: false`) hoặc `ACK_TIMEOUT` khi **vẫn**
+   kết nối → `onResyncRequired` **trước**, rồi xả tin đang giữ (Y4 kiểm thứ tự này). Mất kết nối giữa
+   chừng (`emitWithAck` trả `ACK_TIMEOUT` ngay lúc ngắt, D-050) → không gọi gì, giữ tin tới lần sync
+   sau (Y2). Phân biệt hai trường hợp bằng thế hệ kết nối, không bằng `status`.
+5. **Mọi đường dừng** (`stop()`): D1, D2. `lastSeq = 0`, bỏ buffer của batcher và tin đang giữ, xoá
+   cờ "đã từng connected", huỷ hẹn giờ `simulateOffline`. Kết quả sync tới sau khi dừng phải bị bỏ.
+6. **Refresh `'unavailable'`** (D-051 mục 6): U-a, U-b, U-c. Xem "Điểm giao" bên dưới.
+7. **Online/offline của trình duyệt**: 10, 10b, O1, O2, O3.
+8. **`simulateOffline`**: 11, S2, S3.
+9. **Visibility**: Y3, Y3b. Ẩn **hơn** 30 000 ms (`> 30_000`), đang `connected`, không có sync chờ
+   → gửi sync.
+
+## Điểm giao với code T09
+
+| Chỗ trong code T09                                                                                      | T10 cần lưu ý                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `on()` gắn thẳng vào socket                                                                             | Đổi sang registry + một listener socket mỗi sự kiện (bước 2). 8b: hàm huỷ chỉ gỡ đúng lần đăng ký đó, gọi 2 lần vô hại. 8c: không gắn lại khi kết nối lại.                                                                                                                                                                                                                                                                                                                                                                 |
+| Handler `connect` của socket                                                                            | Chỗ **duy nhất** gửi `sync:since`. Mọi đường nối lại đều qua đây: Manager tự reconnect, refresh rồi `socket.connect()` (cả `io server disconnect` lẫn `UNAUTHORIZED`), `online`, `simulateOffline`. Vì `connect` chỉ bắn khi server đã nhận handshake nên sync luôn đi trên kết nối dùng token mới (Y1, Y1b). Không gửi sync từ `handleDisconnect`/`requestRefresh`.                                                                                                                                                       |
+| `handleDisconnect`: return sớm với `io client disconnect`                                               | `offline` của trình duyệt và `simulateOffline` gọi `socket.disconnect()` trên **cùng socket**, **không** gọi `disconnect()`/`stop()`: giữ `lastSeq`, handler, bộ đếm lỗi auth, `stopGeneration` (O1). Nhánh return sớm sẵn có xử lý sự kiện `disconnect` sinh ra; status tự đặt: `offline` hoặc `reconnecting`.                                                                                                                                                                                                            |
+| `connect()` công khai: chặn khi `connecting/connected/reconnecting`, đặt bộ đếm về 0 khi `idle/offline` | `online` và hẹn giờ `simulateOffline` kết nối lại bằng `socket.connect()` trực tiếp, không qua `connect()`, để không đặt bộ đếm về 0. `connect()` lúc đang `simulateOffline` (`reconnecting`) là no-op.                                                                                                                                                                                                                                                                                                                    |
+| `requestRefresh()` / `sharedRefresh()`                                                                  | `'unavailable'`: **không** tăng `refreshEpoch`, **hoàn lại** bộ đếm vừa cộng lúc bắt đầu lượt (hoặc chỉ cộng khi biết kết quả), status `offline`, không `onAuthFailed`, không `stop()`. Hiện tại `'unavailable'` là chuỗi truthy nên đi nhánh `true` → `socket.connect()` bằng token cũ → `UNAUTHORIZED` → lượt thứ 2 → `failAuth` (lý do đỏ của U-a/U-b/U-c). Refresh trả `true` lúc trình duyệt đang offline → **không** `socket.connect()`; `online` sẽ kết nối (O2: `refreshToken` chỉ 1 lần, handshake mang token-2). |
+| `failAuth()` → `stop()`                                                                                 | `stop()` thêm phần reset của bước 5 (D2). Vẫn "dừng trước, báo sau": reset xong mới báo `offline` và gọi `onAuthFailed()`.                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `isStoppedByUser()` (= `idle`)                                                                          | `online` chỉ kết nối lại khi `offline` do trình duyệt hoặc do refresh `'unavailable'`. **Không** kết nối lại khi `idle` (sau `disconnect()`) hay `offline` do `onAuthFailed`/lỗi handshake khác (O3). `offline` lúc `idle` không đổi status. Cần một cờ lý do `offline`, đừng suy từ `status`.                                                                                                                                                                                                                             |
+| `setStatus()` + nguyên tắc "socket trước, báo sau"                                                      | Xả batcher là **gọi code app** (handler `on`/`onBatch`), `onResyncRequired` cũng vậy. Cập nhật trạng thái nội bộ (cờ sync, `lastSeq`, tin giữ) **trước** khi xả; handler có thể gọi `disconnect()` ngay trong lúc được gọi.                                                                                                                                                                                                                                                                                                |
+| `emitWithAck` (D-050)                                                                                   | Dùng cho `sync:since` được. `ACK_TIMEOUT` có hai nghĩa (hết giờ khi vẫn nối / mất kết nối): xem bước 4.                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| "Không chạm `window` ở cấp module"                                                                      | tsconfig chỉ có lib ES2023 (không DOM): đọc `globalThis.window`/`document` qua kiểu tự khai báo tối thiểu, kiểm `typeof window !== 'undefined'` **lúc chạy**. Test stub `window`/`document`/`navigator` **trước** khi tạo client, nên đăng ký listener ở constructor hay ở `connect()` đều qua.                                                                                                                                                                                                                            |
+| `process.env.NODE_ENV`                                                                                  | Đọc ở constructor hoặc lúc gọi `simulateOffline`, không đọc ở cấp module: S3 dùng `vi.stubEnv` trước khi tạo client, sau khi module đã nạp.                                                                                                                                                                                                                                                                                                                                                                                |
+
+## Lý do đỏ hiện tại (34 test)
+
+| Test                                       | Đỏ vì                                                                                                                                                              |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1, 2, 3, 4, B5                             | `createBatcher is not a function` (chỉ có `declare`).                                                                                                              |
+| B6, B7, D2                                 | `client.onBatch is not a function`.                                                                                                                                |
+| 6, 8, Y4b                                  | `client.onResyncRequired is not a function`.                                                                                                                       |
+| 11, S2, S3                                 | `simulateOffline is not a function`.                                                                                                                               |
+| 5                                          | `client.lastSeq` là `undefined` (mong 0 trước khi nhận tin).                                                                                                       |
+| 9, Y1, Y1b, 7, 7b, 7c, Y2, Y4, D1, Y3, Y3b | "quá 3000ms mà chưa thấy: server nhận sync:since thứ 1" – client chưa gửi `sync:since`. Y3 đỏ ở nửa sau (ẩn 30 001 ms); nửa đầu (30 000 ms → không sync) xanh sẵn. |
+| 10, O1, O3                                 | `expected 'connected' to be 'offline'` – chưa nghe `offline` của `window`.                                                                                         |
+| 10b, O2                                    | `expected 'reconnecting' to be 'offline'` – như trên, lúc đang thử lại / đang chờ refresh.                                                                         |
+| U-a, U-b, U-c                              | `onAuthFailed` bị gọi 1 lần – `'unavailable'` truthy, đi nhánh `true` rồi lượt refresh thứ 2 → `failAuth`.                                                         |
+
+## Cách test chờ và đo thời gian (để hiểu khi test đỏ)
+
+- **"Mốc"** (`marker()` trong sync/network test): gửi `chat:send` và chờ ack. Server xử lý gói tin của
+  một socket theo thứ tự, nên có ack của mốc nghĩa là mọi gói gửi trước nó (kể cả `sync:since`) đã tới.
+  Kiểm "không có sync" bằng mốc, không bằng thời gian. Mốc chạy sau `drainMicrotasks()`, nên client
+  phải gửi sync **đồng bộ** trong handler `connect` hoặc trong vòng microtask đó, không hẹn giờ.
+- **Socket thô** (`createIoSpy().sockets[0].onAny`): đếm tin đã tới client trước khi kiểm "chưa giao
+  cho handler". Listener `onAny` của Socket.IO chạy trước listener thường, nhưng promise của probe chỉ
+  resolve sau khi lần phát đó xong, nên lúc test chạy tiếp client đã xử lý tin.
+- **Fake timers**: batcher thuần fake toàn bộ; test có server thật chỉ fake `setTimeout`/`clearTimeout`
+  (bật trước khi tạo client, như `ack.test.ts`); Y3/Y3b fake thêm `Date` và `performance`, nên đo thời
+  gian ẩn bằng `Date.now()` hay `performance.now()` đều được. Kết nối lại trong test fake timers đi qua
+  refresh (`kickAll`), không qua backoff của Manager (timer của nó cũng bị fake).
+- Y3b đặt `ackTimeoutMs: 120_000`: tua 30 s hai lần mà ack sync vẫn đang bị giữ; với 5 s mặc định, sync
+  sẽ kết thúc vì `ACK_TIMEOUT` và lần hiện lại gửi sync mới là **đúng**.
+- **Không dùng `vi.waitUntil`/`vi.waitFor`** trong test fake timers: chúng tự tua đồng hồ giả. Probe
+  (`createProbe`) không resolve được với giá trị `undefined`: test dùng `createProbe<true>`.
+- `SLOW_RECONNECTION` (backoff 10 s) trong 10/10b: thấy handshake trong `WAIT_MS` (3 s) nghĩa là kết
+  nối lại **ngay**, không qua backoff.
+- `sleepReal(QUIET_WINDOW_MS)` chỉ trong kịch bản "không được xảy ra": O2, O3, 11 (trước mốc 10 s), S2,
+  U-a.
+
+## Việc còn lại ngoài test
+
+- README của package (Tiêu chí xong của T10): sơ đồ chữ luồng reconnect → sync → flush, ví dụ dùng
+  `on`/`onBatch`/`onResyncRequired`/`setBatchWindow`/`simulateOffline`.
+- T11: `refreshToken` của Admin trả `'unavailable'` khi refresher trả `unavailable` (đã ghi vào
+  `docs/tasks/T11.md`).
