@@ -1,8 +1,25 @@
+import type { Socket } from 'socket.io-client';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import type { ConnectionStatus } from '../src';
-import { cleanup, createTestClient, QUIET_WINDOW_MS, startServer } from './helpers/client';
-import { deferred, recordStatuses, sleepReal, waitForStatus } from './helpers/wait';
+import {
+  cleanup,
+  createTestClient,
+  QUIET_WINDOW_MS,
+  startServer,
+  type TestClient,
+} from './helpers/client';
+import { createIoSpy } from './helpers/io-spy';
+import type { TestServer } from './helpers/test-server';
+import {
+  type Deferred,
+  deferred,
+  drainMicrotasks,
+  nextConnectError,
+  recordStatuses,
+  sleepReal,
+  waitForStatus,
+} from './helpers/wait';
 
 afterEach(cleanup);
 
@@ -213,6 +230,67 @@ function refreshInto(
 /** Đủ lớn để không kết nối nào trong test được coi là ổn định (D-051). */
 const NEVER_STABLE_MS = 60_000;
 
+type OverlappingRefresh = TestClient & {
+  server: TestServer;
+  socket: Socket;
+  refreshResult: Deferred<boolean>;
+};
+
+/**
+ * Chuẩn bị cho R3a/R3b: kết nối bằng token-1, server ngắt vì token hết hạn → refresh bắt đầu và
+ * đang chờ (refreshToken lần 1), rồi người dùng disconnect(). Test tự gọi connect() kế tiếp.
+ * Kết nối không bao giờ "ổn định" nên bộ đếm lỗi auth chỉ về 0 nhờ connect() (D-051 mục 3).
+ */
+async function startOverlappingRefresh(): Promise<OverlappingRefresh> {
+  const server = await startServer({ tokens: ['token-1', 'token-2', 'token-3'] });
+  const spy = createIoSpy();
+  const testClient = createTestClient(server, {
+    overrides: { stableConnectionMs: NEVER_STABLE_MS },
+    ioFactory: spy.factory,
+  });
+  const socket = spy.sockets[0];
+  if (!socket) throw new Error('client chưa tạo socket');
+  const refreshCalled = deferred<undefined>();
+  const refreshResult = deferred<boolean>();
+  testClient.refreshToken.mockImplementation(() => {
+    refreshCalled.resolve(undefined);
+    return refreshResult.promise;
+  });
+
+  testClient.client.connect();
+  await waitForStatus(testClient.client, 'connected');
+  server.revoke('token-1');
+  server.kickAll();
+  await refreshCalled.promise;
+  testClient.client.disconnect();
+  return { ...testClient, server, socket, refreshResult };
+}
+
+/**
+ * Kết thúc chung của R3a/R3b. Sau lời từ chối cũ: kết nối lại đúng một lần bằng token mới,
+ * refreshToken vẫn 1 lần. Rồi kiểm tra bộ đếm: lời từ chối cũ không được cộng, nên lần lỗi auth
+ * kế tiếp (kết nối chưa ổn định) vẫn được refresh, không onAuthFailed. Nếu lời từ chối cũ đã cộng
+ * 1 thì lần này chạm 2 và client đăng xuất oan.
+ */
+async function expectConnectedWithNewTokenAndCounterUntouched(
+  ctx: OverlappingRefresh,
+): Promise<void> {
+  const { server, client, refreshToken, onAuthFailed, setToken } = ctx;
+  expect(await server.waitForHandshake(3)).toEqual({ token: 'token-2', accepted: true });
+  await waitForStatus(client, 'connected');
+  expect(server.handshakes).toHaveLength(3);
+  expect(refreshToken).toHaveBeenCalledTimes(1);
+  expect(onAuthFailed).not.toHaveBeenCalled();
+
+  refreshToken.mockImplementation(refreshInto(['token-3'], setToken));
+  server.revoke('token-2');
+  server.kickAll();
+  expect(await server.waitForHandshake(4)).toEqual({ token: 'token-3', accepted: true });
+  await waitForStatus(client, 'connected');
+  expect(refreshToken).toHaveBeenCalledTimes(2);
+  expect(onAuthFailed).not.toHaveBeenCalled();
+}
+
 describe('chính sách refresh (D-051)', () => {
   it('R1. bão refresh: server ngắt ngay sau mỗi handshake → refreshToken tối đa 1 lần, onAuthFailed 1 lần, offline', async () => {
     const server = await startServer({ tokens: ['token-1', 'token-2', 'token-3'] });
@@ -261,39 +339,49 @@ describe('chính sách refresh (D-051)', () => {
     expect(onAuthFailed).not.toHaveBeenCalled();
   });
 
-  it('R3. hai yêu cầu refresh chồng nhau (X7) → refreshToken chỉ chạy 1 lần; kết quả của nó đưa client tới connected', async () => {
-    const server = await startServer({ tokens: ['token-1', 'token-2'] });
-    const { client, refreshToken, onAuthFailed, setToken } = createTestClient(server);
-    const refreshCalled = deferred<undefined>();
-    const refreshResult = deferred<boolean>();
-    refreshToken.mockImplementation(() => {
-      refreshCalled.resolve(undefined);
-      return refreshResult.promise;
-    });
-    client.connect();
-    await waitForStatus(client, 'connected');
+  /*
+   * R3a/R3b (X7): refresh đang chờ thì người dùng disconnect() rồi connect(); handshake mới đọc
+   * token cũ nên bị từ chối. Hai test ép hai thứ tự có thể có giữa lời từ chối đó (phía client) và
+   * lúc refresh resolve. Cả hai thứ tự phải cho cùng kết quả (D-051 mục 1 và 5).
+   */
+  it('R3a. client nhận lời từ chối của handshake token cũ TRƯỚC khi refresh resolve → refreshToken 1 lần, kết nối bằng token mới, bộ đếm không bị cộng', async () => {
+    const ctx = await startOverlappingRefresh();
+    const rejected = nextConnectError(ctx.socket);
+    ctx.client.connect();
 
-    // Yêu cầu 1: server ngắt vì token hết hạn → refresh bắt đầu và đang chờ.
-    server.revoke('token-1');
-    server.kickAll();
-    await refreshCalled.promise;
-    // Yêu cầu 2: người dùng ngắt rồi kết nối lại khi refresh chưa xong; handshake bằng token
-    // cũ bị từ chối → client lại cần refresh và phải dùng lại promise đang chờ (D-051 mục 1).
-    client.disconnect();
-    client.connect();
-    expect(await server.waitForHandshake(2)).toEqual({ token: 'token-1', accepted: false });
+    // Thứ tự ép: client đã xử lý lời từ chối, refresh vẫn đang chờ.
+    expect((await rejected).message).toBe('UNAUTHORIZED');
+    expect(ctx.server.handshakes).toEqual([
+      { token: 'token-1', accepted: true },
+      { token: 'token-1', accepted: false },
+    ]);
+    expect(ctx.refreshToken).toHaveBeenCalledTimes(1);
 
-    setToken('token-2');
-    refreshResult.resolve(true);
+    ctx.setToken('token-2');
+    ctx.refreshResult.resolve(true);
 
-    // Promise dùng chung resolve `true`: kết quả không bị bỏ dù đã có connect() mới sau
-    // disconnect(); client kết nối bằng token mới.
-    expect(await server.waitForHandshake(3)).toEqual({ token: 'token-2', accepted: true });
-    await waitForStatus(client, 'connected');
-    expect(client.status).toBe('connected');
-    expect(server.handshakes).toHaveLength(3);
-    expect(refreshToken).toHaveBeenCalledTimes(1);
-    expect(onAuthFailed).not.toHaveBeenCalled();
+    await expectConnectedWithNewTokenAndCounterUntouched(ctx);
+  });
+
+  it('R3b. refresh resolve TRƯỚC khi client nhận lời từ chối của handshake token cũ → refreshToken 1 lần, kết nối bằng token mới, bộ đếm không bị cộng', async () => {
+    const ctx = await startOverlappingRefresh();
+    const release = ctx.server.holdHandshakes();
+    ctx.client.connect();
+    // Handshake đã tới server, tức client đã đọc token cũ; lời từ chối đang bị giữ.
+    expect(await ctx.server.waitForHandshake(2)).toEqual({ token: 'token-1', accepted: false });
+
+    ctx.setToken('token-2');
+    ctx.refreshResult.resolve(true);
+    // Thứ tự ép: refresh resolve xong hẳn bên trong client rồi mới thả lời từ chối.
+    await ctx.refreshResult.promise;
+    await drainMicrotasks();
+    expect(ctx.server.handshakes).toHaveLength(2);
+
+    const rejected = nextConnectError(ctx.socket);
+    release();
+    expect((await rejected).message).toBe('UNAUTHORIZED');
+
+    await expectConnectedWithNewTokenAndCounterUntouched(ctx);
   });
 
   it('R4. X10: refresh xong → mạng rớt (connect_error không phải UNAUTHORIZED) → token bị thu hồi → UNAUTHORIZED → refresh lại, không onAuthFailed', async () => {

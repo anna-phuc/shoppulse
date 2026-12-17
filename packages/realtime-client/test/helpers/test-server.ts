@@ -7,6 +7,9 @@
  *   chờ được.
  * - `setHandshakeError(msg)`: từ chối MỌI handshake bằng `new Error(msg)` (lỗi không phải auth).
  * - `setKickOnConnect(true)`: ngắt (`io server disconnect`) ngay sau mỗi kết nối thành công.
+ * - `holdHandshakes()`: handshake vẫn được ghi lại ngay khi tới, nhưng câu trả lời (chấp nhận hay
+ *   `connect_error`) bị giữ tới khi gọi hàm thả mà nó trả về. Dùng để ép thứ tự giữa lời từ chối
+ *   và việc khác phía client (R3b).
  * - `stop()` đóng server: client nhận `transport close` và Socket.IO tự reconnect.
  *   `restart()` mở lại đúng cổng cũ. `kickAll()` = `socket.disconnect(true)` như khi access
  *   token hết hạn: client nhận `io server disconnect` và Socket.IO KHÔNG tự reconnect.
@@ -55,6 +58,11 @@ export type TestServer = {
   setHandshakeError(message: string | null): void;
   /** `true` = gọi `socket.disconnect(true)` ngay sau mỗi kết nối thành công. */
   setKickOnConnect(on: boolean): void;
+  /**
+   * Giữ câu trả lời của mọi handshake tới sau lời gọi này (vẫn ghi vào `handshakes` ngay). Trả về
+   * hàm thả: gửi các câu trả lời đang giữ theo thứ tự rồi trở lại trả lời ngay như bình thường.
+   */
+  holdHandshakes(): () => void;
   /** Chờ tới khi có ít nhất `n` handshake; trả về handshake thứ n. */
   waitForHandshake(n: number): Promise<Handshake>;
   /** Chờ tới khi có ít nhất `n` kết nối thành công (sự kiện `connection` phía server). */
@@ -84,6 +92,8 @@ export async function startTestServer(options: { tokens?: string[] } = {}): Prom
   const typings: ChatTypingPayload[] = [];
   let handshakeError: string | null = null;
   let kickOnConnect = false;
+  /** `null` = trả lời handshake ngay; mảng = đang giữ các câu trả lời này (holdHandshakes). */
+  let heldReplies: Array<() => void> | null = null;
   let connections = 0;
   let disconnects = 0;
   let chatSendReply: ChatSendReply = okReply;
@@ -117,16 +127,20 @@ export async function startTestServer(options: { tokens?: string[] } = {}): Prom
       const auth: unknown = socket.handshake.auth;
       const token =
         typeof auth === 'object' && auth !== null && 'token' in auth ? auth.token : undefined;
+      const reply = (error: Error | undefined): void => {
+        if (heldReplies === null) next(error);
+        else heldReplies.push(() => next(error));
+      };
       if (handshakeError !== null) {
         handshakes.push({ token, accepted: false });
         changed.emit('change');
-        next(new Error(handshakeError));
+        reply(new Error(handshakeError));
         return;
       }
       const accepted = typeof token === 'string' && validTokens.has(token);
       handshakes.push({ token, accepted });
       changed.emit('change');
-      next(accepted ? undefined : new Error('UNAUTHORIZED'));
+      reply(accepted ? undefined : new Error('UNAUTHORIZED'));
     });
     server.on('connection', (socket) => {
       connections += 1;
@@ -194,6 +208,14 @@ export async function startTestServer(options: { tokens?: string[] } = {}): Prom
     },
     setKickOnConnect: (on) => {
       kickOnConnect = on;
+    },
+    holdHandshakes: () => {
+      heldReplies ??= [];
+      return () => {
+        const held = heldReplies ?? [];
+        heldReplies = null;
+        for (const send of held) send();
+      };
     },
     waitForHandshake: async (n) => {
       await waitUntil(() => handshakes.length >= n, `server nhận handshake thứ ${String(n)}`);

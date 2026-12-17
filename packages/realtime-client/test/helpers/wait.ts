@@ -5,6 +5,8 @@
  * Giữ tham chiếu tới timer THẬT lúc module nạp: test ack bật `vi.useFakeTimers()`, và timeout
  * an toàn vẫn phải chạy bằng đồng hồ thật.
  */
+import type { Socket } from 'socket.io-client';
+
 import type { RealtimeClient, ConnectionStatus } from '../../src';
 
 const realSetTimeout = globalThis.setTimeout.bind(globalThis);
@@ -56,6 +58,33 @@ export function waitForStatus(
     });
   });
   return withTimeout(reached, `status ${status}`).finally(() => off?.());
+}
+
+/**
+ * Chờ `connect_error` kế tiếp mà socket phía client nhận được. Gọi TRƯỚC hành động gây ra lỗi.
+ * Handler của client gắn trước (trong constructor) nên khi promise này xong, client đã xử lý
+ * xong lỗi đó.
+ */
+export function nextConnectError(socket: Socket): Promise<Error> {
+  let listener: ((err: Error) => void) | undefined;
+  const received = new Promise<Error>((resolve) => {
+    listener = resolve;
+    socket.once('connect_error', listener);
+  });
+  return withTimeout(received, 'client nhận connect_error').finally(() => {
+    if (listener) socket.off('connect_error', listener);
+  });
+}
+
+/**
+ * Chạy hết chuỗi promise (microtask) đang chờ bằng cách chờ tới macrotask kế tiếp
+ * (`setImmediate`, không bị fake). Không phải chờ theo thời gian: dùng để chắc một promise đã
+ * resolve xong mọi `.then` của nó bên trong client.
+ */
+export function drainMicrotasks(): Promise<void> {
+  return new Promise((resolve) => {
+    setImmediate(resolve);
+  });
 }
 
 export type StatusEntry = [ConnectionStatus, number];
