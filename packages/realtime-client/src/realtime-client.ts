@@ -601,6 +601,10 @@ export class RealtimeClient {
 
   /** Refresh thất bại: dừng hẳn (`offline`) rồi để app đăng xuất. */
   private failAuth(): void {
+    // Ngắt hẳn socket: handshake đã mở (nếu có) không được nhận SAU onAuthFailed() và làm client
+    // sống lại dưới phiên đã hết (O2b-f2). Socket đã bị huỷ thì lời gọi này vô hại. Ngắt TRƯỚC
+    // stop() như disconnect() (D-050 vòng 3).
+    this.socket.disconnect();
     // Dừng TRƯỚC khi gọi code app: listener và onAuthFailed() có thể gọi connect() ngay (R17).
     this.stop();
     this.setStatus('offline');
@@ -812,6 +816,14 @@ export class RealtimeClient {
     this.browserOffline = false;
     if (!this.resumeOnOnline) return;
     this.resumeOnOnline = false;
+    // Refresh còn chờ (O2, O2b): token hiện có là token cũ, mở handshake lúc này chỉ để bị từ chối,
+    // và lời từ chối tới SAU khi refresh xong sẽ bị tính là lượt mới → onAuthFailed oan. Để kết quả
+    // refresh quyết định: `true` → kết nối bằng token mới (một handshake); `'unavailable'` →
+    // `offline`, chờ `online`; `false` → failAuth(). Chỉ báo `connecting` cho UI.
+    if (this.refreshInFlight !== null) {
+      this.setStatus('connecting');
+      return;
+    }
     // Trực tiếp, không qua connect(): không đặt bộ đếm lỗi auth về 0. Sau refresh `'unavailable'`
     // handshake này đọc token hiện tại; server từ chối thì nhánh UNAUTHORIZED refresh lại (U-b).
     this.socket.connect();
