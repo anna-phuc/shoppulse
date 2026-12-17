@@ -163,6 +163,12 @@ export class RealtimeClient {
     // sau cùng để dù listener ném lỗi (R6) hay gọi connect() ngay khi thấy `idle` (R7), socket cũ
     // đã thật sự đóng và connect() mở được kết nối mới.
     this.socket.disconnect();
+    // Xoá tin đang chờ gửi (cách docs Socket.IO hướng dẫn: "client-offline-behavior"). emit() và
+    // emitWithAck() đã bỏ tin khi `!socket.connected`, nhưng lúc ping quá hạn mà socket chưa kịp
+    // báo ngắt (máy vừa thức dậy) thì `connected` vẫn `true` và Socket.IO đưa tin vào buffer. Không
+    // xoá, lần connect() sau sẽ gửi bù các tin đó, kể cả khi kết nối bằng token của người dùng
+    // khác (X5, D-050). Lời gọi emitWithAck có tin bị xoá vẫn resolve ACK_TIMEOUT khi hết giờ.
+    this.socket.sendBuffer = [];
     this.setStatus('idle');
   }
 
