@@ -89,11 +89,6 @@ export function ChatPane({
           aria-label={`Tin nhắn với ${conversation.customerName}`}
           data-testid="message-scroll"
         >
-          {isFetchingNextPage ? (
-            <div className={styles.olderStatus}>
-              <Spin size="small" /> Đang tải tin cũ hơn…
-            </div>
-          ) : null}
           {data && !hasNextPage && items.length > 0 ? (
             <div className={styles.olderStatus}>Đầu cuộc trò chuyện</div>
           ) : null}
@@ -115,6 +110,12 @@ export function ChatPane({
             <MessageList items={items} onRetry={onRetry} onDiscard={onDiscard} />
           )}
         </div>
+        {isFetchingNextPage ? (
+          // Nằm ngoài vùng cuộn (lớp phủ): hiện/ẩn không đổi chiều cao nội dung, không đẩy tin.
+          <div className={styles.loadingOlder} role="status">
+            <Spin size="small" /> Đang tải tin cũ hơn…
+          </div>
+        ) : null}
         {showNewMessages ? (
           <Button
             className={styles.newMessages}

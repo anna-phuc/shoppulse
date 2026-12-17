@@ -1,5 +1,5 @@
-import type { ErrorCode } from '@shoppulse/shared-types';
-import { createSelector, createSlice, type PayloadAction } from '@reduxjs/toolkit';
+import type { ErrorCode, Message } from '@shoppulse/shared-types';
+import { createAction, createSelector, createSlice, type PayloadAction } from '@reduxjs/toolkit';
 
 import { eventsReceived } from '@/socket/socketActions';
 
@@ -34,6 +34,12 @@ export const initialChatState: ChatState = {
   drafts: {},
   outbox: {},
 };
+
+/**
+ * Ack `ok` của `chat:send`: tin thật server đã lưu. Listener Inbox ghi tin vào cache qua cùng đường
+ * với `chat:message` (khớp id rồi `clientId`), nên thứ tự ack/sự kiện nào cũng không tạo bản trùng.
+ */
+export const messageAcked = createAction<Message>('chat/messageAcked');
 
 const chatSlice = createSlice({
   name: 'chat',

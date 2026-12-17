@@ -1,27 +1,22 @@
-import type { Message } from '@shoppulse/shared-types';
-
 import { emitAck } from '@/socket/emitWithAck';
 import { socketEmit } from '@/socket/socketActions';
 import type { AppThunk } from '@/store';
 
-import { chatCacheWrites } from './chatCacheWrites';
-import { outboxAdded, outboxFailed, outboxRemoved, outboxRetrying } from './chatSlice';
+import { UPSERT_OPTIONS } from './chatCacheWrites';
+import {
+  messageAcked,
+  outboxAdded,
+  outboxFailed,
+  outboxRemoved,
+  outboxRetrying,
+} from './chatSlice';
 import { createClientId } from './clientId';
 import { inboxApi } from './inboxApi';
 import { clearUnread } from './messageCache';
 
-/** Ghi tin server vừa xác nhận (ack) vào cache: cùng đường với `chat:message` (khớp id/`clientId`). */
-export const messageDelivered =
-  (message: Message): AppThunk =>
-  (dispatch, getState) => {
-    for (const write of chatCacheWrites(getState(), [{ kind: 'message', message }])) {
-      dispatch(write);
-    }
-  };
-
 /**
  * Gửi mục outbox `clientId` qua `chat:send` (có ack, luôn resolve – D-050):
- * - `ok` → ghi tin thật vào cache rồi bỏ mục outbox;
+ * - `ok` → `messageAcked` (listener ghi tin thật vào cache) rồi bỏ mục outbox;
  * - lỗi (server từ chối, `NOT_CONNECTED`, `ACK_TIMEOUT`) → `failed`, chỉ khi mục còn đó.
  * Không tự gửi lại: hết giờ ack không có nghĩa server chưa lưu, người dùng bấm "Gửi lại" với
  * **cùng** `clientId` (server trả tin đã có, D-020).
@@ -38,7 +33,7 @@ const transmit =
       }),
     );
     if (ack.ok) {
-      dispatch(messageDelivered(ack.data));
+      dispatch(messageAcked(ack.data));
       dispatch(outboxRemoved(clientId));
       return;
     }
@@ -79,7 +74,7 @@ export const markConversationRead =
     dispatch(
       inboxApi.util.upsertQueryEntries(
         [{ endpointName: 'getConversations', arg: undefined, value: next }],
-        { keepRequestState: true, keepUnusedDataTimer: true },
+        UPSERT_OPTIONS,
       ),
     );
   };

@@ -1,6 +1,6 @@
 /** Phần của Web Crypto cần để tạo `clientId`. `randomUUID` chỉ có trong secure context. */
 export type ClientIdCrypto = {
-  getRandomValues<T extends ArrayBufferView>(array: T): T;
+  getRandomValues(array: Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer>;
   randomUUID?: () => string;
 };
 
