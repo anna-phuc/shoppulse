@@ -551,3 +551,28 @@ thấy đỏ, rồi `git checkout -- src`.
   `resumeOnOnline` chặn được.
 - **M37**: test kiểm `listenerCount() > 0` lúc đang chạy (không khoá số cụ thể) và `= 0` sau
   `disconnect()`/`onAuthFailed`.
+
+### Kết quả phiên viết code vòng 2
+
+Không sửa file nào trong `test/`. 7 test đỏ đã xanh. Vitest báo `Tests 127 passed (127)`: đó là 115
+runtime + 12 type test (đếm theo file: ack 7, auth 24, batcher 12, connection 13, emit 6, network 23,
+subscriptions 8, sync 22). Con số "127 runtime + 12 type = 139" ở đầu mục này đếm nhầm; không test
+nào bị skip.
+
+- **Lỗi #1**: `handleBrowserOnline` thấy `refreshInFlight !== null` thì chỉ báo `connecting` rồi
+  return, không `socket.connect()`. Nhánh kết quả của `requestRefresh` đi tiếp như cũ (`true` →
+  `socket.connect()` một lần; `'unavailable'` → `resumeOnOnline = true`, `offline`; `false` →
+  `failAuth()`). Chọn `connecting` thay vì giữ `offline`: mạng đã có, client đang tự đi tiếp, UI
+  không nên hiện nút "Thử lại"; không kẹt vì mọi kết quả refresh đều đổi status (O2b-u kiểm).
+  `failAuth()` gọi `socket.disconnect()` trước `stop()` (phòng thủ cho O2b-f2; với sửa ở trên không
+  còn handshake nào mở trong các test hiện có).
+- **F2**: `callRefreshToken()` bọc `refreshToken()` trong `try` + `.catch`: lỗi → `onListenerError`
+  → `false`. `failAuth()` gọi `onAuthFailed()` qua `callListener`, sau `stop()` và `setStatus('offline')`.
+- Giới hạn còn lại: nếu chính `onListenerError` ném lỗi trên đường refresh thì lỗi đó vẫn lọt ra
+  (unhandled rejection), giống mọi chỗ khác dùng `onListenerError` từ T09.
+- Góp ý nhỏ: `browserTargets()` trả `null` khi `typeof EventTarget === 'undefined'`; comment `syncId`
+  ghi rõ là lớp phòng thủ; README thêm `createBatcher`/`clear()`, F2, `online` lúc refresh chờ.
+- Việc còn mở (không làm theo chỉ đạo): `online` khi đang `reconnecting` mà không có refresh chờ chưa
+  kick lại để đặt lại backoff. Đã ghi ở D-052.
+- F2a chưa kiểm "`connect()` sau `onAuthFailed` ném lỗi vẫn chạy"; code hiện tại đáp ứng (lỗi bị bắt
+  trong `callListener`, client đã `offline` nên `connect()` đi nhánh bình thường). Phiên test sẽ thêm.
