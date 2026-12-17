@@ -226,29 +226,99 @@ describe('RealtimeClient: on() và onBatch() đi qua batcher (D-052)', () => {
     );
   });
 
-  it('B7. handler on() ném lỗi → lỗi tới onListenerError, handler khác và onBatch vẫn nhận', async () => {
+  it('B7. handler on() ném lỗi ở tin đầu của một lô → lỗi tới onListenerError; các tin đứng SAU trong cùng lô vẫn tới mọi handler; onBatch vẫn nhận cả lô', async () => {
     const server = await startServer({ tokens: ['token-1'] });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const spy = createIoSpy();
     const onListenerError = vi.fn<(error: unknown) => void>();
+    // batchWindowMs mặc định: 3 tin nằm chung một lô.
     const { client } = createTestClient(server, {
-      overrides: { batchWindowMs: 0, onListenerError },
+      ioFactory: spy.factory,
+      overrides: { onListenerError },
     });
+    const e1 = envelope(makeOrder({ version: 2 }));
+    const e2 = envelope(makeOrder({ version: 3 }));
+    const e3 = envelope(makeOrder({ version: 4 }));
     const boom = new Error('handler hỏng');
-    client.on('order:updated', () => {
-      throw boom;
+    const throwing = log<ServerEnvelope<Order>>();
+    client.on('order:updated', (env) => {
+      throwing.handler(env);
+      if (env.seq === e1.seq) throw boom;
     });
-    const probe = createProbe<ServerEnvelope<Order>>('handler thứ hai');
-    client.on('order:updated', probe.handler);
-    const batches = createProbe<SyncedEvent[]>('onBatch');
-    client.onBatch(batches.handler);
+    const other = log<ServerEnvelope<Order>>();
+    client.on('order:updated', other.handler);
+    const batches: SyncedEvent[][] = [];
+    client.onBatch((events) => {
+      batches.push([...events]);
+    });
     client.connect();
     await waitForStatus(client, 'connected');
+    const raw = createProbe<string>('socket thô nhận sự kiện');
+    rawSocket(spy.sockets).onAny((event: string) => {
+      raw.handler(event);
+    });
 
-    const sent = envelope(makeOrder({ version: 2 }));
-    server.emitToAll('order:updated', sent);
+    server.emitToAll('order:updated', e1);
+    server.emitToAll('order:updated', e2);
+    server.emitToAll('order:updated', e3);
+    await raw.nthCall(3);
+    await vi.advanceTimersByTimeAsync(LIMITS.BATCH_WINDOW_MS);
 
-    expect(await probe.nthCall(1)).toEqual(sent);
-    expect(await batches.nthCall(1)).toEqual([synced('order:updated', sent)]);
+    // Chính handler vừa ném lỗi cũng vẫn nhận e2, e3.
+    expect(throwing.calls).toEqual([e1, e2, e3]);
+    expect(other.calls).toEqual([e1, e2, e3]);
+    expect(batches).toEqual([
+      [synced('order:updated', e1), synced('order:updated', e2), synced('order:updated', e3)],
+    ]);
+    expect(onListenerError).toHaveBeenCalledTimes(1);
     expect(onListenerError).toHaveBeenCalledWith(boom);
+  });
+
+  it('B7a. callback onBatch ném lỗi → lỗi tới onListenerError; callback khác vẫn nhận; lô kế tiếp vẫn được xả bình thường', async () => {
+    const server = await startServer({ tokens: ['token-1'] });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const spy = createIoSpy();
+    const onListenerError = vi.fn<(error: unknown) => void>();
+    const { client } = createTestClient(server, {
+      ioFactory: spy.factory,
+      overrides: { onListenerError },
+    });
+    const boom = new Error('onBatch hỏng');
+    const throwing = log<SyncedEvent[]>();
+    client.onBatch((events) => {
+      throwing.handler([...events]);
+      // Chỉ ném ở lô đầu, để thấy lô sau vẫn tới chính callback này.
+      if (throwing.calls.length === 1) throw boom;
+    });
+    const other = log<SyncedEvent[]>();
+    client.onBatch((events) => {
+      other.handler([...events]);
+    });
+    const handler = log<ServerEnvelope<Order>>();
+    client.on('order:updated', handler.handler);
+    client.connect();
+    await waitForStatus(client, 'connected');
+    const raw = createProbe<string>('socket thô nhận sự kiện');
+    rawSocket(spy.sockets).onAny((event: string) => {
+      raw.handler(event);
+    });
+
+    const e1 = envelope(makeOrder({ version: 2 }));
+    server.emitToAll('order:updated', e1);
+    await raw.nthCall(1);
+    await vi.advanceTimersByTimeAsync(LIMITS.BATCH_WINDOW_MS);
+    expect(onListenerError).toHaveBeenCalledTimes(1);
+    expect(onListenerError).toHaveBeenCalledWith(boom);
+    expect(other.calls).toEqual([[synced('order:updated', e1)]]);
+
+    const e2 = envelope(makeOrder({ version: 3 }));
+    server.emitToAll('order:updated', e2);
+    await raw.nthCall(2);
+    await vi.advanceTimersByTimeAsync(LIMITS.BATCH_WINDOW_MS);
+    expect(throwing.calls).toEqual([[synced('order:updated', e1)], [synced('order:updated', e2)]]);
+    expect(other.calls).toEqual([[synced('order:updated', e1)], [synced('order:updated', e2)]]);
+    expect(handler.calls).toEqual([e1, e2]);
+    expect(onListenerError).toHaveBeenCalledTimes(1);
   });
 });
 

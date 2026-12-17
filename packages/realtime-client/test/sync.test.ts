@@ -20,7 +20,7 @@ import { LIMITS } from '@shoppulse/shared-types';
 import type { Socket } from 'socket.io-client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { RealtimeClient } from '../src';
+import type { RealtimeClient, RealtimeClientOptions } from '../src';
 import { cleanup, createTestClient, startServer, type TestClient } from './helpers/client';
 import {
   chatSendPayload,
@@ -266,9 +266,9 @@ describe('2. tin realtime trong lúc sync:since chờ ack', () => {
    * Client đã nhận e1, đang chờ ack của `sync:since` (server giữ ack). Trả hàm thả ack và probe
    * đếm sự kiện socket thô nhận (đã có 1: e1).
    */
-  async function syncPending(server: TestServer) {
+  async function syncPending(server: TestServer, overrides: Partial<RealtimeClientOptions> = {}) {
     const spy = createIoSpy();
-    const test = await connectedWithFirstEvent(server, { ioFactory: spy.factory });
+    const test = await connectedWithFirstEvent(server, { ioFactory: spy.factory, overrides });
     const raw = rawEvents(spy.sockets);
     const release = server.holdSyncReplies();
     await dropAndReconnect(server, test.client);
@@ -422,6 +422,32 @@ describe('2. tin realtime trong lúc sync:since chờ ack', () => {
     expect(probe.calls).toEqual([e1, e2]);
     // onResyncRequired được gọi TRƯỚC khi tin đang giữ tới handler.
     expect(resyncAt).toEqual([1]);
+  });
+
+  it('B7b. callback onResyncRequired ném lỗi → lỗi tới onListenerError; callback khác vẫn được gọi; tin đang giữ vẫn được xả đúng thứ tự seq', async () => {
+    const server = await startServer({ tokens: ['token-1'] });
+    server.setSyncReply(() => ({ ok: true, data: { resync: true } }));
+    const onListenerError = vi.fn<(error: unknown) => void>();
+    const { client, probe, raw, release } = await syncPending(server, { onListenerError });
+    const boom = new Error('onResyncRequired hỏng');
+    client.onResyncRequired(() => {
+      throw boom;
+    });
+    const other = createProbe<undefined>('onResyncRequired thứ hai');
+    client.onResyncRequired(() => {
+      other.handler(undefined);
+    });
+
+    server.emitToAll('order:updated', order(B + 2, 3));
+    server.emitToAll('order:updated', order(B + 3, 4));
+    await raw.nthCall(2);
+    release();
+
+    await other.nthCall(1);
+    await probe.nthCall(3);
+    expect(probe.calls.map((e) => e.seq)).toEqual([B + 1, B + 2, B + 3]);
+    expect(onListenerError).toHaveBeenCalledTimes(1);
+    expect(onListenerError).toHaveBeenCalledWith(boom);
   });
 
   it('Y4b. ack sync hết giờ (ACK_TIMEOUT) khi vẫn kết nối → onResyncRequired rồi xả tin đang giữ (fake timers)', async () => {
