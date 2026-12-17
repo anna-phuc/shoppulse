@@ -68,8 +68,10 @@ export class RealtimeClient {
   private currentStatus: ConnectionStatus = 'idle';
   private currentAttempt = 0;
   /**
-   * Bộ đếm lỗi auth liên tiếp (D-051 mục 2): +1 mỗi lần cần refresh (handshake `UNAUTHORIZED`
-   * hoặc `io server disconnect`). Chạm MAX_CONSECUTIVE_AUTH_FAILURES → onAuthFailed(), `offline`.
+   * Bộ đếm lỗi auth liên tiếp (D-051 mục 2): đếm LƯỢT refresh, không đếm từng lời từ chối. +1 mỗi
+   * lần BẮT ĐẦU một lượt refresh mới (do handshake `UNAUTHORIZED` hoặc `io server disconnect`);
+   * lời từ chối dùng chung lượt đang chờ hoặc thuộc handshake token cũ thì không cộng (mục 5).
+   * Chạm MAX_CONSECUTIVE_AUTH_FAILURES → onAuthFailed(), `offline`.
    * Về 0 trong đúng 3 trường hợp (D-051 mục 3):
    *   1. kết nối giữ ổn định ít nhất `stableConnectionMs` (hẹn giờ `stableTimer`);
    *   2. gặp `connect_error` không phải `UNAUTHORIZED` (lỗi mạng: lần trước không phải lỗi auth);
@@ -82,7 +84,7 @@ export class RealtimeClient {
   private stableTimer: ReturnType<typeof setTimeout> | null = null;
   /**
    * Promise refresh đang chờ (D-051 mục 1). Mọi yêu cầu refresh trong lúc chờ dùng lại promise
-   * này, nên `refreshToken()` không bao giờ chạy chồng nhau (R3), không cần trông vào mutex của
+   * này, nên `refreshToken()` không bao giờ chạy chồng nhau (R3a), không cần trông vào mutex của
    * app (D-104).
    */
   private refreshInFlight: Promise<boolean> | null = null;
@@ -309,8 +311,8 @@ export class RealtimeClient {
     if (err.message === UNAUTHORIZED) {
       // Handshake này gửi đi TRƯỚC khi một lần refresh thành công kết thúc, tức là nó mang token
       // cũ. Refresh mà nó cần đã xong rồi: chỉ kết nối lại bằng token mới, không refresh thêm và
-      // không tính là lỗi auth mới. Đây là phần còn lại của "dùng chung promise" (D-051 mục 1):
-      // gói `connect_error` có thể tới ngay SAU khi promise dùng chung vừa resolve (R3).
+      // không tính là lỗi auth mới. D-051 mục 5b; khác mục 5a ở chỗ
+      // `connect_error` tới SAU khi lượt refresh đã resolve, không còn lượt nào để dùng chung (R3b).
       if (this.handshakeEpoch < this.refreshEpoch) {
         this.socket.connect();
         return;
@@ -337,20 +339,24 @@ export class RealtimeClient {
    * kết nối lại; `auth` là hàm nên handshake mới tự đọc token mới.
    */
   private requestRefresh(): void {
-    this.consecutiveAuthFailures += 1;
-    // Lần cần refresh thứ 2 liên tiếp: lần refresh trước không giúp được, refresh nữa cũng vô ích
-    // (4b, R1) → báo app đăng xuất.
-    if (this.consecutiveAuthFailures >= MAX_CONSECUTIVE_AUTH_FAILURES) {
-      this.failAuth();
-      return;
+    if (this.refreshInFlight === null) {
+      // BẮT ĐẦU lượt mới: chỉ ở đây bộ đếm mới cộng (D-051 mục 2). Lượt thứ 2 liên tiếp nghĩa là
+      // lượt trước không giúp được, refresh nữa cũng vô ích (4b, R1) → báo app đăng xuất.
+      this.consecutiveAuthFailures += 1;
+      if (this.consecutiveAuthFailures >= MAX_CONSECUTIVE_AUTH_FAILURES) {
+        this.failAuth();
+        return;
+      }
     }
+    // Ngược lại là DÙNG CHUNG lượt đang chờ (D-051 mục 5a): không cộng bộ đếm, không chạm giới
+    // hạn; vẫn chờ kết quả của lượt đó để kết nối lại (`true`) hoặc báo lỗi auth (`false`) (R3a).
 
     const generation = this.stopGeneration;
     void this.sharedRefresh().then((refreshed) => {
       // Yêu cầu này đã lỗi thời: client đã dừng (disconnect()/failAuth()) sau khi yêu cầu.
       //  - 10d: disconnect() trong lúc chờ, không có connect() theo sau → giữ `idle`, dù refresh
       //    trả `true` cũng không kết nối lại, không báo lỗi auth.
-      //  - R3: disconnect() rồi connect() trong lúc chờ. Yêu cầu CŨ bị bỏ ở đây, nhưng lần
+      //  - R3a/R3b: disconnect() rồi connect() trong lúc chờ. Yêu cầu CŨ bị bỏ ở đây, nhưng lần
       //    connect() mới bị `UNAUTHORIZED` đã gửi yêu cầu MỚI (thế hệ mới) dùng chung promise
       //    này; yêu cầu mới không lỗi thời nên chính nó kết nối lại bằng token mới.
       if (generation !== this.stopGeneration) return;
