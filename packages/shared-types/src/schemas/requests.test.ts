@@ -184,6 +184,7 @@ describe('ordersQuerySchema', () => {
         pageSize: '50',
         status: 'pending,shipping',
         q: '  SP-001 ',
+        customerId: 'c_1',
         from: '2026-12-01',
         to: '2026-12-11',
         sort: 'total:asc',
@@ -193,6 +194,7 @@ describe('ordersQuerySchema', () => {
       pageSize: 50,
       status: ['pending', 'shipping'],
       q: 'SP-001',
+      customerId: 'c_1',
       from: '2026-12-01',
       to: '2026-12-11',
       sort: 'total:asc',
@@ -211,6 +213,12 @@ describe('ordersQuerySchema', () => {
     ).toEqual({ page: 1, pageSize: 20, sort: 'createdAt:desc' });
   });
 
+  it('customerId rỗng hoặc toàn khoảng trắng → không lọc', () => {
+    expect(ordersQuerySchema.parse({ customerId: '' }).customerId).toBeUndefined();
+    expect(ordersQuerySchema.parse({ customerId: '   ' }).customerId).toBeUndefined();
+    expect(ordersQuerySchema.parse({ customerId: 'cm9x0abc' }).customerId).toBe('cm9x0abc');
+  });
+
   it('nhận số thật (không phải chuỗi) cho page/pageSize', () => {
     expect(ordersQuerySchema.parse({ page: 3, pageSize: 10 })).toMatchObject({
       page: 3,
@@ -226,6 +234,8 @@ describe('ordersQuerySchema', () => {
     ['pageSize > 100', { pageSize: '101' }],
     ['status không tồn tại', { status: 'pending,refunded' }],
     ['q quá 100 ký tự', { q: 'x'.repeat(101) }],
+    ['customerId quá 128 ký tự', { customerId: 'c'.repeat(129) }],
+    ['customerId lặp lại thành mảng', { customerId: ['c_1', 'c_2'] }],
     ['from không phải ISO date', { from: '11/12/2026' }],
     ['to là datetime thay vì date', { to: '2026-12-11T00:00:00Z' }],
     ['from > to', { from: '2026-12-11', to: '2026-12-01' }],

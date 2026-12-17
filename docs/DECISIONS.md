@@ -1034,3 +1034,25 @@ Bổ sung (T10), không đổi mục 1–5:
 - Giới hạn: jsdom không tính layout/media query nên test kiểm hợp đồng CSS qua CSSOM (fixed,
   z-index, ẩn/hiện, gutter) cộng hành vi state; bố cục thật được thử trong trình duyệt ở 375 và
   1440 px. Bảng Orders chưa có `scroll.x` nên ở 375 px vẫn tràn ngang (việc riêng của Orders).
+
+## D-111 – `GET /orders` lọc theo `customerId` (server + Admin), `acceptsNewOrder` so cả khách
+- Bối cảnh: Inbox cần hiện đơn gần nhất của khách đang chat. Tìm bằng `q` theo tên không chắc
+  đúng người (trùng tên, tên đổi; `q` còn khớp cả mã đơn, D-024), nên cần một bộ lọc thật theo id.
+- Hợp đồng: `ordersQuerySchema` thêm `customerId` tuỳ chọn (`idSchema`); rỗng hoặc toàn khoảng
+  trắng → `undefined` như `q` (D-014), lặp key → VALIDATION. Server thêm `where.customerId` vào
+  cùng mảng AND với các bộ lọc khác, nên kết hợp được với `status`, `q`, ngày, sort, phân trang.
+  `customerId` không tồn tại → `200` danh sách rỗng (lọc, không phải tra một tài nguyên). Route
+  vẫn chỉ cho admin: khách gọi `/orders?customerId=<id của mình>` vẫn 403, đơn của khách đi qua
+  `/me/orders`.
+- Admin: `OrderFilters = OrdersQuery`, nên `customerId` tự có trong kiểu bộ lọc. Sửa ở
+  `orderFilters.ts`: `parseOrderFilters` đọc từ URL (sai thì chỉ field đó bỏ, D-046),
+  `orderFiltersToParams` gửi lên request và URL, `hasActiveFilters` tính cả `customerId`. Màn
+  Orders không có ô nhập mới: có `?customerId=` thì bảng lọc theo khách, nút "Xoá lọc" bật và bỏ
+  nó (cùng trạng thái, tìm kiếm, ngày); bảng lọc theo khách không còn là bảng "mới nhất" nên đơn
+  mới không chèn được thì banner đếm (D-053).
+- Vì sao phải sửa `acceptsNewOrder`: listener T11 duyệt **mọi** entry `getOrders` đang cache và
+  chèn đơn mới khi `acceptsNewOrder(args, order)` (D-053). Vì `args` là `OrdersQuery`, entry
+  `getOrders({ customerId: 'c_1', ... })` (ví dụ của Inbox) cũng được duyệt; nếu hàm không so
+  `customerId`, đơn của khách khác sẽ bị chèn vào bảng của `c_1`. Nay `args.customerId` có giá
+  trị mà khác `order.customerId` → `false`. `order:updated` không đổi: chỉ vá dòng đã có trong
+  trang (theo id), không làm dòng mới xuất hiện.

@@ -28,6 +28,7 @@ export function parseOrderFilters(params: URLSearchParams): OrderFilters {
     pageSize: pick(fields.pageSize, one('pageSize'), DEFAULT_ORDER_FILTERS.pageSize),
     status: pick(fields.status, statuses.length > 0 ? statuses : undefined, undefined),
     q: pick(fields.q, one('q'), undefined),
+    customerId: pick(fields.customerId, one('customerId'), undefined),
     from: pick(fields.from, one('from'), undefined),
     to: pick(fields.to, one('to'), undefined),
     sort: pick(fields.sort, one('sort'), DEFAULT_ORDER_FILTERS.sort),
@@ -50,15 +51,23 @@ export function orderFiltersToParams(filters: OrderFilters): URLSearchParams {
   }
   if (filters.status && filters.status.length > 0) params.set('status', filters.status.join(','));
   if (filters.q) params.set('q', filters.q);
+  if (filters.customerId) params.set('customerId', filters.customerId);
   if (filters.from) params.set('from', filters.from);
   if (filters.to) params.set('to', filters.to);
   if (filters.sort !== DEFAULT_ORDER_FILTERS.sort) params.set('sort', filters.sort);
   return params;
 }
 
-/** Có bộ lọc dữ liệu nào đang bật (không tính trang, cỡ trang, sắp xếp). */
+/**
+ * Có bộ lọc dữ liệu nào đang bật (không tính trang, cỡ trang, sắp xếp). `customerId` không có ô
+ * nhập nhưng vẫn tính: nút "Xoá lọc" bật để bỏ nó, và bảng không còn là bảng "mới nhất".
+ */
 export function hasActiveFilters(filters: OrderFilters): boolean {
   return Boolean(
-    (filters.status && filters.status.length > 0) || filters.q || filters.from || filters.to,
+    (filters.status && filters.status.length > 0) ||
+    filters.q ||
+    filters.customerId ||
+    filters.from ||
+    filters.to,
   );
 }
