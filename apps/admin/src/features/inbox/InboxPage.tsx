@@ -6,6 +6,7 @@ import { useMemo } from 'react';
 
 import { ChatPane } from './ChatPane';
 import { ConversationList } from './ConversationList';
+import { CustomerOrderSummary } from './CustomerOrderSummary';
 import { useGetConversationsQuery } from './inboxApi';
 import styles from './Inbox.module.css';
 import { sortConversations } from './messageCache';
@@ -97,6 +98,9 @@ export function InboxPage() {
       <section className={styles.chat} aria-label="Khung chat">
         {chat}
       </section>
+      {customerId === null ? null : (
+        <CustomerOrderSummary key={customerId} customerId={customerId} />
+      )}
     </div>
   );
 }
