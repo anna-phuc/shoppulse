@@ -96,8 +96,24 @@ export class RealtimeClient {
     };
   }
 
-  on<E extends keyof ServerToClientEvents>(_event: E, _handler: ServerEventHandler<E>): () => void {
-    throw new Error('TODO(T09 bước 3)');
+  /**
+   * Gắn thẳng vào socket duy nhất, nên đăng ký trước connect() vẫn chạy và không bị gắn lại
+   * khi kết nối lại (8c).
+   */
+  on<E extends keyof ServerToClientEvents>(event: E, handler: ServerEventHandler<E>): () => void {
+    // Bọc lại để mỗi lần đăng ký là một listener riêng: hàm huỷ chỉ gỡ đúng lần đăng ký này,
+    // gọi nhiều lần cũng không gỡ nhầm lần đăng ký khác của cùng `handler` (8b).
+    const listener = (envelope: Parameters<ServerEventHandler<E>>[0]): void => {
+      handler(envelope);
+    };
+    // Socket nội bộ không có kiểu sự kiện (`ioFactory` trả `Socket` mặc định), và TypeScript không
+    // giải được kiểu điều kiện của Socket.IO với `E` còn generic. Kiểu đã được chữ ký công khai
+    // kiểm tra, nên ở đây chỉ cần tên sự kiện dạng `string`.
+    const name: string = event;
+    this.socket.on(name, listener);
+    return () => {
+      this.socket.off(name, listener);
+    };
   }
 
   emit<E extends NoAckEvents>(_event: E, _payload: EmitPayload<E>): void {
