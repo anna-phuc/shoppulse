@@ -539,6 +539,7 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
   `auth.restoreUnavailable`; trang dashboard và trang login hiện "Không kết nối được máy chủ" +
   nút "Thử lại" thay vì đưa về trang đăng nhập (phiên có thể vẫn còn). Không tự thử lại theo hẹn
   giờ, để không bắn request liên tục khi server sập; StrictMode vẫn chỉ một request.
+  Câu "không tự thử lại" được D-116 bổ sung: lúc khởi động có tự thử lại **có giới hạn**.
 - Khác T07.md: `AuthState` thêm trường `restoreUnavailable` ngoài `{ user, accessToken, status }`;
   giữ `status` đúng 3 giá trị để các task sau không phải xử lý thêm trạng thái.
 
@@ -1228,3 +1229,37 @@ Bổ sung (T10), không đổi mục 1–5:
   - Không component nào render khác đi lúc hydrate dựa trên giá trị chỉ có ở trình duyệt nằm trong
     state ban đầu. Ví dụ `api.config.online` của RTK Query khởi tạo bằng `navigator.onLine` (server
     luôn `true`): nếu sau này có component render theo giá trị đó thì phải đọc sau khi mount.
+
+## D-116 – Admin tự thử lại có giới hạn khi khôi phục phiên lúc khởi động (bổ sung D-045)
+- Bối cảnh: server demo chạy trên Railway Free, ngủ khi rảnh; request đầu tiên lúc nó thức dậy trả
+  502. Theo D-045, mở Admin lúc đó hiện ngay "Không kết nối được máy chủ" + "Thử lại", dù vài giây
+  sau server đã lên.
+- Lựa chọn: `restoreSession` gặp `unavailable` thì tự thử lại sau **3, 6, 10, 15, 20 giây**
+  (`RESTORE_RETRY_DELAYS_MS`). Cách đếm: 1 lần đầu + tối đa 5 lần **thử lại**, tức tối đa 6 request
+  `/auth/refresh` cho một chuỗi (khoảng 54 giây). "Không có request thứ 6" trong chỉ thị được hiểu là
+  không có lần thử lại thứ 6 (request thứ 7); test ghi rõ cách đếm này.
+  - Trong lúc chờ: `auth.restoreWaking = true`, màn chờ có spinner và chữ "Máy chủ đang khởi động,
+    tự thử lại…" (`role="status"`). Không có đếm ngược.
+  - `admin` → vào app; `rejected` (401) → `sessionEnded`, về trang đăng nhập như cũ, không thử lại.
+  - Hết lượt → `restoreUnavailable = true`, màn "Không kết nối được máy chủ" + "Thử lại" như D-045.
+    "Thử lại" dispatch `sessionRestoreStarted` (tắt cờ) và `SessionBootstrap` chạy một chuỗi mới
+    (lại 1 + 5).
+  - Mọi lần thử đi qua refresher có mutex (D-104); phân loại lỗi của `sessionRefresher` không đổi.
+- Ai giữ chuỗi: `SessionBootstrap`. Effect chạy khi `status === 'unknown'` và chưa
+  `restoreUnavailable`, tạo `AbortController` và truyền `signal` vào thunk; cleanup abort, hẹn giờ bị
+  xoá ngay. Vì vậy unmount, `sessionEnded`/`sessionStarted` (status rời `unknown`) đều huỷ hẹn giờ;
+  thunk còn kiểm `status` sau mỗi lần chờ. StrictMode: chuỗi của lần mount đầu bị abort trong cleanup,
+  lần thử của nó dùng chung request với chuỗi thứ hai qua mutex, nên chỉ còn một chuỗi, một request
+  mỗi lần thử.
+- Phạm vi: chỉ lần khôi phục lúc khởi động. Giữa phiên (`baseQueryWithReauth`, refresh của socket)
+  giữ nguyên D-045/D-051.
+- Hydrate (D-112): màn "đang khởi động" chỉ đọc `auth.restoreWaking` của store, giá trị ban đầu
+  `false` ở cả server và client và chỉ bật sau lần thử đầu (sau hydrate), nên HTML SSR và lần render
+  đầu ở client vẫn là cùng màn chờ "Đang tải…".
+- Vì sao có giới hạn: D-045 tránh bắn request liên tục khi server sập thật; 5 lần thưa dần (~54 giây)
+  đủ cho server thức dậy mà vẫn dừng nếu server sập.
+- Test (`session.test.tsx`): đồng hồ giả, vì mốc thời gian là một phần kịch bản; chờ kết quả từng lần
+  thử bằng action trong store, không bằng `waitFor`. Có ca 2 lỗi mạng rồi 200 (đúng 3 request, mốc
+  2 999/3 000 ms và 5 999/6 000 ms), 503 cả chuỗi (6 request, tua thêm 60 giây không có request thứ 7,
+  "Thử lại" bắt đầu chuỗi mới), lỗi rồi 401, StrictMode, unmount, `sessionEnded`. Hai test cũ của
+  D-045 (báo lỗi ngay sau lần lỗi đầu, "không tự lặp lại") được viết lại theo hành vi mới.
