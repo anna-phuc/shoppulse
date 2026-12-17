@@ -74,6 +74,8 @@ type BrowserTargets = { window: EventTarget; document: EventTarget };
 function browserTargets(): BrowserTargets | null {
   // Qua biến kiểu `object` để `in` thu hẹp được (kiểu `typeof globalThis` thì không).
   const scope: object = globalThis;
+  // Môi trường lạ có `window` nhưng không có `EventTarget`: `instanceof` bên dưới sẽ ném lỗi.
+  if (typeof EventTarget === 'undefined') return null;
   if (!('window' in scope) || !('document' in scope)) return null;
   const win = scope.window;
   const doc = scope.document;
@@ -180,7 +182,13 @@ export class RealtimeClient {
   private syncPending = false;
   /** Tin tới trong lúc sync chờ; gộp với kết quả sync rồi mới vào batcher. */
   private held: SyncedEvent[] = [];
-  /** Định danh lần sync mới nhất; kết quả của lần cũ hơn (hoặc trước khi dừng) bị bỏ. */
+  /**
+   * Định danh lần sync mới nhất; kết quả của lần cũ hơn (hoặc trước khi dừng) bị bỏ. LỚP PHÒNG THỦ:
+   * với các luồng hiện có, một sync chỉ thành lỗi thời sau khi socket ngắt (stop() ngắt socket; sync
+   * mới chỉ bắt đầu khi lần trước đã xong hoặc sau một lần nối lại), và khi ngắt Socket.IO trả lỗi cho
+   * ack đang chờ, nên nhánh `connectionGeneration` bên dưới đã chặn trước. Giữ lại để một luồng mới
+   * (ví dụ sync thêm khi vẫn nối) không âm thầm giao kết quả cũ.
+   */
   private syncId = 0;
   /** Tăng mỗi lần socket ngắt: phân biệt "ack sync hết giờ" với "mất kết nối giữa chừng". */
   private connectionGeneration = 0;
