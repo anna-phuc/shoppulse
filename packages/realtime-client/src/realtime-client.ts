@@ -283,7 +283,12 @@ export class RealtimeClient {
     // (D-030). Socket.IO KHÔNG tự kết nối lại với lý do này. Refresh TRƯỚC rồi mới kết nối lại,
     // để handshake kế tiếp mang token mới thay vì thử lại bằng token cũ (test 10).
     if (reason === 'io server disconnect') {
+      // Test 10 cần `refreshToken()` chạy lúc status đã là `reconnecting`, nên không đổi được thứ
+      // tự. Listener có thể gọi disconnect() khi thấy `reconnecting` (R16): ghi lại thế hệ trước
+      // khi báo, đã khác thì client đã dừng, không refresh.
+      const generation = this.stopGeneration;
       this.setStatus('reconnecting');
+      if (generation !== this.stopGeneration) return;
       this.requestRefresh();
       return;
     }
