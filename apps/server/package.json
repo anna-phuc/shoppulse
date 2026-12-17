@@ -14,7 +14,7 @@
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
-    "db:seed": "tsx --env-file-if-exists=.env prisma/seed.ts",
+    "db:seed": "tsx --env-file-if-exists=.env scripts/seed.ts",
     "db:reset": "tsx --env-file-if-exists=.env scripts/db-reset.ts && prisma migrate deploy && pnpm run db:seed"
   },
   "dependencies": {
