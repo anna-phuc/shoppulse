@@ -85,6 +85,10 @@ export function AdminShell({ children }: { children: ReactNode }) {
     minHeight: '100vh',
     '--shell-mask': token.colorBgMask,
     '--shell-overlay-shadow': token.boxShadowSecondary,
+    // Chấm trạng thái của huy hiệu kết nối dưới md (cùng màu ngữ nghĩa với Tag).
+    '--shell-status-success': token.colorSuccess,
+    '--shell-status-warning': token.colorWarning,
+    '--shell-status-error': token.colorError,
   };
 
   return (

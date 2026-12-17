@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { UI_PREFS_KEY, writeUiPrefs } from '@/features/ui/uiPersistence';
+import { statusChanged } from '@/socket/socketActions';
 import { api, server } from '@/test/msw';
 import { setLocation } from '@/test/navigation';
 import { authenticated, renderWithStore } from '@/test/render';
@@ -372,9 +373,32 @@ describe('AdminShell.module.css', () => {
     /AdminShell\.test\.tsx$/,
     'AdminShell.module.css',
   );
+  /**
+   * Parser CSS của jsdom bỏ cả luật có `:global(...)` (cú pháp CSS Modules, không phải CSS chuẩn).
+   * Bỏ lớp bọc như CSS Modules làm (giữ nguyên selector bên trong, không băm) để đọc được các luật đó.
+   */
+  const unwrapGlobal = (css: string): string => {
+    let out = '';
+    let index = 0;
+    for (;;) {
+      const start = css.indexOf(':global(', index);
+      if (start === -1) return out + css.slice(index);
+      out += css.slice(index, start);
+      let depth = 1;
+      let cursor = start + ':global('.length;
+      const innerStart = cursor;
+      while (depth > 0 && cursor < css.length) {
+        if (css[cursor] === '(') depth++;
+        if (css[cursor] === ')') depth--;
+        cursor++;
+      }
+      out += css.slice(innerStart, cursor - 1);
+      index = cursor;
+    }
+  };
   const loadSheet = () => {
     const style = document.createElement('style');
-    style.textContent = readFileSync(cssPath, 'utf8');
+    style.textContent = unwrapGlobal(readFileSync(cssPath, 'utf8'));
     document.head.append(style);
     const parsed = style.sheet;
     style.remove();
@@ -421,6 +445,39 @@ describe('AdminShell.module.css', () => {
     expect(css).not.toMatch(/#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?)\(/i);
   });
 
+  it('dưới md: chữ trạng thái kết nối ẩn bằng mẫu visually-hidden chuẩn, không dùng font-size 0', () => {
+    const rules = mobileRules(loadSheet());
+    const [tag] = rulesIn(rules, 'span.badge .ant-tag');
+    expect(tag).toBeDefined();
+    const declared = (property: string) => tag?.style.getPropertyValue(property);
+    expect(declared('position')).toBe('absolute');
+    expect(declared('width')).toBe('1px');
+    expect(declared('height')).toBe('1px');
+    expect(declared('margin')).toBe('-1px');
+    expect(declared('padding')).toBe('0px');
+    expect(declared('overflow')).toBe('hidden');
+    expect(declared('clip-path')).toBe('inset(50%)');
+    expect(declared('white-space')).toBe('nowrap');
+    expect(declared('border')).toMatch(/^0(px)?$/);
+    expect(declared('font-size')).toBe('');
+    // Không luật nào của file (mọi breakpoint) thu chữ về cỡ 0.
+    const css = readFileSync(cssPath, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(css).not.toMatch(/font-size:\s*0/);
+  });
+
+  it('dưới md: chấm trạng thái vẽ bằng ::before của vùng aria-live, màu theo trạng thái từ token', () => {
+    const rules = mobileRules(loadSheet());
+    const [dot] = rulesIn(rules, 'span.badge [data-status]:not([data-status="idle"])::before');
+    expect(dot?.style.background).toBe('var(--shell-badge-dot)');
+    const colorOf = (selector: string) =>
+      rulesIn(rules, selector)[0]?.style.getPropertyValue('--shell-badge-dot').trim();
+    expect(colorOf('span.badge [data-status="connected"]')).toBe('var(--shell-status-success)');
+    expect(
+      colorOf('span.badge [data-status="connecting"], span.badge [data-status="reconnecting"]'),
+    ).toBe('var(--shell-status-warning)');
+    expect(colorOf('span.badge [data-status="offline"]')).toBe('var(--shell-status-error)');
+  });
+
   it('từ md: nút mở menu và lớp nền bị ẩn', () => {
     const [hidden] = rulesIn(loadSheet().cssRules, 'button.menuButton, div.backdrop');
     expect(hidden?.style.display).toBe('none');
@@ -455,6 +512,46 @@ describe('AdminShell.module.css', () => {
       expect(siderOf(container).style.borderInlineEnd).toBe(probe.style.borderInlineEnd);
     },
   );
+
+  it('chữ trạng thái kết nối vẫn nằm trong vùng aria-live của huy hiệu ở Header', () => {
+    mockViewport(375);
+    const { container, store } = renderWithStore(<AdminShell>x</AdminShell>, {
+      auth: authenticated(),
+    });
+    const setStatus = (status: Parameters<typeof statusChanged>[0]['status'], attempt = 0) => {
+      act(() => {
+        store.dispatch(statusChanged({ status, attempt }));
+      });
+    };
+    const region = () => {
+      const found = container.querySelector(`.${moduleClass('badge')} [aria-live="polite"]`);
+      expect(found).not.toBeNull();
+      return found as HTMLElement;
+    };
+    const tagText = () => region().querySelector('.ant-tag')?.textContent;
+
+    setStatus('connected');
+    expect(tagText()).toBe('Live');
+    expect(region().textContent).toBe('Live');
+
+    setStatus('reconnecting', 2);
+    expect(tagText()).toBe('Đang kết nối lại (lần 2)…');
+
+    setStatus('offline');
+    expect(tagText()).toBe('Mất kết nối');
+    expect(within(region()).getByRole('button', { name: 'Thử lại' })).toBeTruthy();
+  });
+
+  it.each([
+    ['success', 'colorSuccess'],
+    ['warning', 'colorWarning'],
+    ['error', 'colorError'],
+  ] as const)('biến `--shell-status-%s` trên khung bằng token %s', (name, key) => {
+    const token = theme.getDesignToken(THEMES.light);
+    const { container } = renderWithStore(<AdminShell>x</AdminShell>, { auth: authenticated() });
+    const shell = container.querySelector<HTMLElement>(`.${moduleClass('shell')}`);
+    expect(shell?.style.getPropertyValue(`--shell-status-${name}`)).toBe(token[key]);
+  });
 
   it('Sider mang class `sider` của module (luật mobile ở trên áp vào nó)', () => {
     mockViewport(375);
