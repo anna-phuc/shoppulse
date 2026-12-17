@@ -3,6 +3,7 @@ import type {
   AckEvents,
   ConnectionStatus,
   EmitPayload,
+  NoAckEvents,
   RealtimeClientOptions,
 } from '@shoppulse/realtime-client';
 import type { AckResult, SyncedEvent } from '@shoppulse/shared-types';
@@ -81,6 +82,13 @@ export class FakeRealtimeClient implements RealtimeClientLike {
     );
   }
 
+  /** Sự kiện không ack đã gửi (`chat:typing`, `chat:read`), theo thứ tự. */
+  readonly sent: { event: NoAckEvents; payload: unknown }[] = [];
+
+  emit<E extends NoAckEvents>(event: E, payload: EmitPayload<E>): void {
+    this.sent.push({ event, payload });
+  }
+
   setBatchWindow(): void {}
 
   simulateOffline(): boolean {
@@ -89,6 +97,11 @@ export class FakeRealtimeClient implements RealtimeClientLike {
 
   get statusListenerCount(): number {
     return this.statusListeners.size;
+  }
+
+  /** Số callback `onBatch`/`onResyncRequired` đang đăng ký (kiểm "rời trang không để lại listener"). */
+  get batchListenerCount(): number {
+    return this.batchListeners.size + this.resyncListeners.size;
   }
 
   emitStatus(status: ConnectionStatus, attempt = 0): void {

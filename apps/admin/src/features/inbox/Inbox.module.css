@@ -1,0 +1,341 @@
+/*
+ * Inbox (T15, D-057). Bố cục theo breakpoint nằm ở media query như D-109 (HTML đầu tiên đã đúng,
+ * không nháy), nhưng mốc riêng của Inbox:
+ * - từ 1280 px: danh sách 320 px | chat | tóm tắt đơn 280 px;
+ * - 992 – 1279.98 px: danh sách 320 px | chat (ẩn tóm tắt);
+ * - dưới 992 px: một vùng, `data-pane` chọn danh sách hoặc chat (Sider 200 px + danh sách 320 px
+ *   làm khung chat quá hẹp ở 768–991 px, nên không dùng mốc 768 của shell).
+ * Selector thêm tên thẻ để thắng style CSS-in-JS của AntD bất kể thứ tự chèn <style>.
+ */
+
+.inbox {
+  display: flex;
+  /* 64 px = chiều cao Header của AdminShell; gutter = đệm của Content (D-109). */
+  height: calc(100dvh - 64px - 2 * var(--shell-gutter, 24px));
+  min-height: 360px;
+  overflow: hidden;
+  border: 1px solid var(--ant-color-border-secondary, #f0f0f0);
+  border-radius: var(--ant-border-radius-lg, 8px);
+  background: var(--ant-color-bg-container, #fff);
+}
+
+section.list {
+  display: flex;
+  flex: 0 0 320px;
+  flex-direction: column;
+  /* Dưới 992 px danh sách co giãn (flex 1 1 auto): không có min-width 0 thì dòng dài (nowrap) đẩy
+     rộng quá màn hình và cắt mất giờ/badge. */
+  min-width: 0;
+  min-height: 0;
+  border-inline-end: 1px solid var(--ant-color-border-secondary, #f0f0f0);
+}
+
+section.chat {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+aside.summary {
+  flex: 0 0 280px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px;
+  border-inline-start: 1px solid var(--ant-color-border-secondary, #f0f0f0);
+}
+
+/* Avatar trong hàng flex: không co lại khi tên/preview dài (antd Avatar mặc định co được). */
+.avatar {
+  flex: none;
+}
+
+.summaryTitle {
+  margin: 0 0 12px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.summaryFooter {
+  margin: 12px 0 0;
+  color: var(--ant-color-text-secondary, rgba(0, 0, 0, 0.65));
+  font-size: 13px;
+}
+
+.listHeader,
+.chatHeader {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 12px;
+  align-items: center;
+  min-height: 56px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--ant-color-border-secondary, #f0f0f0);
+}
+
+.listHeader h2,
+.chatHeader h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.chatHeader h2 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Nút quay lại chỉ có khi một vùng (dưới 992 px). */
+button.backButton {
+  display: none;
+}
+
+.listBody {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.conversations {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.conversation {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  padding: 12px 16px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.conversation:hover {
+  background-color: var(--ant-color-fill-tertiary, rgba(0, 0, 0, 0.04));
+}
+
+.conversation:focus-visible {
+  outline: 2px solid var(--ant-color-primary, #4f46e5);
+  outline-offset: -2px;
+}
+
+.conversation[aria-current='true'] {
+  background-color: var(--ant-color-primary-bg, #eef2ff);
+}
+
+.conversationText {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.conversationTop,
+.conversationBottom {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.time {
+  flex: 0 0 auto;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.messagesWrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* Bù vị trí khi chèn tin cũ do code làm (useChatScroll); tắt scroll anchoring của trình duyệt để
+   không bị bù hai lần. */
+.messages {
+  height: 100%;
+  overflow-y: auto;
+  overflow-anchor: none;
+  padding: 12px 16px;
+}
+
+.thread {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.day {
+  margin: 12px 0;
+  text-align: center;
+  font-size: 12px;
+  color: var(--ant-color-text-secondary, rgba(0, 0, 0, 0.65));
+}
+
+.message {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  margin-bottom: 8px;
+}
+
+.message[data-sender='admin'] {
+  align-items: flex-end;
+}
+
+.bubble {
+  max-width: min(75%, 560px);
+  padding: 8px 12px;
+  border-radius: 16px;
+  background: var(--ant-color-fill-secondary, rgba(0, 0, 0, 0.06));
+  /* Văn bản thuần: giữ xuống dòng, cắt từ quá dài. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.message[data-sender='admin'] .bubble {
+  background: var(--ant-color-primary, #4f46e5);
+  color: var(--ant-color-white, #fff);
+}
+
+.message[data-status='failed'] .bubble {
+  opacity: 0.75;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--ant-color-text-secondary, rgba(0, 0, 0, 0.65));
+  font-variant-numeric: tabular-nums;
+}
+
+.failed {
+  color: var(--ant-color-error-text, #cf1322);
+}
+
+.olderStatus {
+  padding: 8px 0;
+  text-align: center;
+  font-size: 12px;
+  color: var(--ant-color-text-secondary, rgba(0, 0, 0, 0.65));
+}
+
+.loadingOlder {
+  position: absolute;
+  inset-block-start: 8px;
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--ant-color-bg-elevated, #fff);
+  box-shadow: var(--ant-box-shadow-secondary, 0 6px 16px rgba(0, 0, 0, 0.08));
+  font-size: 12px;
+}
+
+button.newMessages {
+  position: absolute;
+  inset-block-end: 12px;
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+  box-shadow: var(--ant-box-shadow-secondary, 0 6px 16px rgba(0, 0, 0, 0.08));
+}
+
+.typing {
+  flex: 0 0 auto;
+  min-height: 22px;
+  padding: 0 16px;
+  font-size: 12px;
+  font-style: italic;
+  color: var(--ant-color-text-secondary, rgba(0, 0, 0, 0.65));
+}
+
+.composer {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 8px;
+  align-items: flex-end;
+  padding: 8px 16px 12px;
+  border-top: 1px solid var(--ant-color-border-secondary, #f0f0f0);
+}
+
+.composerInput {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.counter {
+  align-self: flex-end;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ant-color-text-secondary, rgba(0, 0, 0, 0.65));
+}
+
+.counter[data-over] {
+  color: var(--ant-color-error-text, #cf1322);
+}
+
+.placeholder {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+@media (max-width: 1279.98px) {
+  aside.summary {
+    display: none;
+  }
+}
+
+@media (max-width: 991.98px) {
+  section.list {
+    flex: 1 1 auto;
+    border-inline-end: 0;
+  }
+
+  .inbox[data-pane='chat'] section.list,
+  .inbox[data-pane='list'] section.chat {
+    display: none;
+  }
+
+  button.backButton {
+    display: inline-flex;
+  }
+
+  .bubble {
+    max-width: 85%;
+  }
+}
