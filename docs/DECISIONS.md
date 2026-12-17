@@ -823,7 +823,7 @@ Bổ sung (T10), không đổi mục 1–5:
   của đơn đó tới khi ack về; người khác đổi lên đúng v+1 trong lúc chờ thì sự kiện của họ bị bỏ,
   nhưng ack của mình chắc chắn là `CONFLICT` kèm bản hiện tại nên không mất dữ liệu.
 
-## D-055 – Admin T13: Overview (recharts, KPI theo tick, feed từ cache `getOrders`)
+## D-055 – Admin T13: Overview (recharts, KPI theo tick, feed từ cache `getOrders`, panel sắp hết)
 - **Biểu đồ: recharts 3.11.3** (pin chính xác), không dùng `@ant-design/charts` 2.6.7. So sánh lúc
   chọn (12/2026): bundlephobia min+gz 177,5 KB so với 546 KB; recharts phụ thuộc RTK 2 /
   react-redux 9 / immer 11 trùng bản app đang cài (pnpm dùng lại, không thêm bản thứ hai); peer
@@ -870,6 +870,18 @@ Bổ sung (T10), không đổi mục 1–5:
   qua để so sánh".
 - Lưới: `xs=24 md=12 xl=6` cho KPI (4/2/1 cột); dùng `xl` thay `lg` vì Sider 200 px làm 4 thẻ quá
   chật ở 992 px. Mỗi khối tự tải, tự hiện Skeleton và lỗi + "Thử lại" của riêng nó.
+- **Panel "Sắp hết hàng" không có endpoint hay listener riêng** (khác `getLowStockProducts` và các
+  dòng invalidate `Product` của T13.md): dùng `useGetProductsQuery({ lowStock: true })` của T14
+  (D-056) với args là hằng số cấp module (cache key ổn định). Listener inventory của T14 đã trừ
+  `stock` theo `order:created` ngay trong entry này và chỉ invalidate `{ Product, 'LOW_STOCK' }` khi
+  tập sắp hết có thể đổi (`inventory:low` của sản phẩm chưa có, `product:updated`, sửa ngưỡng), nên
+  Overview không bao giờ tải danh sách đầy đủ và không invalidate `LIST` của màn Inventory. Panel lọc
+  lại bằng `isLowStock` để sản phẩm vừa nạp kho biến mất ngay, không chờ tải lại; thứ tự là của
+  server. Mỗi dòng: tên, `stock/ngưỡng` (tabular-nums), `Progress` đỏ theo `stock / ngưỡng` (không
+  dùng thang 3 × ngưỡng của `StockProgress`: mọi dòng ở đây đều dưới ngưỡng nên thang đó dồn hết vào
+  một phần ba đầu thanh); `aria-label` "Tồn kho X, ngưỡng Y" như Inventory. "Xem tất cả" →
+  `/admin/inventory?view=low` (tab "Sắp hết"). Bố cục từ `xl`: biểu đồ và panel xếp dọc ở cột trái
+  (16/24), feed ở cột phải.
 
 ## D-056 – Admin T14: Inventory, tồn kho chỉ đổi theo luồng socket
 - **Một nguồn dữ liệu sản phẩm:** `getProducts(args)` trong `features/inventory/productsApi.ts`.

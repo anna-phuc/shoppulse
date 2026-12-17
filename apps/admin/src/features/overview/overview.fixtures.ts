@@ -1,7 +1,8 @@
-import type { KpiSeriesResponse, KpiToday, OrderListItem } from '@shoppulse/shared-types';
+import type { KpiSeriesResponse, KpiToday, OrderListItem, Product } from '@shoppulse/shared-types';
 import { screen, within } from '@testing-library/react';
 
 import { mockKpiApi } from '@/features/kpi/kpi.fixtures';
+import { mockProductsApi } from '@/features/inventory/inventory.fixtures';
 import { makeOrder, mockOrdersApi, page } from '@/features/orders/orders.fixtures';
 
 /** 10 đơn mới nhất mà `GET /orders?pageSize=10` trả lúc vào trang, mới nhất trước. */
@@ -22,6 +23,8 @@ export function mockOverviewApi(
     today?: Responder<KpiToday>;
     series?: Responder<KpiSeriesResponse>;
     orders?: OrderListItem[] | (() => Response);
+    /** Danh sách sản phẩm của "server" (lọc `lowStock` như server); mặc định `productCatalog()`. */
+    products?: () => Product[];
   } = {},
 ) {
   const kpi = mockKpiApi({
@@ -35,7 +38,8 @@ export function mockOverviewApi(
         ? orders()
         : page(orders ?? RECENT_ROWS, { pageSize: 10, total: 120 }),
   });
-  return { kpi, orders: ordersCalls };
+  const products = mockProductsApi(options.products ? { list: options.products } : {});
+  return { kpi, orders: ordersCalls, products };
 }
 
 /** Thẻ KPI theo tiêu đề. */
@@ -51,7 +55,7 @@ export function feedItems(): HTMLElement[] {
   return within(screen.getByRole('list', { name: 'Đơn mới nhất' })).getAllByRole('listitem');
 }
 
-export const block = (name: 'revenue-chart' | 'live-feed') => {
+export const block = (name: 'revenue-chart' | 'live-feed' | 'low-stock') => {
   const element = document.querySelector<HTMLElement>(`[data-block="${name}"]`);
   if (!element) throw new Error(`Không thấy khối ${name}`);
   return element;
