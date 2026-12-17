@@ -1,0 +1,160 @@
+# T09 – Ghi chú cho phiên viết code
+
+Phiên viết test đã để lại bộ test đỏ và một file khai báo. File này giúp phiên viết code làm cho
+test xanh mà **không sửa file test**. Nếu thấy một test có vẻ sai, dừng lại và báo người dùng
+(docs/tasks/T09.md, "Chế độ làm việc").
+
+Đọc trước: `docs/tasks/T09.md`, `docs/DECISIONS.md` mục D-030, D-050, D-104, D-105.
+
+## Hiện trạng
+
+| Đường dẫn                | Nội dung                                                                                                                                             |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/types.ts`           | `ConnectionStatus`, `RealtimeClientOptions`, `AckEvents`, `NoAckEvents`, `EmitPayload`, `AckData`, `ServerEventHandler`. Giữ nguyên, có thể bổ sung. |
+| `src/realtime-client.ts` | `export declare class RealtimeClient` – chỉ có chữ ký. Thay bằng class thật, **giữ nguyên chữ ký** (type test kiểm tra).                             |
+| `test/*.test.ts`         | 24 test runtime, chạy với server Socket.IO thật.                                                                                                     |
+| `test/types.test-d.ts`   | 9 type test, đã xanh vì chỉ phụ thuộc chữ ký.                                                                                                        |
+| `test/helpers/`          | Server test, client test, các hàm chờ, fixture, spy `ioFactory`. Không sửa.                                                                          |
+
+Vì là `declare class` nên lúc chạy chưa có `RealtimeClient`: mọi test runtime đang đỏ với cùng
+một lỗi `RealtimeClient is not a constructor`.
+
+Lệnh:
+
+```bash
+pnpm -F @shoppulse/realtime-client test
+pnpm -F @shoppulse/realtime-client exec vitest run test/connection.test.ts -t "1\."
+pnpm turbo run typecheck lint test --filter=@shoppulse/realtime-client
+```
+
+## Thứ tự nên làm
+
+Mỗi bước dựa trên bước trước; làm xanh từng nhóm rồi mới sang nhóm sau.
+
+1. **Khung + vòng đời cơ bản** – `connection.test.ts`: test 1 (chỉ phần
+   `idle → connecting → connected`), E1, E2, test 2. Cần: tạo socket với đúng option, `auth` là
+   hàm, `status`/`attempt`, `onStatusChange` (8d nằm ở `subscriptions.test.ts` nhưng làm cùng lúc
+   được).
+2. **Rớt mạng và reconnect** – phần còn lại của test 1, test 3. Cần nghe sự kiện của Manager để
+   có `attempt`.
+3. **Đăng ký handler** – `subscriptions.test.ts`: 8, 8b. Handler đăng ký trước `connect()`.
+4. **Ack** – `ack.test.ts`: test 6 (cả hai nhóm), test 7. Dùng timeout có sẵn của Socket.IO hoặc tự
+   hẹn giờ đều được (xem "Fake timers" bên dưới).
+5. **Xác thực khi handshake** – `auth.test.ts`: 4, 4b, 5, 5b.
+6. **Server ngắt do token hết hạn** – 10, 10b, 10c, 10d, rồi 8c (handler vẫn nhận đúng 1 lần sau
+   khi kết nối lại; đây là chỗ dễ gắn handler 2 lần nếu tạo socket mới).
+
+## Sự kiện Socket.IO client cần nghe (socket.io-client 4.8.4)
+
+| Nguồn                 | Sự kiện                       | Dùng để                                                                                                                                                              |
+| --------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Socket                | `connect`                     | Sang `connected`, `attempt` về 0, xoá bộ đếm lỗi auth liên tiếp.                                                                                                     |
+| Socket                | `connect_error`               | `err.message === 'UNAUTHORIZED'` → nhánh refresh. Sau lỗi do middleware server, `socket.active` là `false`: Socket.IO **không** tự thử lại, phải tự gọi kết nối lại. |
+| Socket                | `disconnect` (reason)         | Phân loại theo bảng ở mục sau.                                                                                                                                       |
+| Manager (`socket.io`) | `reconnect_attempt` (attempt) | Sang `reconnecting` với `attempt` đó. Đây là sự kiện của **Manager**, không phải của Socket.                                                                         |
+| Manager (`socket.io`) | `reconnect`                   | Có thể dùng, nhưng `connect` của Socket đã đủ để biết kết nối lại xong.                                                                                              |
+
+Option khi tạo socket mà test E1 kiểm tra: `autoConnect: false`, `transports: ['websocket']`,
+`reconnectionDelay`, `reconnectionDelayMax`, `randomizationFactor` (map từ
+`reconnection.delayMs / maxDelayMs / randomization`, mặc định 1000 / 30000 / 0.5), `auth` là
+**hàm** nhận callback và gọi callback với `{ token: getToken() }` (server đọc `auth.token`).
+E1 cũng kiểm tra `io` được gọi với `url` làm tham số thứ nhất.
+
+## Phân biệt các lý do `disconnect`
+
+| Lý do                  | Khi nào                                                                               | Socket.IO tự reconnect? | Client cần làm                                                                                                                                                                        |
+| ---------------------- | ------------------------------------------------------------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `io client disconnect` | Chính client gọi `socket.disconnect()`                                                | Không                   | Nếu do `disconnect()` thủ công: `idle`, không làm gì thêm (test 2, 10b).                                                                                                              |
+| `io server disconnect` | Server gọi `socket.disconnect(true)`; ở ShopPulse là lúc access token hết hạn (D-030) | **Không**               | Nếu không phải do `disconnect()` thủ công: `reconnecting` → `refreshToken()` → `true` thì kết nối lại với token mới, `false`/ném lỗi thì `onAuthFailed()` + `offline` (test 10, 10c). |
+| `transport close`      | Server tắt, mạng đứt                                                                  | Có                      | Để Socket.IO tự reconnect; status theo `reconnect_attempt` (test 1, 3).                                                                                                               |
+| `transport error`      | Lỗi transport                                                                         | Có                      | Như trên.                                                                                                                                                                             |
+| `ping timeout`         | Không nhận ping đúng hạn (kết nối chết ngầm, D-029)                                   | Có                      | Như trên.                                                                                                                                                                             |
+| `parse error`          | Gói tin hỏng                                                                          | Có (hiếm gặp)           | Như trên.                                                                                                                                                                             |
+
+Danh sách lý do lấy từ type đã cài: `Socket.DisconnectReason` trong
+`node_modules/socket.io-client/build/esm/socket.d.ts`. Cách thực tế để biết Socket.IO có tự
+reconnect hay không là đọc `socket.active` ngay trong handler `disconnect`.
+
+Cần tự nhớ "đây là ngắt thủ công", vì cả `io client disconnect` lẫn trường hợp 10d đều phải dừng
+hẳn: test 10d gọi `disconnect()` **trong lúc** `refreshToken()` đang chờ, rồi cho refresh trả
+`true`. Client không được kết nối lại và phải giữ `idle`.
+
+## Hành vi test mong đợi (dễ lệch)
+
+- **`onStatusChange`** chỉ gọi khi status **hoặc** attempt đổi; không gọi lúc đăng ký (D-050).
+  Nơi dùng đọc trạng thái ban đầu qua getter `status`. `reconnecting` với attempt 1 rồi 2 là hai
+  lần gọi. Test 1 yêu cầu đúng `[['connecting', 0], ['connected', 0]]` cho lần kết nối đầu; trong
+  lúc server tắt chỉ có `reconnecting` với attempt không giảm và đạt tới ≥ 2; kết thúc bằng
+  `['connected', 0]`.
+- **`disconnect()`** đặt status `idle` **ngay** (test kiểm tra đồng bộ ngay sau lời gọi).
+- **`connect()` gọi 2 lần** chỉ được tạo 1 handshake (E2).
+- **Lỗi auth "lần 2 liên tiếp"** (4b): refresh trả `true` nhưng handshake sau vẫn `UNAUTHORIZED`
+  → `onAuthFailed()` đúng 1 lần, `refreshToken` vẫn chỉ 1 lần, không có handshake thứ ba.
+- **Sau `io server disconnect`**, handshake kế tiếp phải mang **token mới**: refresh trước rồi mới
+  kết nối lại, không thử lại bằng token cũ (test 10 kiểm tra handshake thứ 2). Trong lúc
+  `refreshToken()` chạy, status phải là `reconnecting`.
+- **`emitWithAck` khi không `connected`** → resolve
+  `{ ok: false, error: { code: 'UNAVAILABLE', message: 'NOT_CONNECTED' } }` trước macrotask kế
+  tiếp, tức là không chờ timer hay I/O. Socket.IO mặc định **buffer** emit lúc đang ngắt rồi gửi bù
+  khi nối lại. Test 7 bắt đúng điều này bằng một emit "mốc", nên không được để Socket.IO buffer.
+- **Hết giờ ack** → resolve `{ ok: false, error: { code: 'UNAVAILABLE', message: 'ACK_TIMEOUT' } }`
+  đúng tại `ackTimeoutMs` (chưa xong ở `ackTimeoutMs − 1`). Không reject. Ack lỗi của server được
+  trả nguyên.
+- **Handler `on`** phải sống qua mọi lần kết nối lại và không bị gắn 2 lần (8c). Hàm huỷ gọi
+  nhiều lần không được gỡ handler khác (8b).
+- **Không chạm `window`** ở cấp module (SSR). Test chạy trong `environment: 'node'`.
+
+## Fake timers trong test ack
+
+`ack.test.ts` bật `vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })` **trước** khi
+tạo `RealtimeClient`. Socket.IO client giữ tham chiếu `setTimeout` lúc tạo Manager, nên cả hai
+cách dưới đây đều dùng timer giả và đều qua test:
+
+- dùng timeout có sẵn của Socket.IO (`timeout(ms)` trước khi emit), hoặc
+- tự hẹn giờ trong `emitWithAck`.
+
+Tạo socket trong constructor hay trong `connect()` cũng đều được, vì test bật fake timers trước
+cả hai. Phiên viết test đã chạy thử cơ chế này với `socket.io-client` thô trên server test, và nó
+hoạt động. `setImmediate`/`nextTick` không bị fake nên I/O với server thật vẫn chạy.
+
+## Cách test chờ (để hiểu khi test đỏ)
+
+- Mọi bước chờ là chờ sự kiện: handshake, kết nối, `chat:send` phía server, ack, hoặc lần đổi
+  status. Timeout 3 giây trong helper chỉ để fail nhanh thay vì treo. Thông báo lỗi có dạng
+  "quá 3000ms mà chưa thấy: …" và cho biết điều đang chờ.
+- "Khoảng lặng" 500 ms (`QUIET_WINDOW_MS` = 5 × `maxDelayMs` của test) chỉ dùng để chứng minh một
+  việc **không** xảy ra: test 2, E2, 4b, 5, 10b, 10d.
+- Client trong test dùng reconnect `20 ms → 100 ms`, không jitter (`TEST_RECONNECTION`), trừ E1
+  kiểm tra giá trị mặc định.
+- Server test: `stop()` cho `transport close`; `kickAll()` cho `io server disconnect`; auth giả
+  từ chối bằng `new Error('UNAUTHORIZED')` như server thật.
+
+## Docs đúng phiên bản đang cài
+
+Đang cài: socket.io-client 4.8.4, socket.io 4.8.4 (dev), Vitest 5.1.2, TypeScript 6.0.3. Docs
+Socket.IO "v4" là của dòng 4.x; changelog liệt kê 4.8.4 là bản mới nhất.
+
+- Lý do `disconnect`, lý do nào tự reconnect:
+  https://socket.io/docs/v4/client-socket-instance/#disconnect
+- `socket.active`: https://socket.io/docs/v4/client-api/#socketactive
+- `socket.connect()`: https://socket.io/docs/v4/client-api/#socketconnect
+- `reconnect_attempt` (sự kiện của Manager):
+  https://socket.io/docs/v4/client-api/#event-reconnect_attempt
+- Option `auth` (dạng hàm): https://socket.io/docs/v4/client-options/#auth
+- `autoConnect`, `transports`, `reconnectionDelay`, `reconnectionDelayMax`, `randomizationFactor`:
+  https://socket.io/docs/v4/client-options/#autoconnect ·
+  https://socket.io/docs/v4/client-options/#transports ·
+  https://socket.io/docs/v4/client-options/#reconnectiondelay ·
+  https://socket.io/docs/v4/client-options/#reconnectiondelaymax ·
+  https://socket.io/docs/v4/client-options/#randomizationfactor
+- Lỗi middleware → `connect_error` với `err.message`:
+  https://socket.io/docs/v4/middlewares/#handling-middleware-error
+- Ack và timeout: https://socket.io/docs/v4/emitting-events/#acknowledgements ·
+  https://socket.io/docs/v4/emitting-events/#with-timeout ·
+  https://socket.io/docs/v4/client-api/#socketemitwithackeventname-args
+- Emit bị buffer khi mất kết nối: https://socket.io/docs/v4/client-offline-behavior/#buffered-events
+- Changelog: https://socket.io/docs/v4/changelog/
+- Vitest fake timers (`toFake`): https://vitest.dev/api/vi.html#vi-usefaketimers
+- Vitest type test (`*.test-d.ts`): https://vitest.dev/guide/testing-types
+
+Khi docs và type đã cài khác nhau, tin type trong `node_modules/socket.io-client/build/esm/*.d.ts`.
