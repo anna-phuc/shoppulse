@@ -1351,3 +1351,96 @@ Bổ sung (T10), không đổi mục 1–5:
   2 999/3 000 ms và 5 999/6 000 ms), 503 cả chuỗi (6 request, tua thêm 60 giây không có request thứ 7,
   "Thử lại" bắt đầu chuỗi mới), lỗi rồi 401, StrictMode, unmount, `sessionEnded`. Hai test cũ của
   D-045 (báo lỗi ngay sau lần lỗi đầu, "không tự lặp lại") được viết lại theo hành vi mới.
+
+## D-117 – Customer: Context tách theo tần suất đổi, access token không nằm trong value (T17)
+- Bối cảnh: Customer chỉ dùng Context (D-107). Mọi consumer của một Context render lại khi value đổi,
+  nên gom nhiều thứ đổi với tần suất khác nhau vào một value sẽ làm cả cây render theo thứ đổi nhiều
+  nhất.
+- Lựa chọn (thứ tự `app/providers.tsx`: Theme > Locale > Auth > Socket (+ ConnectionStatus) > Chat):
+
+  | Context | Value | Đổi khi |
+  | --- | --- | --- |
+  | `ThemeModeContext` | `{ mode, setMode }` (bọc `useColorScheme` của MUI, `setMode` ổn định) | người dùng đổi dark mode |
+  | `LocaleContext` | `{ locale, setLocale, t }` (`t` = `useCallback` theo từ điển) | đổi ngôn ngữ |
+  | `AuthContext` | `{ user, status, restore, login, logout, getAccessToken, retryRestore }` | đăng nhập/xuất, khôi phục phiên |
+  | `AuthSessionContext` | `{ apiFetch, refreshSession, getAccessToken }` | **không bao giờ** |
+  | `SocketContext` | `{ emit, emitWithAck, subscribe, subscribeResync }` | **không bao giờ** |
+  | `ConnectionStatusContext` | `{ status, attempt }` | mạng chập chờn (chỉ huy hiệu kết nối dùng) |
+  | `ChatStateContext` / `ChatDispatchContext` | state / `{ dispatch, openChat, closeChat }` | tin mới / **không bao giờ** |
+
+- **Vì sao access token không nằm trong value:** token đổi mỗi lần refresh (15 phút, và mỗi lần
+  socket/REST gặp 401). Nếu nằm trong value, mỗi lần đổi token mọi component dùng `useAuth()` (AppBar,
+  trang, guard) render lại dù không ai hiển thị token. Token chỉ cần **lúc gửi** request/handshake, nên
+  người cần lấy qua `getAccessToken()` (identity cố định). `user` chỉ thay khi dữ liệu khác: refresh trả
+  object mới cùng nội dung thì giữ state cũ. Test: refresh giữa phiên (401 → refresh → gửi lại) không
+  làm `React.Profiler` quanh AppBar ghi thêm lần render nào.
+- **Token giữ ở đâu:** T17 ghi "giữ trong `useRef`". Luật `react-hooks/refs` (bộ recommended của
+  eslint-plugin-react-hooks mà repo bật) báo lỗi khi đưa hàm đọc ref vào `useState`/`useMemo` lúc
+  render. Vì vậy token, bộ đếm phiên và refresher nằm trong `SessionCore` (class thường, tạo **một lần**
+  bằng `useState` lười trong `AuthProvider`); tác dụng như ref: ghi không gây render, đọc lúc cần. Không
+  dùng biến module (SSR không chia sẻ giữa request, mỗi test một instance).
+- **`AuthSessionContext` (thêm ngoài bảng T17):** `apiFetch` cho hook dữ liệu (T18 không được sửa
+  `contexts/**`) và `refreshSession`/`getAccessToken` cho SocketProvider. Đặt riêng thay vì nhồi vào
+  `AuthContext` để value hạ tầng không bao giờ đổi và AuthContext giữ đúng phần mô tả người dùng.
+- **Socket:** một `RealtimeClient` cho cả đời provider (`SocketController`, tạo lười trong effect /
+  callback). Kết nối khi `authenticated`; cleanup chỉ **hẹn** `disconnect()` bằng microtask, lần chạy
+  lại ngay sau đó của StrictMode huỷ hẹn và không gọi `connect()` lần nữa → đúng một `connect()`, không
+  mở rồi đóng một handshake thừa. Đăng xuất/unmount không có lần chạy lại nên microtask ngắt thật.
+  Trong cây hiện tại SocketProvider mount lúc `unknown`, effect kết nối chạy ở lần cập nhật nên
+  StrictMode không chạy đôi; test riêng mount SocketProvider khi đã đăng nhập để kiểm ca chạy đôi (với
+  client giả và với `RealtimeClient` thật + io giả đếm handshake). `subscribeResync` bọc
+  `onResyncRequired` để T18 tải lại khi `sync:since` không lấp được khoảng trống.
+- **Khác SPEC:** SPEC ghi `AuthContext` có `token` và `ThemeModeContext` có `toggleMode()`; T17 (mới
+  hơn) chốt token ngoài value và `setMode`. Dữ liệu đơn hàng vẫn không vào Context (T18).
+- Mất phiên chỉ điều hướng ở một nơi (`AuthGate`): `SessionCore` báo lý do kết thúc, AuthContext có
+  `signedOut`; bấm đăng xuất → `/login`, phiên hết hạn → `/login?next=<trang hiện tại>`. Lần thử tay
+  đầu tiên trang Tài khoản tự `router.replace('/login')` sau `logout()` và tranh với guard (navigation
+  của Next không đồng bộ, guard thắng nên URL còn `next=/account`); mock navigation đồng bộ trong test
+  che mất lỗi này.
+- `apiFetch` (D-104 viết lại cho Customer): refresh `unavailable` → trả lại 401 gốc nhưng **không** kết
+  thúc phiên (T18 hiện lỗi chung, request sau refresh lại); `rejected` → kết thúc phiên.
+- Kiểm bằng mutation (T17): token trong value, thay `user` mỗi refresh, value Socket tạo mới, gộp Chat
+  state vào dispatch, connect/disconnect đối xứng, không giữ client, `t` inline, refresher không mutex,
+  hook trả `null` đều làm test đỏ.
+
+## D-118 – Customer: MUI 9.6 với CSS variables, chọn mode bằng class, `InitColorSchemeScript` (T17)
+- Phiên bản (pin chính xác, 18/12/2026): `@mui/material`, `@mui/icons-material`, `@mui/material-nextjs`
+  9.6.0; `@emotion/react` 11.14.0, `@emotion/styled` 11.14.1, `@emotion/cache` 11.14.0 (docs Next.js của
+  MUI 9.6 cài cùng `material-nextjs`; peer optional nên pnpm không tự thêm). `AppRouterCacheProvider`
+  từ `@mui/material-nextjs/v16-appRouter`.
+- Theme: `createTheme({ cssVariables: { colorSchemeSelector: 'class' }, colorSchemes: { light, dark } })`,
+  palette xanh ngọc `#0f766e` / cam đào (dark: `#2dd4bf` / `#fdba74`), khác Admin (indigo `#4f46e5`);
+  bo góc 12, override `MuiButton`, `MuiCard`, `MuiChip` dùng `theme.vars`. Theme là hằng số; đổi mode chỉ
+  đổi class trên `<html>`, không tạo lại theme (SPEC ghi `useMemo` theo mode, cách của theme không có
+  CSS variables).
+- Không nháy khi tải: `InitColorSchemeScript` (`attribute="class"`, `defaultMode="system"` trùng
+  `ThemeProvider`) chạy trước lần paint đầu, đọc localStorage (`mui-mode`) hoặc hệ điều hành và đặt class;
+  CSS variables của cả hai scheme đã có trong HTML SSR. `<html suppressHydrationWarning>` vì script đổi
+  class trước khi React hydrate. Mặc định theo hệ điều hành.
+- Khác Admin (D-042 dùng cookie đọc ở server): với CSS variables server không cần biết mode, nên không
+  cần cookie, và các route Customer vẫn prerender tĩnh (`○` trong `next build`). Admin dùng AntD (CSS-in-JS
+  theo theme) nên mới phải biết mode ở server.
+- Ngôn ngữ: localStorage `shoppulse.customer.locale`, đọc bằng `useSyncExternalStore` với server snapshot
+  `vi`: HTML SSR và lần hydrate đều là `vi`, xong hydrate React render lại theo lựa chọn đã lưu (tinh thần
+  D-112, có test `renderToString` + `hydrateRoot` không lỗi hydrate). Trang nào cũng qua màn chờ khôi phục
+  phiên trước khi hiện chữ, nên thực tế không thấy chữ tiếng Việt chớp qua. Từ điển JSON import tĩnh (nhỏ;
+  tải động thêm trạng thái chờ và lệch hydrate); thiếu key ở `en` thì typecheck báo.
+- Điều hướng: `BottomNavigation` dưới `md`, tab ngang trên AppBar từ `md`, ẩn/hiện bằng breakpoint CSS
+  (không `useMediaQuery`) để SSR và client giống nhau. Mục "Chat" gọi `openChat()` (widget ở T19).
+
+## D-119 – Customer tự thử lại có giới hạn khi khôi phục phiên lúc khởi động (áp D-116) (T17)
+- Bối cảnh: Customer gọi cùng server demo (Railway Free, ngủ khi rảnh, request đầu lúc thức dậy 502).
+  T22 không có `apps/customer` trong phạm vi, nên làm ngay ở T17.
+- Lựa chọn: giống D-116, viết lại trong Customer (không import Admin). `restoreSession` (`lib/auth`) gặp
+  `unavailable` thì thử lại sau 3, 6, 10, 15, 20 giây (1 lần đầu + 5 lần thử lại = tối đa 6 request);
+  `AuthContext.restore` = `waking` → màn chờ "Máy chủ đang khởi động, tự thử lại…"; hết lượt →
+  `unavailable` → "Không kết nối được máy chủ" + "Thử lại" (`retryRestore()`, chuỗi mới). `customer` →
+  vào app; `rejected` (401) → về đăng nhập, không thử lại.
+- Effect trong `AuthProvider` giữ chuỗi bằng `AbortController`: unmount hoặc `status` rời `unknown` thì
+  huỷ hẹn giờ. StrictMode: chuỗi đầu bị abort, lần thử của nó dùng chung request qua mutex (D-104).
+- Phạm vi: chỉ lúc khởi động; giữa phiên (`apiFetch`, refresh của socket) giữ D-045/D-051.
+- Test: `restoreSession.test.ts` (đồng hồ giả: mốc 2 999/3 000 ms, 6 lần rồi dừng, abort) và
+  `restore.test.tsx` (MSW + màn hình; chờ sự kiện: server nhận request, app hẹn `setTimeout` đúng thời
+  gian trong lịch, AuthContext đổi trạng thái).
+- Không làm ở T17: refresh đồng thời giữa nhiều tab (D-110, Web Locks) để PR riêng sau T17;
+  `sessionRefresher` chỉ có một hàm `call()` gửi request nên chỉ cần bọc lock quanh hàm đó.
