@@ -24,6 +24,11 @@ export type AuthValue = {
   user: CustomerUser | null;
   status: AuthStatus;
   restore: RestoreState;
+  /**
+   * `true` khi `anonymous` vì người dùng đăng xuất (không phải phiên hết hạn): `AuthGate` chuyển về
+   * `/login` không kèm `next`.
+   */
+  signedOut: boolean;
   login: (email: string, password: string) => Promise<LoginResult>;
   logout: () => Promise<void>;
   /** Access token mới nhất, đọc lúc cần. Token **không** nằm trong value (D-117). */
@@ -43,10 +48,14 @@ export type AuthSessionValue = {
   getAccessToken: () => string | null;
 };
 
-type AuthState = { user: CustomerUser | null; status: AuthStatus; restore: RestoreState };
+type AuthState = {
+  user: CustomerUser | null;
+  status: AuthStatus;
+  restore: RestoreState;
+  signedOut: boolean;
+};
 
-const INITIAL: AuthState = { user: null, status: 'unknown', restore: 'pending' };
-const ANONYMOUS: AuthState = { user: null, status: 'anonymous', restore: 'pending' };
+const INITIAL: AuthState = { user: null, status: 'unknown', restore: 'pending', signedOut: false };
 
 const AuthContext = createStrictContext<AuthValue>('AuthContext');
 const AuthSessionContext = createStrictContext<AuthSessionValue>('AuthSessionContext');
@@ -72,11 +81,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               user: sameUser(prev.user, user) ? prev.user : user,
               status: 'authenticated',
               restore: 'pending',
+              signedOut: false,
             };
           });
         },
-        onEnded: () => {
-          setState(ANONYMOUS);
+        onEnded: (reason) => {
+          setState({
+            user: null,
+            status: 'anonymous',
+            restore: 'pending',
+            signedOut: reason === 'signedOut',
+          });
         },
       }),
   );
@@ -111,6 +126,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       user: state.user,
       status: state.status,
       restore: state.restore,
+      signedOut: state.signedOut,
       login: core.login,
       logout: core.logout,
       getAccessToken: core.getAccessToken,

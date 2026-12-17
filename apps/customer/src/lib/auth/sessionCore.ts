@@ -9,10 +9,16 @@ import {
   type SessionRefresher,
 } from './sessionRefresher';
 
+/**
+ * Vì sao phiên kết thúc: `signedOut` người dùng bấm đăng xuất (về `/login`, không nhớ trang đang
+ * xem); `expired` server từ chối refresh (về `/login?next=<trang hiện tại>`).
+ */
+export type SessionEndReason = 'signedOut' | 'expired';
+
 /** Báo cho React những gì cần render: người dùng (khi có phiên) hoặc phiên đã kết thúc. */
 export type SessionListener = {
   onSession: (user: CustomerUser) => void;
-  onEnded: () => void;
+  onEnded: (reason: SessionEndReason) => void;
 };
 
 /**
@@ -36,7 +42,7 @@ export class SessionCore {
       apiUrl,
       getToken: this.getAccessToken,
       refreshSession: this.refreshSession,
-      onSessionEnded: this.end,
+      onSessionEnded: () => this.end('expired'),
     });
   }
 
@@ -51,11 +57,11 @@ export class SessionCore {
     this.apply(session);
   };
 
-  /** Kết thúc phiên phía client (không gọi server). */
-  readonly end = (): void => {
+  /** Kết thúc phiên phía client (không gọi server): refresh bị từ chối. */
+  readonly end = (reason: SessionEndReason = 'expired'): void => {
     this.epoch += 1;
     this.token = null;
-    this.listener.onEnded();
+    this.listener.onEnded(reason);
   };
 
   /** Làm mới phiên đang dùng; `refreshed` → `getAccessToken()` đã trả token mới. */
@@ -83,7 +89,7 @@ export class SessionCore {
    */
   readonly logout = async (): Promise<void> => {
     await logoutRequest(this.apiUrl);
-    this.end();
+    this.end('signedOut');
   };
 
   private apply(session: CustomerSession): void {

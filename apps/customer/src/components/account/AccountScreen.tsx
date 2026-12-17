@@ -12,7 +12,6 @@ import Select from '@mui/material/Select';
 import Stack from '@mui/material/Stack';
 import Switch from '@mui/material/Switch';
 import Typography from '@mui/material/Typography';
-import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 
 import { useAuth } from '@/contexts/AuthContext';
@@ -25,13 +24,12 @@ export function AccountScreen() {
   const { user, logout } = useAuth();
   const { mode, setMode } = useThemeMode();
   const { locale, setLocale, t } = useLocale();
-  const router = useRouter();
   const [loggingOut, setLoggingOut] = useState(false);
 
   async function onLogout() {
     setLoggingOut(true);
+    // AuthGate chuyển về /login khi phiên kết thúc (signedOut).
     await logout();
-    router.replace('/login');
   }
 
   return (
