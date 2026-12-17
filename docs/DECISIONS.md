@@ -994,7 +994,6 @@ Bổ sung (T10), không đổi mục 1–5:
 - **Cột tóm tắt:** `useGetOrdersQuery({ ...DEFAULT_ORDER_FILTERS, customerId, pageSize: 10 })`
   (bộ lọc thật D-111), lấy đơn đầu tiên, không lọc phía client; listener đơn của T11 tự chèn
   `order:created` của đúng khách (`acceptsNewOrder` so `customerId`) và cập nhật `order:updated`.
-  Cột ẩn bằng CSS dưới 1280 px nhưng query vẫn chạy (một request nhỏ mỗi khách, cache chung).
 - **Khác:** chữ cái avatar là chữ đầu của **từ cuối** trong tên (tên riêng tiếng Việt); không
   `next/dynamic` (trang nhẹ, antd đã có trong bundle chung).
 - **Đã biết, chấp nhận:**
@@ -1003,6 +1002,10 @@ Bổ sung (T10), không đổi mục 1–5:
   - Ack `ok` tới khi lịch sử đang tải lại: mục outbox bỏ ngay, tin thật hiện khi request hạ cánh
     (được phát lại), có thể chớp một nhịp.
   - Không phân trang danh sách hội thoại (server trả hết), không ảo hoá danh sách tin.
+  - Mục outbox `failed` có thể còn khi tin thật tới qua REST (resync sau `ACK_TIMEOUT`);
+    `buildThread` ẩn mục đó, có test.
+  - Query tóm tắt đơn vẫn chạy khi cột bị ẩn dưới 1280 px (một request nhỏ mỗi lần mở hội thoại);
+    không đọc breakpoint bằng JS (D-109).
 
 ## D-101 – Service dùng chung cho REST và Socket.IO, publisher được inject
 - Bối cảnh: đổi trạng thái đơn và gửi chat có thể đến từ REST, Socket.IO hoặc simulator.

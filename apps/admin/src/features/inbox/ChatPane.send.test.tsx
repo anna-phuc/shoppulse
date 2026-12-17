@@ -1,19 +1,21 @@
 import type { Message } from '@shoppulse/shared-types';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
-import { chatMessage, makeConversation, makeMessage } from './inbox.fixtures';
+import { chatMessage, makeConversation, makeMessage, pagedHistory } from './inbox.fixtures';
 import { bubblesWithText, composer, holdSendAcks, sendsOf, setupInbox } from './inbox.test-utils';
 
 const CV = 'cv_1';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 async function openAndSend(text: string) {
+  /** Lịch sử phía "server"; test thêm tin vào đây để REST trả về khi tải lại. */
+  const history: Message[] = [makeMessage({ conversationId: CV, text: 'Shop ơi' })];
   const view = setupInbox({
     conversations: [makeConversation({ id: CV, customerId: 'c_1', customerName: 'Nguyễn Văn An' })],
-    histories: { [CV]: [makeMessage({ conversationId: CV, text: 'Shop ơi' })] },
     url: '/admin/inbox?customer=c_1',
+    messages: (_id, url) => pagedHistory(history)(url),
   });
   const acks = holdSendAcks(view.client);
   const user = userEvent.setup();
@@ -28,7 +30,7 @@ async function openAndSend(text: string) {
     text,
     clientId: sent.clientId,
   });
-  return { ...view, acks, user, sent, saved };
+  return { ...view, acks, user, sent, saved, history };
 }
 
 const statusOf = (item: HTMLElement) => item.dataset.status;
@@ -113,5 +115,27 @@ describe('Inbox: gửi lỗi và gửi lại (test bắt buộc 2)', () => {
     const [failed] = bubblesWithText('Tin sẽ xoá');
     await user.click(within(failed as HTMLElement).getByRole('button', { name: 'Xoá' }));
     expect(bubblesWithText('Tin sẽ xoá')).toEqual([]);
+  });
+
+  it('(M3b) ack hết giờ nhưng server đã lưu; resync tải lại qua REST → đúng MỘT bong bóng, hết lỗi', async () => {
+    const { acks, client, calls, history, saved } = await openAndSend('Đơn đã xác nhận');
+    await acks.reply({ ok: false, error: { code: 'UNAVAILABLE', message: 'ACK_TIMEOUT' } });
+    expect(screen.getByText('Không gửi được')).toBeTruthy();
+
+    // Server thật đã lưu tin; không có chat:message (mất kết nối), chỉ có resync.
+    history.push(saved);
+    const before = calls.messages.length;
+    act(() => {
+      client.emitResync();
+    });
+    await waitFor(() => {
+      expect(calls.messages.length).toBeGreaterThan(before);
+    });
+
+    await waitFor(() => {
+      expect(bubblesWithText('Đơn đã xác nhận').map(statusOf)).toEqual(['sent']);
+    });
+    expect(screen.queryByText('Không gửi được')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Gửi lại' })).toBeNull();
   });
 });
