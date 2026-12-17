@@ -2,11 +2,15 @@ import {
   LIMITS,
   type AckResult,
   type ErrorCode,
+  type ServerEnvelope,
+  type ServerEventName,
+  type ServerEventPayloads,
   type ServerToClientEvents,
   type SyncedEvent,
 } from '@shoppulse/shared-types';
 import { io, type Socket } from 'socket.io-client';
 
+import { createBatcher, type Batcher } from './batcher';
 import type {
   AckData,
   AckEvents,
@@ -35,6 +39,64 @@ const MAX_CONSECUTIVE_AUTH_FAILURES = 2;
  * `satisfies ErrorCode`: đổi/xoá mã này trong shared-types thì chỗ này báo lỗi biên dịch.
  */
 const UNAUTHORIZED = 'UNAUTHORIZED' satisfies ErrorCode;
+
+/** Tab ẩn HƠN chừng này ms rồi hiện lại (và đang `connected`) → `sync:since` (D-052). */
+const VISIBILITY_SYNC_AFTER_MS = 30_000;
+
+/** Một lần đăng ký `on()`; object riêng để cùng `handler` đăng ký 2 lần là 2 phần tử (8b). */
+type Registration<K extends ServerEventName> = { readonly handler: ServerToClientEvents[K] };
+type HandlerRegistry = { readonly [K in ServerEventName]: Set<Registration<K>> };
+
+/**
+ * Registry rỗng, đủ mọi sự kiện server → client. Đây cũng là danh sách sự kiện client nghe trên
+ * socket: kiểu `HandlerRegistry` bắt buộc đủ khoá và không thừa khoá, nên thêm sự kiện vào
+ * shared-types mà quên ở đây (hoặc gõ sai tên) thì lỗi biên dịch.
+ */
+function createHandlerRegistry(): HandlerRegistry {
+  return {
+    'order:created': new Set(),
+    'order:updated': new Set(),
+    'kpi:tick': new Set(),
+    'inventory:low': new Set(),
+    'chat:message': new Set(),
+    'chat:typing': new Set(),
+    'chat:read': new Set(),
+    'presence:admins': new Set(),
+    'simulator:mode': new Set(),
+    'product:updated': new Set(),
+  };
+}
+
+/** Phần tối thiểu của `window`/`document` client dùng (tsconfig không có lib DOM). */
+type BrowserTargets = { window: EventTarget; document: EventTarget };
+
+/** `window`/`document` nếu đang chạy trong trình duyệt; đọc lúc chạy, không ở cấp module. */
+function browserTargets(): BrowserTargets | null {
+  // Qua biến kiểu `object` để `in` thu hẹp được (kiểu `typeof globalThis` thì không).
+  const scope: object = globalThis;
+  if (!('window' in scope) || !('document' in scope)) return null;
+  const win = scope.window;
+  const doc = scope.document;
+  if (!(win instanceof EventTarget) || !(doc instanceof EventTarget)) return null;
+  return { window: win, document: doc };
+}
+
+function isHidden(doc: EventTarget): boolean {
+  return 'visibilityState' in doc && doc.visibilityState === 'hidden';
+}
+
+/**
+ * `simulateOffline()` bật theo môi trường khi `NODE_ENV !== 'production'`. Đọc lúc gọi, không ở
+ * cấp module. Bundler thay `process.env.NODE_ENV` bằng chuỗi; không có `process` mà cũng không
+ * được thay thì không biết môi trường → coi như production (tắt), bản demo dùng `enableDemoTools`.
+ */
+function demoToolsAllowedByEnv(): boolean {
+  try {
+    return process.env.NODE_ENV !== 'production';
+  } catch {
+    return false;
+  }
+}
 
 /** Lỗi đường truyền do chính client tạo ra; server không bao giờ trả mã này (D-050). */
 function unavailable(message: 'NOT_CONNECTED' | 'ACK_TIMEOUT'): AckFailure {
@@ -102,22 +164,39 @@ export class RealtimeClient {
   private stopGeneration = 0;
 
   // ---------------------------------------------------------------------------------------------
-  // T10 – CHỈ KHAI BÁO (phiên viết test). `declare` không sinh code: lúc chạy các thành viên này
-  // chưa có, test T10 đỏ với "... is not a function" / `undefined`. Phiên viết code thay bằng
-  // getter/method thật, GIỮ NGUYÊN chữ ký (types.test-d.ts kiểm tra). Hành vi: docs/tasks/T10.md,
-  // D-051 mục 6, D-052, IMPLEMENTATION-NOTES.md phần T10.
+  // T10: một đường nhận tin (D-052), sync:since, online/offline, simulateOffline
   // ---------------------------------------------------------------------------------------------
 
-  /** Seq lớn nhất đã đưa vào batcher; 0 lúc tạo và sau mọi đường dừng (D-052). */
-  declare readonly lastSeq: number;
-  /** Nhận cả lô sự kiện mỗi lần batcher xả, cùng thứ tự với handler `on()`. Trả hàm huỷ. */
-  declare onBatch: (cb: (events: SyncedEvent[]) => void) => () => void;
-  /** `sync:since` trả `resync: true` (hoặc lỗi): app tải lại qua REST. Trả hàm huỷ. */
-  declare onResyncRequired: (cb: () => void) => () => void;
-  /** Đổi cửa sổ batch lúc đang chạy; xả buffer hiện có trước khi đổi. */
-  declare setBatchWindow: (ms: number) => void;
-  /** Giả lập mất mạng `ms` ms (demo T16). `true` nếu đã bắt đầu, `false` nếu không làm gì. */
-  declare simulateOffline: (ms: number) => boolean;
+  /** Handler `on()` theo tên sự kiện; mỗi lần đăng ký là một phần tử riêng (8b). */
+  private readonly handlers: HandlerRegistry = createHandlerRegistry();
+  private readonly batchListeners = new Set<(events: SyncedEvent[]) => void>();
+  private readonly resyncListeners = new Set<() => void>();
+  private readonly batcher: Batcher<SyncedEvent>;
+  /** Seq lớn nhất đã đưa vào batcher (D-052). Về 0 ở mọi đường dừng. */
+  private lastSeqValue = 0;
+  /** Phiên này đã từng `connected`: lần `connect` sau là kết nối lại → `sync:since`. */
+  private hasConnected = false;
+  /** `sync:since` đang chờ kết quả: tin mới bị giữ trong `held`, không vào batcher. */
+  private syncPending = false;
+  /** Tin tới trong lúc sync chờ; gộp với kết quả sync rồi mới vào batcher. */
+  private held: SyncedEvent[] = [];
+  /** Định danh lần sync mới nhất; kết quả của lần cũ hơn (hoặc trước khi dừng) bị bỏ. */
+  private syncId = 0;
+  /** Tăng mỗi lần socket ngắt: phân biệt "ack sync hết giờ" với "mất kết nối giữa chừng". */
+  private connectionGeneration = 0;
+  /** Hẹn giờ kết nối lại của `simulateOffline()`. */
+  private simulateTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Trình duyệt đang báo `offline` (sự kiện cuối cùng nhận được là `offline`). */
+  private browserOffline = false;
+  /**
+   * `offline` vì trình duyệt mất mạng hoặc refresh `'unavailable'`: sự kiện `online` kết nối lại.
+   * Không đặt khi `offline` vì `onAuthFailed()` hay vì server từ chối handshake (O3, D-052).
+   */
+  private resumeOnOnline = false;
+  /** `Date.now()` lúc tab bị ẩn; `null` khi đang hiện. */
+  private hiddenAt: number | null = null;
+  /** Đích đã gắn listener trình duyệt; `null` khi chưa gắn (ngoài trình duyệt hoặc đã dừng). */
+  private browser: BrowserTargets | null = null;
 
   constructor(opts: RealtimeClientOptions, ioFactory: typeof io = io) {
     this.opts = opts;
@@ -147,7 +226,20 @@ export class RealtimeClient {
         cb({ token: this.opts.getToken() });
       },
     });
+    this.batcher = createBatcher<SyncedEvent>({
+      windowMs: opts.batchWindowMs ?? LIMITS.BATCH_WINDOW_MS,
+      flush: (events) => {
+        this.deliver(events);
+      },
+      // Chat cần hiện ngay; gom chỉ dành cho sự kiện dồn dập (SPEC "Sự kiện dồn dập").
+      immediate: (item) => item.event.startsWith('chat:'),
+    });
     this.listenToSocket();
+  }
+
+  /** Seq lớn nhất đã đưa vào batcher; 0 lúc tạo và sau mọi đường dừng (D-052). */
+  get lastSeq(): number {
+    return this.lastSeqValue;
   }
 
   get status(): ConnectionStatus {
@@ -174,6 +266,9 @@ export class RealtimeClient {
     // Tới đây chỉ khi đang `idle`/`offline`: người dùng chủ động thử lại → bộ đếm về 0 (D-051
     // mục 3, ý 3), ví dụ đăng nhập lại sau onAuthFailed (R13).
     this.consecutiveAuthFailures = 0;
+    // Người dùng tự thử lại: `online` sau đó không cần (và không được) mở thêm handshake.
+    this.resumeOnOnline = false;
+    this.listenToBrowser();
     // Mở handshake TRƯỚC, báo `connecting` SAU (R15): listener gọi disconnect() khi thấy
     // `connecting` thì đóng đúng socket vừa mở, không còn bước nào chạy sau đó mở lại.
     this.socket.connect();
@@ -206,21 +301,75 @@ export class RealtimeClient {
   }
 
   /**
-   * Gắn thẳng vào socket duy nhất, nên đăng ký trước connect() vẫn chạy và không bị gắn lại
-   * khi kết nối lại (8c).
+   * Đăng ký vào registry của client, KHÔNG gắn vào socket: mọi tin đi một đường (D-052) nhận →
+   * bỏ trùng theo `seq` → giữ lại nếu sync đang chờ → batcher → handler. Vì vậy handler bị trễ
+   * tối đa một cửa sổ batch (`chat:*` xả ngay). Đăng ký trước connect() vẫn chạy và sống qua mọi
+   * lần kết nối lại (8c). Lỗi của handler tới `onListenerError`, handler khác vẫn được gọi.
    */
-  on<E extends keyof ServerToClientEvents>(event: E, handler: ServerEventHandler<E>): () => void {
-    // Bọc lại để mỗi lần đăng ký là một listener riêng: hàm huỷ chỉ gỡ đúng lần đăng ký này,
-    // gọi nhiều lần cũng không gỡ nhầm lần đăng ký khác của cùng `handler` (8b).
-    const listener = (envelope: Parameters<ServerEventHandler<E>>[0]): void => {
-      handler(envelope);
-    };
-    // Socket nội bộ không có kiểu (xem khai báo `socket`): chỉ cần tên sự kiện dạng `string`.
-    const name: string = event;
-    this.socket.on(name, listener);
+  on<E extends ServerEventName>(event: E, handler: ServerEventHandler<E>): () => void {
+    // Bọc trong object để mỗi lần đăng ký là một phần tử riêng: hàm huỷ chỉ gỡ đúng lần đăng ký
+    // này, gọi nhiều lần cũng không gỡ nhầm lần đăng ký khác của cùng `handler` (8b).
+    const registration: Registration<E> = { handler };
+    const registrations = this.handlers[event];
+    registrations.add(registration);
     return () => {
-      this.socket.off(name, listener);
+      registrations.delete(registration);
     };
+  }
+
+  /**
+   * Nhận cả lô mỗi lần batcher xả, SAU khi handler `on()` của các tin trong lô đã chạy; cùng thứ
+   * tự với `on()`. Admin dùng `onBatch` (một lần dispatch mỗi lô), Customer dùng `on`.
+   */
+  onBatch(cb: (events: SyncedEvent[]) => void): () => void {
+    const listener = (events: SyncedEvent[]): void => {
+      cb(events);
+    };
+    this.batchListeners.add(listener);
+    return () => {
+      this.batchListeners.delete(listener);
+    };
+  }
+
+  /**
+   * `sync:since` không bù được (`resync: true`, ack lỗi, hoặc hết giờ ack khi vẫn kết nối): app
+   * tải lại dữ liệu qua REST. Gọi TRƯỚC khi xả các tin giữ lại trong lúc sync chờ (Y4).
+   */
+  onResyncRequired(cb: () => void): () => void {
+    const listener = (): void => {
+      cb();
+    };
+    this.resyncListeners.add(listener);
+    return () => {
+      this.resyncListeners.delete(listener);
+    };
+  }
+
+  /** Đổi cửa sổ batch lúc đang chạy (switch "Batch sự kiện", T16/T21); xả buffer hiện có trước. */
+  setBatchWindow(ms: number): void {
+    this.batcher.setWindowMs(ms);
+  }
+
+  /**
+   * Giả lập mất mạng `ms` ms (nút demo T16): đóng socket, `reconnecting`, hết `ms` thì kết nối lại
+   * và sync như một lần kết nối lại thật. Không phải đường dừng: giữ `lastSeq`, handler, bộ đếm.
+   * Trả `false` và không làm gì khi bị tắt (`NODE_ENV === 'production'` mà không có
+   * `enableDemoTools`) hoặc chưa `connected`.
+   */
+  simulateOffline(ms: number): boolean {
+    if (this.opts.enableDemoTools !== true && !demoToolsAllowedByEnv()) return false;
+    if (this.currentStatus !== 'connected') return false;
+    // Đóng cùng socket (không qua disconnect()/stop()); sự kiện `io client disconnect` sinh ra
+    // được handleDisconnect bỏ qua, status do chính ta đặt bên dưới.
+    this.socket.disconnect();
+    this.simulateTimer = setTimeout(() => {
+      this.simulateTimer = null;
+      // Kết nối trực tiếp, không qua connect(): không đặt bộ đếm lỗi auth về 0. `connect` của
+      // socket sẽ gửi `sync:since` vì phiên này đã từng `connected`.
+      this.socket.connect();
+    }, ms);
+    this.setStatus('reconnecting');
+    return true;
   }
 
   /**
@@ -268,14 +417,30 @@ export class RealtimeClient {
   private listenToSocket(): void {
     this.socket.on('connect', () => {
       this.startStableTimer();
+      // Chỗ DUY NHẤT gửi `sync:since`. Mọi đường nối lại (Manager tự reconnect, refresh rồi
+      // `socket.connect()`, `online`, `simulateOffline`) đều qua đây, và `connect` chỉ bắn khi
+      // server đã nhận handshake, nên sync luôn đi trên kết nối dùng token mới (Y1, Y1b). Gửi
+      // ĐỒNG BỘ, trước khi báo `connected`: tin server đẩy ngay sau handshake đã bị giữ lại.
+      const reconnected = this.hasConnected;
+      this.hasConnected = true;
+      if (reconnected) this.startSync();
       this.setStatus('connected');
     });
     this.socket.on('connect_error', (err) => {
       this.handleConnectError(err);
     });
     this.socket.on('disconnect', (reason) => {
+      this.connectionGeneration += 1;
       this.handleDisconnect(reason);
     });
+    // Một listener socket cho mỗi sự kiện server → client, gắn một lần: mọi tin vào `receive()`.
+    for (const name of Object.keys(this.handlers) as ServerEventName[]) {
+      this.socket.on(name, (envelope: ServerEnvelope<ServerEventPayloads[typeof name]>) => {
+        // Socket không có kiểu (xem khai báo `socket`), dữ liệu không được kiểm lúc chạy; TS
+        // không tự ghép cặp `name`/`envelope` thành union `SyncedEvent` nên phải khẳng định kiểu.
+        this.receive({ event: name, envelope } as SyncedEvent);
+      });
+    }
     // `reconnect_attempt` là sự kiện của Manager (`socket.io`), không phải của Socket.
     this.socket.io.on('reconnect_attempt', (attempt) => {
       // Phòng thủ: sau disconnect() Manager đã đóng nên bình thường không tới đây khi `idle`.
@@ -384,7 +549,22 @@ export class RealtimeClient {
       //    connect() mới bị `UNAUTHORIZED` đã gửi yêu cầu MỚI (thế hệ mới) dùng chung promise
       //    này; yêu cầu mới không lỗi thời nên chính nó kết nối lại bằng token mới.
       if (generation !== this.stopGeneration) return;
+      if (refreshed === 'unavailable') {
+        // D-051 mục 6: không có câu trả lời dùng được (lỗi mạng, 5xx). Không phải lỗi auth: không
+        // onAuthFailed(), không stop() (giữ lastSeq, handler). Socket đã bị huỷ (`io server
+        // disconnect` hoặc handshake bị từ chối) nên không có gì tự thử lại; `online` hoặc
+        // connect() thử lại (U-a, U-b, U-c).
+        this.resumeOnOnline = true;
+        this.setStatus('offline');
+        return;
+      }
       if (refreshed) {
+        // Trình duyệt đang offline: handshake lúc này chắc chắn lỗi mạng. Chờ `online` (O2).
+        if (this.browserOffline) {
+          this.resumeOnOnline = true;
+          this.setStatus('offline');
+          return;
+        }
         this.socket.connect();
       } else {
         this.failAuth();
@@ -402,7 +582,13 @@ export class RealtimeClient {
         .refreshToken()
         .catch(() => false)
         .then((refreshed) => {
-          if (refreshed) this.refreshEpoch += 1;
+          if (refreshed === true) {
+            this.refreshEpoch += 1;
+          } else if (refreshed === 'unavailable') {
+            // Lượt không có kết quả không tính vào bộ đếm lỗi auth (D-051 mục 6): hoàn lại phần đã
+            // cộng lúc bắt đầu lượt. Chặn dưới 0: connect() có thể đã đặt bộ đếm về 0 trong lúc chờ.
+            this.consecutiveAuthFailures = Math.max(0, this.consecutiveAuthFailures - 1);
+          }
           return refreshed;
         })
         .finally(() => {
@@ -435,6 +621,223 @@ export class RealtimeClient {
     // xoá, lần connect() sau sẽ gửi bù các tin đó, kể cả khi kết nối bằng token của người dùng
     // khác (X5, R17, N20, D-050).
     this.socket.sendBuffer = [];
+    // D-052: phiên sau (có thể của người dùng khác) bắt đầu lại từ đầu: không `sync:since`, không
+    // nhận tin còn sót trong batch hay tin đang giữ của phiên này; kết quả sync tới muộn bị bỏ.
+    this.lastSeqValue = 0;
+    this.hasConnected = false;
+    this.syncPending = false;
+    this.held = [];
+    this.syncId += 1;
+    this.batcher.clear();
+    this.clearSimulateTimer();
+    this.resumeOnOnline = false;
+    this.unlistenToBrowser();
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Đường nhận tin (D-052): nhận → bỏ trùng → giữ khi sync chờ → batcher → handler
+  // ---------------------------------------------------------------------------------------------
+
+  /** Tin realtime từ socket. */
+  private receive(item: SyncedEvent): void {
+    // Đã xử lý (trùng, hoặc cũ hơn tin đã giao): bỏ.
+    if (item.envelope.seq <= this.lastSeqValue) return;
+    // Sync đang chờ: giữ lại, KHÔNG tăng lastSeq. Sync bị ngắt giữa chừng thì lần sau vẫn xin từ
+    // mốc cũ; có kết quả thì gộp theo seq để giữ thứ tự (7, Y2).
+    if (this.syncPending) {
+      this.held.push(item);
+      return;
+    }
+    this.lastSeqValue = item.envelope.seq;
+    this.batcher.push(item);
+  }
+
+  /**
+   * Đưa một nhóm tin (kết quả sync + tin đang giữ) vào batcher theo thứ tự seq, bỏ trùng. Không
+   * dựa vào "seq cuối của sync": tin tức thời (D-027) không có trong kết quả sync nhưng seq có thể
+   * xen giữa (7c), nên phải sắp chung rồi mới so với lastSeq.
+   */
+  private ingestInOrder(items: SyncedEvent[]): void {
+    // `sort` ổn định (ES2019): tin cùng seq giữ thứ tự, bản sau bị bỏ vì trùng.
+    const sorted = [...items].sort((a, b) => a.envelope.seq - b.envelope.seq);
+    const generation = this.stopGeneration;
+    for (const item of sorted) {
+      if (item.envelope.seq <= this.lastSeqValue) continue;
+      this.lastSeqValue = item.envelope.seq;
+      // `push` có thể xả ngay (cửa sổ 0, `chat:*`) tức là gọi code app; app dừng client ngay
+      // trong đó thì phần còn lại thuộc phiên đã kết thúc.
+      this.batcher.push(item);
+      if (generation !== this.stopGeneration) return;
+    }
+  }
+
+  /** Batcher xả: handler `on()` từng tin theo thứ tự, rồi `onBatch()` cả lô. */
+  private deliver(events: SyncedEvent[]): void {
+    // Handler có thể dừng client (disconnect()) ngay trong lúc được gọi: dừng giao phần còn lại,
+    // phiên sau không nhận tin của phiên trước (D-052).
+    const generation = this.stopGeneration;
+    for (const item of events) {
+      if (!this.dispatch(item.event, item.envelope, generation)) return;
+    }
+    for (const listener of [...this.batchListeners]) {
+      this.callListener(() => {
+        listener(events);
+      });
+      if (generation !== this.stopGeneration) return;
+    }
+  }
+
+  /** Gọi mọi handler `on()` của `event`; `false` nếu client đã dừng giữa chừng. */
+  private dispatch<K extends ServerEventName>(
+    event: K,
+    envelope: ServerEnvelope<ServerEventPayloads[K]>,
+    generation: number,
+  ): boolean {
+    const registrations = this.handlers[event];
+    // Duyệt trên bản sao: handler có thể tự huỷ đăng ký ngay trong lúc được gọi.
+    for (const registration of [...registrations]) {
+      this.callListener(() => {
+        registration.handler(envelope);
+      });
+      if (generation !== this.stopGeneration) return false;
+    }
+    return true;
+  }
+
+  /** Lỗi của code app không làm hỏng đường nhận tin hay chặn listener khác (B7, R6). */
+  private callListener(call: () => void): void {
+    try {
+      call();
+    } catch (error) {
+      this.onListenerError(error);
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // sync:since
+  // ---------------------------------------------------------------------------------------------
+
+  /**
+   * Gửi `sync:since { lastSeq }` và giữ tin mới tới khi có kết quả. Gọi khi đang `connected`:
+   * từ handler `connect` (kết nối lại) hoặc khi tab hiện lại sau khi ẩn lâu.
+   */
+  private startSync(): void {
+    this.syncPending = true;
+    this.syncId += 1;
+    const syncId = this.syncId;
+    const connection = this.connectionGeneration;
+    void this.emitWithAck('sync:since', { lastSeq: this.lastSeqValue }).then((result) => {
+      // Đã có lần sync mới hơn, hoặc client đã dừng (stop() tăng syncId): kết quả này lỗi thời (D1).
+      if (syncId !== this.syncId) return;
+      // Mất kết nối giữa chừng: emitWithAck trả `ACK_TIMEOUT` ngay lúc ngắt (D-050). Không phải
+      // lỗi của sync: giữ nguyên tin đang giữ và lastSeq, lần kết nối sau sync lại (Y2). Phân biệt
+      // với hết giờ khi vẫn kết nối (Y4b) bằng thế hệ kết nối, không bằng status.
+      if (
+        !result.ok &&
+        result.error.code === 'UNAVAILABLE' &&
+        connection !== this.connectionGeneration
+      ) {
+        return;
+      }
+      // Cập nhật trạng thái TRƯỚC khi gọi code app (onResyncRequired, handler): app có thể gọi
+      // disconnect() ngay trong đó.
+      this.syncPending = false;
+      const held = this.held;
+      this.held = [];
+      if (result.ok && 'events' in result.data) {
+        this.ingestInOrder([...result.data.events, ...held]);
+        return;
+      }
+      // `resync: true`, ack lỗi, hoặc hết giờ ack khi vẫn kết nối: không bù được → app tải lại qua
+      // REST TRƯỚC, rồi mới xả tin đang giữ (Y4).
+      const generation = this.stopGeneration;
+      for (const listener of [...this.resyncListeners]) {
+        this.callListener(listener);
+        if (generation !== this.stopGeneration) return;
+      }
+      this.ingestInOrder(held);
+    });
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Trình duyệt: online/offline, visibilitychange
+  // ---------------------------------------------------------------------------------------------
+
+  /**
+   * Gắn listener `window`/`document` khi đang chạy trong trình duyệt (gọi từ connect()). Không
+   * chạm `window` ở cấp module (SSR). Gỡ ở stop(): mọi đường dừng.
+   */
+  private listenToBrowser(): void {
+    if (this.browser !== null) return;
+    const targets = browserTargets();
+    if (targets === null) return;
+    this.browser = targets;
+    this.browserOffline = false;
+    // Tab đang ẩn ngay lúc kết nối (mở ở nền): tính thời gian ẩn từ bây giờ.
+    this.hiddenAt = isHidden(targets.document) ? Date.now() : null;
+    targets.window.addEventListener('offline', this.handleBrowserOffline);
+    targets.window.addEventListener('online', this.handleBrowserOnline);
+    targets.document.addEventListener('visibilitychange', this.handleVisibilityChange);
+  }
+
+  private unlistenToBrowser(): void {
+    const targets = this.browser;
+    if (targets === null) return;
+    this.browser = null;
+    targets.window.removeEventListener('offline', this.handleBrowserOffline);
+    targets.window.removeEventListener('online', this.handleBrowserOnline);
+    targets.document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+  }
+
+  /**
+   * Trình duyệt báo mất mạng: chủ động đóng socket và báo `offline` ngay, không chờ ping timeout
+   * (10). Không phải đường dừng: giữ lastSeq, handler, bộ đếm lỗi auth (O1).
+   */
+  private readonly handleBrowserOffline = (): void => {
+    this.browserOffline = true;
+    const status = this.currentStatus;
+    // `idle`: listener đã gỡ ở stop(), phòng thủ. `offline` vì lý do khác (onAuthFailed đã gỡ
+    // listener; server từ chối handshake) giữ nguyên ý nghĩa: `online` không kết nối lại (O3).
+    if (status === 'idle' || status === 'offline') return;
+    this.clearSimulateTimer();
+    this.resumeOnOnline = true;
+    // Socket trước, báo sau. Với socket đã bị huỷ (đang chờ refresh) lời gọi này vô hại; với
+    // Manager đang chờ backoff, nó huỷ lần thử lại và đặt lại backoff (10b).
+    this.socket.disconnect();
+    this.setStatus('offline');
+  };
+
+  /** Có mạng lại: kết nối ngay (backoff đã đặt lại khi đóng), `connect` của socket sẽ sync. */
+  private readonly handleBrowserOnline = (): void => {
+    this.browserOffline = false;
+    if (!this.resumeOnOnline) return;
+    this.resumeOnOnline = false;
+    // Trực tiếp, không qua connect(): không đặt bộ đếm lỗi auth về 0. Sau refresh `'unavailable'`
+    // handshake này đọc token hiện tại; server từ chối thì nhánh UNAUTHORIZED refresh lại (U-b).
+    this.socket.connect();
+    this.setStatus('connecting');
+  };
+
+  /** Tab hiện lại sau khi ẩn HƠN VISIBILITY_SYNC_AFTER_MS mà đang `connected` → sync (Y3). */
+  private readonly handleVisibilityChange = (): void => {
+    const targets = this.browser;
+    if (targets === null) return;
+    if (isHidden(targets.document)) {
+      this.hiddenAt ??= Date.now();
+      return;
+    }
+    const hiddenAt = this.hiddenAt;
+    this.hiddenAt = null;
+    if (hiddenAt === null || Date.now() - hiddenAt <= VISIBILITY_SYNC_AFTER_MS) return;
+    // Không `connected`: lần kết nối lại sẽ sync. Sync đang chờ: kết quả của nó là đủ (Y3b).
+    if (this.currentStatus !== 'connected' || this.syncPending) return;
+    this.startSync();
+  };
+
+  private clearSimulateTimer(): void {
+    if (this.simulateTimer === null) return;
+    clearTimeout(this.simulateTimer);
+    this.simulateTimer = null;
   }
 
   /** Bắt đầu đếm "kết nối ổn định"; hết giờ mà vẫn nối thì bộ đếm lỗi auth về 0 (D-051 mục 3, ý 1). */
