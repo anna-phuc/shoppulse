@@ -450,16 +450,23 @@ describe('2. tin realtime trong lúc sync:since chờ ack', () => {
     expect(onListenerError).toHaveBeenCalledWith(boom);
   });
 
-  it('Y4b. ack sync hết giờ (ACK_TIMEOUT) khi vẫn kết nối → onResyncRequired rồi xả tin đang giữ (fake timers)', async () => {
+  it('Y4b (Q3). ack sync hết giờ khi vẫn kết nối (ackTimeoutMs = 200, fake timers) → onResyncRequired, SAU đó xả tin đang giữ theo seq', async () => {
     const server = await startServer({ tokens: ['token-1', 'token-2'] });
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const spy = createIoSpy();
+    const ACK_MS = 200;
     const { client, refreshToken, setToken, probe, e1 } = await connectedWithFirstEvent(server, {
       ioFactory: spy.factory,
+      overrides: { ackTimeoutMs: ACK_MS },
     });
     const raw = rawEvents(spy.sockets);
+    // Số tin handler đã nhận lúc onResyncRequired được gọi: kiểm "resync trước, xả sau".
+    const resyncAt: number[] = [];
     const resync = createProbe<undefined>('onResyncRequired');
-    client.onResyncRequired(() => resync.handler(undefined));
+    client.onResyncRequired(() => {
+      resyncAt.push(probe.calls.length);
+      resync.handler(undefined);
+    });
     // Kết nối lại qua refresh: không cần hẹn giờ backoff của Socket.IO (đang bị fake).
     refreshToken.mockImplementation(() => {
       setToken('token-2');
@@ -472,13 +479,21 @@ describe('2. tin realtime trong lúc sync:since chờ ack', () => {
     await server.waitForSyncSinces(1);
 
     const e2 = order(B + 2, 3);
+    const e3 = order(B + 3, 4);
     server.emitToAll('order:updated', e2);
-    await raw.nthCall(1);
+    server.emitToAll('order:updated', e3);
+    await raw.nthCall(2);
+
+    await vi.advanceTimersByTimeAsync(ACK_MS - 1);
+    await drainMicrotasks();
+    expect(resync.calls).toEqual([]);
     expect(probe.calls).toEqual([e1]);
 
-    await vi.advanceTimersByTimeAsync(LIMITS.ACK_TIMEOUT_MS);
+    await vi.advanceTimersByTimeAsync(1);
     await resync.nthCall(1);
-    expect(await probe.nthCall(2)).toEqual(e2);
+    await probe.nthCall(3);
+    expect(probe.calls.map((e) => e.seq)).toEqual([B + 1, B + 2, B + 3]);
+    expect(resyncAt).toEqual([1]);
     expect(client.status).toBe('connected');
   });
 });
