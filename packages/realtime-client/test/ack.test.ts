@@ -138,3 +138,21 @@ describe('7. emitWithAck khi không kết nối → lỗi ngay, không xếp hà
     expect(server.chatSends).toEqual([marker]);
   });
 });
+
+describe('R10. mất kết nối khi đang chờ ack', () => {
+  it('→ resolve ACK_TIMEOUT trước macrotask kế tiếp, không reject', async () => {
+    const server = await startServer({ tokens: ['token-1'] });
+    server.setChatSendReply(null);
+    const { client } = createTestClient(server);
+    client.connect();
+    await waitForStatus(client, 'connected');
+
+    const pending = client.emitWithAck('chat:send', chatSendPayload());
+    await server.waitForChatSends(1);
+    await server.stop();
+    await waitForStatus(client, 'reconnecting');
+
+    expect(await settlesImmediately(pending)).toBe(true);
+    await expect(pending).resolves.toEqual(ACK_TIMEOUT);
+  });
+});

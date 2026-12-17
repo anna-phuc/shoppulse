@@ -99,3 +99,36 @@ describe('8d. onStatusChange', () => {
     expect(b).toHaveBeenLastCalledWith('connected', 0);
   });
 });
+
+describe('R14. đăng ký cùng một handler 2 lần', () => {
+  it('→ 2 đăng ký độc lập; mỗi hàm huỷ chỉ gỡ đăng ký của nó', async () => {
+    const server = await startServer({ tokens: ['token-1'] });
+    const { client } = createTestClient(server);
+    const probe = createProbe<ServerEnvelope<Order>>('handler đăng ký 2 lần');
+    // Handler thứ hai đăng ký sau cùng: nó nhận sự kiện nghĩa là `probe` cũng đã có cơ hội nhận.
+    const offFirst = client.on('order:updated', probe.handler);
+    const offSecond = client.on('order:updated', probe.handler);
+    const marker = createProbe<ServerEnvelope<Order>>('mốc');
+    client.on('order:updated', marker.handler);
+    client.connect();
+    await waitForStatus(client, 'connected');
+
+    const first = envelope(makeOrder({ version: 2 }));
+    server.emitToAll('order:updated', first);
+    await marker.nthCall(1);
+    expect(probe.calls).toEqual([first, first]);
+
+    offFirst();
+    offFirst();
+    const second = envelope(makeOrder({ version: 3 }));
+    server.emitToAll('order:updated', second);
+    await marker.nthCall(2);
+    expect(probe.calls).toEqual([first, first, second]);
+
+    offSecond();
+    const third = envelope(makeOrder({ version: 4 }));
+    server.emitToAll('order:updated', third);
+    await marker.nthCall(3);
+    expect(probe.calls).toEqual([first, first, second]);
+  });
+});
