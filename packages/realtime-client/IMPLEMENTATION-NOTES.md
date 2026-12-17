@@ -4,17 +4,18 @@ Phiên viết test đã để lại bộ test đỏ và một file khai báo. Fi
 test xanh mà **không sửa file test**. Nếu thấy một test có vẻ sai, dừng lại và báo người dùng
 (docs/tasks/T09.md, "Chế độ làm việc").
 
-Đọc trước: `docs/tasks/T09.md`, `docs/DECISIONS.md` mục D-030, D-050, D-104, D-105.
+Đọc trước: `docs/tasks/T09.md`, `docs/DECISIONS.md` mục D-030, D-050 (cả phần bổ sung sau
+review), D-051, D-104, D-105.
 
 ## Hiện trạng
 
-| Đường dẫn                | Nội dung                                                                                                                                             |
-| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/types.ts`           | `ConnectionStatus`, `RealtimeClientOptions`, `AckEvents`, `NoAckEvents`, `EmitPayload`, `AckData`, `ServerEventHandler`. Giữ nguyên, có thể bổ sung. |
-| `src/realtime-client.ts` | `export declare class RealtimeClient` – chỉ có chữ ký. Thay bằng class thật, **giữ nguyên chữ ký** (type test kiểm tra).                             |
-| `test/*.test.ts`         | 24 test runtime, chạy với server Socket.IO thật.                                                                                                     |
-| `test/types.test-d.ts`   | 9 type test, đã xanh vì chỉ phụ thuộc chữ ký.                                                                                                        |
-| `test/helpers/`          | Server test, client test, các hàm chờ, fixture, spy `ioFactory`. Không sửa.                                                                          |
+| Đường dẫn                | Nội dung                                                                                                                                                                                                   |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/types.ts`           | `ConnectionStatus`, `RealtimeClientOptions` (vòng 2 thêm `stableConnectionMs`, `onListenerError`), `AckEvents`, `NoAckEvents`, `EmitPayload`, `AckData`, `ServerEventHandler`. Giữ nguyên, có thể bổ sung. |
+| `src/realtime-client.ts` | `export declare class RealtimeClient` – chỉ có chữ ký. Thay bằng class thật, **giữ nguyên chữ ký** (type test kiểm tra).                                                                                   |
+| `test/*.test.ts`         | 42 test runtime (24 vòng 1 + 18 vòng 2, đánh số R1–R14), chạy với server Socket.IO thật.                                                                                                                   |
+| `test/types.test-d.ts`   | 9 type test, đã xanh vì chỉ phụ thuộc chữ ký.                                                                                                                                                              |
+| `test/helpers/`          | Server test, client test, các hàm chờ, fixture, spy `ioFactory`. Không sửa.                                                                                                                                |
 
 Vì là `declare class` nên lúc chạy chưa có `RealtimeClient`: mọi test runtime đang đỏ với cùng
 một lỗi `RealtimeClient is not a constructor`.
@@ -26,6 +27,26 @@ pnpm -F @shoppulse/realtime-client test
 pnpm -F @shoppulse/realtime-client exec vitest run test/connection.test.ts -t "1\."
 pnpm turbo run typecheck lint test --filter=@shoppulse/realtime-client
 ```
+
+## Vòng 2 (sau review)
+
+Đã có code vòng 1, nên chỉ các test sau đang đỏ (lý do đỏ hiện tại):
+
+| Test                        | Đỏ vì                                                                                  |
+| --------------------------- | -------------------------------------------------------------------------------------- |
+| R1 bão refresh              | `refreshUsed` được xoá ở mỗi `connect` → refresh lặp lại mỗi lần bị ngắt.              |
+| R3 refresh chồng nhau (X7)  | Mỗi yêu cầu gọi `refreshToken()` riêng; cần dùng chung promise đang chạy (như D-104).  |
+| R5 `emit()` (3 trường hợp)  | Socket.IO buffer tin lúc không kết nối rồi gửi bù.                                     |
+| R6 listener ném lỗi         | Lỗi lan ra `disconnect()` trước khi `socket.disconnect()` chạy.                        |
+| R7 listener gọi `connect()` | `connect()` chạy giữa `disconnect()`, rồi `socket.disconnect()` ngắt luôn kết nối mới. |
+
+Các test R còn lại đã xanh với code vòng 1; chúng giữ hành vi đúng khi sửa các chỗ trên (ví dụ
+sửa R1 không được làm hỏng R2 và R4: lượt refresh vẫn được cấp lại sau kết nối ổn định, và sau
+một lỗi mạng chen giữa).
+
+Server test có thêm: `typings`/`waitForTypings` (`chat:typing`), `setHandshakeError(msg)` (từ
+chối mọi handshake bằng lỗi không phải auth), `setKickOnConnect(true)` (ngắt ngay sau mỗi kết
+nối).
 
 ## Thứ tự nên làm
 
