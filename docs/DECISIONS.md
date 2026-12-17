@@ -536,19 +536,26 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
 - Khác T07.md: `AuthState` thêm trường `restoreUnavailable` ngoài `{ user, accessToken, status }`;
   giữ `status` đúng 3 giá trị để các task sau không phải xử lý thêm trạng thái.
 
-## D-046 – Orders: bộ lọc `replace`, Drawer `push`, đóng Drawer tuỳ cách mở
-- Bộ lọc, trang, sắp xếp nằm trên URL và đổi bằng `router.replace(url, { scroll: false })`: gõ tìm
-  kiếm (debounce 300 ms) hay chuyển trang không thêm mục lịch sử; Back rời màn Orders chứ không
-  lùi qua từng ký tự. Đổi bộ lọc/sắp xếp → về trang 1.
-- Mở Drawer `?order=<id>` bằng `push`, để Back của trình duyệt đóng Drawer. Đang mở đơn này mà
-  chọn đơn khác → `replace` (không chồng thêm mục).
-- Nút X: Drawer được mở trong app bằng `push` và URL nền vẫn như lúc mở → `router.back()` (sau đó
-  bấm Back không quay lại URL có `?order=`). Vào thẳng bằng link/F5, hoặc đã đổi bộ lọc trong lúc
-  mở → `replace` bỏ `?order=` (`back()` lúc đó sẽ rời trang hoặc về URL lọc cũ).
-- `router.replace` của Next là điều hướng bất đồng bộ (chờ RSC của trang); trong lúc chờ,
-  `useSearchParams` vẫn trả URL cũ. Thử tay thấy chọn nhanh 2 trạng thái chỉ còn trạng thái sau.
-  `useOrderFilters` nhớ query vừa yêu cầu và dùng nó cho tới khi URL thật bắt kịp; URL đổi sang
-  nơi khác (Back, link) thì URL thắng.
+## D-046 – Orders: URL đổi bằng History API (`replaceState` cho bộ lọc, `pushState` cho Drawer)
+- Bộ lọc, trang, sắp xếp nằm trên URL và đổi bằng `window.history.replaceState`: gõ tìm kiếm
+  (debounce 300 ms) hay chuyển trang không thêm mục lịch sử; Back rời màn Orders chứ không lùi qua
+  từng ký tự. Đổi bộ lọc/sắp xếp → về trang 1.
+- Mở Drawer `?order=<id>` bằng `window.history.pushState`, để Back của trình duyệt đóng Drawer.
+  Đang mở đơn này mà chọn đơn khác → `replaceState` (không chồng thêm mục).
+- Nút X: Drawer được mở trong app bằng `pushState` và URL nền vẫn như lúc mở → `router.back()` (sau
+  đó bấm Back không quay lại URL có `?order=`). Vào thẳng bằng link/F5, hoặc đã đổi bộ lọc trong lúc
+  mở → `replaceState` bỏ `?order=` (`back()` lúc đó sẽ rời trang hoặc về URL lọc cũ).
+- Vì sao không dùng `router.replace`/`router.push`: trang là dynamic, mỗi lệnh là một điều hướng của
+  Next, gọi server lấy RSC rồi `useSearchParams` mới đổi. Màn này lấy dữ liệu ở client nên RSC
+  không đổi; request đó chỉ tốn công và tạo khoảng trễ. Thử tay bản đầu thấy chọn nhanh 2 trạng thái
+  chỉ còn trạng thái sau, vì lần bấm thứ hai tính từ URL cũ.
+- Next 16 tích hợp History API vào router (docs đi kèm bản cài, "Linking and Navigating" › Native
+  History API): `usePathname`/`useSearchParams` cập nhật theo, không gọi RSC. Docs cũng ghi
+  `window.location` đổi ngay, còn hai hook cập nhật trong một Transition. Vì vậy:
+  - handler (`useOrderFilters`) tính URL mới từ `window.location`, không từ giá trị lúc render;
+  - ô trạng thái dùng `onSelect`/`onDeselect` (thêm/bớt một trạng thái so với URL) thay vì mảng
+    `onChange` của Select, vì mảng đó tính từ prop `value` có thể còn cũ một nhịp;
+  - không cần nhớ "URL vừa yêu cầu" như bản dùng `router.replace`.
 - URL sai (sửa tay, link cũ) không bao giờ làm hỏng trang: parse **từng field** bằng
   `ordersQuerySchema.shape[field]`, field nào sai chỉ field đó về mặc định; `from > to` bỏ cả hai.
   Server vẫn trả VALIDATION cho query sai (D-014); fallback là việc của frontend.
