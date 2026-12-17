@@ -7,6 +7,10 @@ export const ERROR_CODES = [
   'INVALID_TRANSITION',
   'RATE_LIMITED',
   'INTERNAL',
+  /**
+   * Lỗi đường truyền phía client: chưa kết nối, hết giờ chờ ack (D-050). Server không trả mã này.
+   */
+  'UNAVAILABLE',
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number];
