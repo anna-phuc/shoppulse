@@ -640,6 +640,16 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
 - Hệ quả: `apiErrorBodySchema` nhận thêm `UNAVAILABLE`; không có `switch` vét cạn nào trên
   `ErrorCode` ở app nên không phải sửa chỗ khác. Hết giờ ack không có nghĩa server chưa xử lý
   (ack có thể chỉ bị chậm): caller gửi lại phải idempotent (chat dùng `clientId`).
+- Bổ sung sau review T09 (vòng 2):
+  - `emit()` (sự kiện không ack) khi không ở trạng thái `connected` thì **bỏ tin**, không xếp
+    hàng trong buffer của Socket.IO: sau khi kết nối lại server không nhận tin cũ, kể cả khi
+    kết nối lại bằng token khác (người dùng khác).
+  - `ACK_TIMEOUT` nghĩa là **không nhận được ack**: hết `ackTimeoutMs`, hoặc mất kết nối giữa
+    chừng (resolve ngay khi socket ngắt, không chờ hết giờ). Kết quả phía server chưa biết.
+  - Giới hạn đã biết: khi ping quá hạn mà socket chưa kịp báo ngắt, `emitWithAck` có thể nằm
+    chờ tới hết `ackTimeoutMs` mới trả `ACK_TIMEOUT`.
+  - Lỗi handshake không phải `UNAUTHORIZED` (server từ chối vì lý do khác) → status `offline`,
+    client không tự thử lại; app gọi `connect()` để thử lại.
 
 ## D-101 – Service dùng chung cho REST và Socket.IO, publisher được inject
 - Bối cảnh: đổi trạng thái đơn và gửi chat có thể đến từ REST, Socket.IO hoặc simulator.
