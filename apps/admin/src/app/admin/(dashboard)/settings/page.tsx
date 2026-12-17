@@ -1,5 +1,5 @@
-import { PageTitle } from '@/shared/PageTitle';
+import { SettingsPage } from '@/features/settings/SettingsPage';
 
-export default function SettingsPage() {
-  return <PageTitle>Cài đặt</PageTitle>;
+export default function SettingsRoute() {
+  return <SettingsPage />;
 }
