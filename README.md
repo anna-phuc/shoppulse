@@ -25,7 +25,7 @@ The Admin UI is in Vietnamese; button labels are quoted as they appear.
 
 ## Demo notes
 
-- The free server sleeps when idle, so the first visit may take ~30–60 s. If you see **"Không kết nối được máy chủ"** (cannot reach the server), wait a few seconds and press **"Thử lại"** (Retry). You stay signed in.
+- The free server sleeps when idle. The first visit then shows **"Máy chủ đang khởi động, tự thử lại…"** (server is waking up) and opens the app automatically within ~30–60 s, without signing you out.
 - Data lives in SQLite on a small volume and is seeded automatically on first boot. It may be reset at any time.
 - Safari < 26.2: refreshing the page signs you out (the refresh cookie is a partitioned cross-site cookie).
 
