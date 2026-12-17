@@ -131,6 +131,65 @@ describe('Orders: bộ lọc trên URL', () => {
     expect(select?.textContent).toContain('Chờ xác nhận');
   });
 
+  it('bỏ một trạng thái (đóng tag) và xoá hết trạng thái', async () => {
+    const calls = mockOrdersApi({ list: () => page([makeOrder()]) });
+    const user = userEvent.setup();
+    renderPage('/admin/orders?status=pending%2Cshipping');
+    await waitFor(() => {
+      expect(calls.list).toHaveLength(1);
+    });
+    const select = screen
+      .getByRole('combobox', { name: 'Lọc theo trạng thái' })
+      .closest('.ant-select') as HTMLElement;
+
+    const pendingTag = within(select).getByText('Chờ xác nhận').closest('.ant-tag') as HTMLElement;
+    await user.click(pendingTag.querySelector('.ant-tag-close-icon') as HTMLElement);
+    expect(navigation.history.replaceState).toHaveBeenLastCalledWith(
+      '/admin/orders?status=shipping',
+    );
+
+    await user.click(select.querySelector('.ant-select-clear') as HTMLElement);
+    expect(navigation.history.replaceState).toHaveBeenLastCalledWith('/admin/orders');
+  });
+
+  it('đổi trạng thái rồi chuyển trang ngay khi useSearchParams chưa kịp đổi → giữ trạng thái', async () => {
+    const calls = mockOrdersApi({ list: () => page([makeOrder()], { total: 45 }) });
+    const user = userEvent.setup();
+    renderPage('/admin/orders');
+    await waitFor(() => {
+      expect(calls.list).toHaveLength(1);
+    });
+    pauseUrlSync();
+
+    await user.click(screen.getByRole('combobox', { name: 'Lọc theo trạng thái' }));
+    await user.click(await screen.findByTitle('Đang giao'));
+    await user.click(screen.getByRole('button', { name: 'Trang 2' }));
+
+    expect(navigation.history.replaceState).toHaveBeenLastCalledWith(
+      '/admin/orders?page=2&status=shipping',
+    );
+  });
+
+  it('đổi bộ lọc khi Drawer đang mở giữ ?order=; Xoá lọc giữ sắp xếp và Drawer', async () => {
+    const order = makeOrder({ id: 'o_1', code: 'SP0001' });
+    mockOrdersApi({ list: () => page([order]), detail: () => detailOf(order) });
+    const user = userEvent.setup();
+    renderPage('/admin/orders?sort=total%3Aasc&order=o_1');
+    await within(await screen.findByRole('dialog')).findByText('Đơn SP0001');
+
+    await user.click(screen.getByRole('combobox', { name: 'Lọc theo trạng thái' }));
+    await user.click(await screen.findByTitle('Đang giao'));
+    expect(navigation.history.replaceState).toHaveBeenLastCalledWith(
+      '/admin/orders?status=shipping&sort=total%3Aasc&order=o_1',
+    );
+
+    await user.click(screen.getAllByRole('button', { name: 'Xoá lọc' })[0] as HTMLElement);
+    expect(navigation.history.replaceState).toHaveBeenLastCalledWith(
+      '/admin/orders?sort=total%3Aasc&order=o_1',
+    );
+    expect(navigation.history.pushState).not.toHaveBeenCalled();
+  });
+
   it('(3) gõ 5 ký tự nhanh → chỉ 1 request sau 300ms, không có lệnh push nào', async () => {
     const calls = mockOrdersApi({ list: () => page([makeOrder()]) });
     renderPage('/admin/orders');
@@ -297,6 +356,25 @@ describe('Orders: Drawer chi tiết', () => {
     expect(navigation.router.back).not.toHaveBeenCalled();
     expect(navigation.history.replaceState).toHaveBeenCalledWith('/admin/orders?q=nguyen');
     expect(historyState().entries).toEqual(['/admin/orders?q=nguyen']);
+  });
+
+  it('Drawer đang mở, chọn đơn khác → đổi tại chỗ bằng replaceState, không thêm mục lịch sử', async () => {
+    const first = makeOrder({ id: 'o_1', code: 'SP0001' });
+    const second = makeOrder({ id: 'o_2', code: 'SP0002' });
+    const calls = mockOrdersApi({
+      list: () => page([first, second]),
+      detail: (id) => detailOf(id === 'o_2' ? second : first),
+    });
+    const user = userEvent.setup();
+    renderPage('/admin/orders?order=o_1', ['/admin']);
+    await within(await screen.findByRole('dialog')).findByText('Đơn SP0001');
+
+    await user.click(screen.getByText('SP0002'));
+    expect(navigation.history.replaceState).toHaveBeenLastCalledWith('/admin/orders?order=o_2');
+    expect(navigation.history.pushState).not.toHaveBeenCalled();
+    expect(historyState().entries).toEqual(['/admin', '/admin/orders?order=o_2']);
+    expect(await within(drawer()).findByText('Đơn SP0002')).toBeTruthy();
+    expect(calls.detail).toEqual(['o_1', 'o_2']);
   });
 
   it('(4) đơn confirmed chỉ có nút "Đóng gói" và "Huỷ"; có link chat với khách', async () => {
