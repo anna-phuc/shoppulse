@@ -424,16 +424,12 @@ describe('Orders: Drawer chi tiết', () => {
     expect(calls.detail).toEqual(['o_5']);
   });
 
-  it('(5) PATCH trả 409 → cảnh báo, tải lại riêng đơn đó, không tải lại cả bảng', async () => {
+  it('(5) PATCH trả 409 (socket chưa kết nối → REST) → cảnh báo có mã đơn, ghi đơn trong details, không tải lại', async () => {
     const order = makeOrder({ id: 'o_6', code: 'SP0006', status: 'pending', version: 1 });
     const fresh: OrderListItem = { ...order, status: 'cancelled', version: 2 };
-    let detailVersion = 0;
     const calls = mockOrdersApi({
       list: () => page([order]),
-      detail: () => {
-        detailVersion += 1;
-        return detailOf(detailVersion === 1 ? order : fresh);
-      },
+      detail: () => detailOf(order),
       patch: () =>
         HttpResponse.json(
           {
@@ -453,12 +449,50 @@ describe('Orders: Drawer chi tiết', () => {
       await within(await screen.findByRole('dialog')).findByRole('button', { name: 'Xác nhận' }),
     );
 
-    expect(await screen.findByText('Đơn vừa được người khác cập nhật')).toBeTruthy();
-    await waitFor(() => {
-      expect(calls.detail).toEqual(['o_6', 'o_6']);
-    });
+    expect(
+      await screen.findByText(
+        'Đơn SP0006 vừa được cập nhật bởi người khác. Đã tải trạng thái mới nhất.',
+      ),
+    ).toBeTruthy();
     await waitFor(() => {
       expect(within(rowOf('SP0006')).getByText('Đã huỷ')).toBeTruthy();
+    });
+    expect(within(drawer()).getByText('Đã huỷ', { selector: '.ant-tag' })).toBeTruthy();
+    expect(within(drawer()).queryByRole('button', { name: 'Xác nhận' })).toBeNull();
+    expect(calls.patch).toEqual([{ id: 'o_6', to: 'confirmed', version: 1 }]);
+    expect(calls.detail).toEqual(['o_6']);
+    expect(calls.list).toHaveLength(1);
+  });
+
+  it('409 không kèm details → tải lại riêng đơn đó, không tải lại cả bảng', async () => {
+    const order = makeOrder({ id: 'o_7', code: 'SP0007', status: 'pending', version: 1 });
+    const fresh: OrderListItem = { ...order, status: 'cancelled', version: 2 };
+    let detailVersion = 0;
+    const calls = mockOrdersApi({
+      list: () => page([order]),
+      detail: () => {
+        detailVersion += 1;
+        return detailOf(detailVersion === 1 ? order : fresh);
+      },
+      patch: () => errorBody('CONFLICT', 'Đơn đã được cập nhật bởi người khác', 409),
+    });
+    const user = userEvent.setup();
+    renderPage('/admin/orders?order=o_7');
+
+    await user.click(
+      await within(await screen.findByRole('dialog')).findByRole('button', { name: 'Xác nhận' }),
+    );
+
+    expect(
+      await screen.findByText(
+        'Đơn SP0007 vừa được cập nhật bởi người khác. Đã tải trạng thái mới nhất.',
+      ),
+    ).toBeTruthy();
+    await waitFor(() => {
+      expect(calls.detail).toEqual(['o_7', 'o_7']);
+    });
+    await waitFor(() => {
+      expect(within(rowOf('SP0007')).getByText('Đã huỷ')).toBeTruthy();
     });
     expect(within(drawer()).queryByRole('button', { name: 'Xác nhận' })).toBeNull();
     expect(calls.list).toHaveLength(1);
