@@ -2,7 +2,7 @@ import type { OrderListItem } from '@shoppulse/shared-types';
 import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import { makeOrder, mockOrdersApi, page } from '@/features/orders/orders.fixtures';
+import { makeOrder, page } from '@/features/orders/orders.fixtures';
 import { orderCreated } from '@/socket/realtimeEvents.fixtures';
 
 import { makeConversation, makeMessage } from './inbox.fixtures';
@@ -12,26 +12,23 @@ const AN = makeConversation({ id: 'cv_an', customerId: 'c_an', customerName: 'Ng
 
 /** Server giả lọc theo `customerId` như `GET /orders` thật (D-111), mới nhất trước. */
 function serveOrders(orders: OrderListItem[]) {
-  return mockOrdersApi({
-    list: (url) => {
-      const customerId = url.searchParams.get('customerId');
-      const items = orders
-        .filter((order) => customerId === null || order.customerId === customerId)
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-      const pageSize = Number(url.searchParams.get('pageSize') ?? '20');
-      return page(items.slice(0, pageSize), { pageSize, total: items.length });
-    },
-  });
+  return (url: URL) => {
+    const customerId = url.searchParams.get('customerId');
+    const items = orders
+      .filter((order) => customerId === null || order.customerId === customerId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const pageSize = Number(url.searchParams.get('pageSize') ?? '20');
+    return page(items.slice(0, pageSize), { pageSize, total: items.length });
+  };
 }
 
 function open(orders: OrderListItem[]) {
-  const calls = serveOrders(orders);
-  const view = setupInbox({
+  return setupInbox({
     conversations: [AN],
     histories: { cv_an: [makeMessage({ conversationId: 'cv_an', text: 'Đơn của mình sao rồi?' })] },
     url: '/admin/inbox?customer=c_an',
+    orders: serveOrders(orders),
   });
-  return { ...view, ordersCalls: calls };
 }
 
 const summary = () => screen.getByRole('complementary', { name: 'Tóm tắt đơn của khách' });

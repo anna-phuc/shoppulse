@@ -7,6 +7,7 @@ import type {
 import { act, screen, within } from '@testing-library/react';
 import { expect } from 'vitest';
 
+import { mockOrdersApi, page } from '@/features/orders/orders.fixtures';
 import { createFakeClientFactory, type FakeRealtimeClient } from '@/socket/fakeRealtimeClient';
 import { socketConnect } from '@/socket/socketActions';
 import { startHistory } from '@/test/navigation';
@@ -22,6 +23,8 @@ export type InboxSetup = {
   url?: string;
   /** Thay server giả của lịch sử (giữ response bằng `deferred`…). */
   messages?: Parameters<typeof mockInboxApi>[0]['messages'];
+  /** `GET /orders` cho cột tóm tắt; mặc định khách chưa có đơn. */
+  orders?: Parameters<typeof mockOrdersApi>[0]['list'];
 };
 
 /** Render `InboxPage` với store thật, client realtime giả đã `connected`, MSW cho REST. */
@@ -30,7 +33,9 @@ export function setupInbox({
   histories = {},
   url = '/admin/inbox',
   messages,
+  orders = () => page([]),
 }: InboxSetup) {
+  const ordersCalls = mockOrdersApi({ list: orders });
   const calls = mockInboxApi({
     conversations: () => conversations,
     messages: messages ?? ((id, requestUrl) => pagedHistory(histories[id] ?? [])(requestUrl)),
@@ -54,7 +59,7 @@ export function setupInbox({
       client.emitBatch(events);
     });
   };
-  return { ...view, calls, client, receive };
+  return { ...view, calls, ordersCalls, client, receive };
 }
 
 /** Sự kiện không ack đã gửi, lọc theo tên. */
