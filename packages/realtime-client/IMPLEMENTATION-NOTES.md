@@ -134,9 +134,11 @@ sau khi mọi listener đã nhận lần đổi trước. Hệ quả:
 
 ## Vòng 3 (sau review vòng 2)
 
-Bộ test có 52 test runtime. Chỉ ba nhóm sau đang đỏ (lý do đỏ hiện tại):
+Bộ test có 52 test runtime. Ba nhóm sau từng đỏ trước khi sửa `src/` ở vòng 3; nay **đã xanh**
+(R15: `b33dbc3`, R16: `504539a`, R17: `19db9f9` với `stop()` dùng chung). Cột bên phải ghi lý do
+chúng từng đỏ:
 
-| Test                              | Đỏ vì                                                                                                                                                                                                                                                                                            |
+| Test                              | Từng đỏ vì (đã sửa)                                                                                                                                                                                                                                                                              |
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | R15 (`connection.test.ts`)        | `connect()` báo `connecting` **trước** `socket.connect()`. Listener gọi `disconnect()` lúc đó thì `socket.disconnect()` chạy trên socket chưa mở, rồi `connect()` chạy tiếp `socket.connect()` → server nhận handshake, client kết thúc `connected`.                                             |
 | R16 true / false (`auth.test.ts`) | Sau `io server disconnect`, `handleDisconnect()` báo `reconnecting` rồi mới `requestRefresh()`. Listener gọi `disconnect()` lúc đó; `requestRefresh()` chạy sau nên ghi lại thế hệ **mới**, kết quả refresh không bị coi là lỗi thời: `true` → kết nối lại, `false` → `onAuthFailed`, `offline`. |
