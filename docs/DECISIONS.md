@@ -646,8 +646,14 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
     kết nối lại bằng token khác (người dùng khác).
   - `ACK_TIMEOUT` nghĩa là **không nhận được ack**: hết `ackTimeoutMs`, hoặc mất kết nối giữa
     chừng (resolve ngay khi socket ngắt, không chờ hết giờ). Kết quả phía server chưa biết.
-  - Giới hạn đã biết: khi ping quá hạn mà socket chưa kịp báo ngắt, `emitWithAck` có thể nằm
-    chờ tới hết `ackTimeoutMs` mới trả `ACK_TIMEOUT`.
+  - Giới hạn đã biết, áp dụng cho cả `emit()` lẫn `emitWithAck`: khi ping quá hạn mà socket
+    chưa kịp báo ngắt (ví dụ máy vừa thức dậy), `socket.connected` vẫn `true` nên client không
+    bỏ tin, nhưng Socket.IO 4.8.4 thấy ping đã quá hạn và đưa tin vào `sendBuffer` thay vì gửi.
+    `emit()` không biết tin có tới server hay không; `emitWithAck` có thể nằm chờ tới hết
+    `ackTimeoutMs` mới trả `ACK_TIMEOUT`.
+  - `disconnect()` xoá `sendBuffer`: tin đang chờ trong buffer (trường hợp trên) không bị gửi bù
+    dưới phiên sau, kể cả khi `connect()` sau đó dùng token của người dùng khác (X5). Lời gọi
+    `emitWithAck` có tin bị xoá vẫn resolve `ACK_TIMEOUT` khi hết giờ.
   - Lỗi handshake không phải `UNAUTHORIZED` (server từ chối vì lý do khác) → status `offline`,
     client không tự thử lại; app gọi `connect()` để thử lại.
 
