@@ -189,7 +189,7 @@ describe('4. online/offline của trình duyệt', () => {
     expect(onAuthFailed).not.toHaveBeenCalled();
   });
 
-  it('O3. online KHÔNG kết nối lại sau disconnect() (idle) hay sau onAuthFailed (offline); offline lúc idle không đổi status', async () => {
+  it('O3. offline lúc idle: vẫn idle, onStatusChange không được gọi, không kết nối (gồm O4 cũ); online KHÔNG kết nối lại sau disconnect() hay sau onAuthFailed', async () => {
     const browser = installFakeBrowser();
     const server = await startServer({ tokens: ['token-1'] });
     const { client, refreshToken, onAuthFailed } = createTestClient(server);
@@ -205,9 +205,18 @@ describe('4. online/offline của trình duyệt', () => {
 
     client.disconnect();
     const statuses = recordStatuses(client);
+    // O4 cũ: `offline` lúc idle → (1) status vẫn idle, (2) onStatusChange không được gọi,
+    // (3) không có lần kết nối nào.
     browser.goOffline();
+    expect(client.status).toBe('idle');
+    expect(statuses).toEqual([]);
+    // Khoảng lặng: chứng minh KHÔNG có handshake/kết nối nào sau `offline` lúc idle.
+    await sleepReal(QUIET_WINDOW_MS);
+    expect(statuses).toEqual([]);
+    expect(server.handshakes).toHaveLength(2);
+
     browser.goOnline();
-    // Khoảng lặng: chứng minh KHÔNG có handshake nào sau disconnect().
+    // Khoảng lặng: chứng minh `online` cũng KHÔNG kết nối lại sau disconnect().
     await sleepReal(QUIET_WINDOW_MS);
     expect(statuses).toEqual([]);
     expect(client.status).toBe('idle');
