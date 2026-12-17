@@ -2,11 +2,19 @@ import type { ConnectionStatus } from '@shoppulse/realtime-client';
 import type { SyncedEvent } from '@shoppulse/shared-types';
 import { createAction } from '@reduxjs/toolkit';
 
+import type { NoAckRequest } from './realtimeClient';
+
 /** Mở kết nối realtime (bỏ qua khi chưa đăng nhập). Tự dispatch khi phiên chuyển sang `authenticated`. */
 export const socketConnect = createAction('socket/connect');
 
 /** Đóng kết nối và kết thúc phiên realtime (lastSeq về 0, D-052). Tự dispatch khi đăng xuất. */
 export const socketDisconnect = createAction('socket/disconnect');
+
+/**
+ * Gửi sự kiện không ack (`chat:typing`, `chat:read`) qua client của middleware (SPEC "Luồng dữ liệu
+ * realtime"). Chưa có client hoặc chưa kết nối → tin bị bỏ (D-050), không xếp hàng.
+ */
+export const socketEmit = createAction<NoAckRequest>('socket/emit');
 
 /**
  * Một lô sự kiện batcher vừa xả (D-106). `receivedAt` đặt lúc tạo action để reducer thuần vẫn biết
@@ -29,6 +37,7 @@ export const resyncRequired = createAction('socket/resyncRequired');
 export const socketActions = {
   connect: socketConnect,
   disconnect: socketDisconnect,
+  emit: socketEmit,
   eventsReceived,
   statusChanged,
   resyncRequired,

@@ -15,7 +15,7 @@ import { ADMIN, authenticated } from '@/test/render';
 
 import { emitWithAck } from './emitWithAck';
 import type { FakeRealtimeClient } from './fakeRealtimeClient';
-import { socketConnect, socketDisconnect, statusChanged } from './socketActions';
+import { socketConnect, socketDisconnect, socketEmit, statusChanged } from './socketActions';
 
 // Mọi store trong file này (kể cả store do StoreProvider tạo) dùng chung một factory giả, để đếm
 // được số client đã tạo.
@@ -296,5 +296,31 @@ describe('socket/emitWithAck', () => {
       data: message,
     });
     expect(client.emitted).toEqual([{ event: 'chat:send', payload: request.payload }]);
+  });
+});
+
+describe('socket/emit (sự kiện không ack, T15)', () => {
+  it('có client → client.emit đúng sự kiện và payload, theo thứ tự', () => {
+    const store = makeStore({ auth: authenticated() });
+    store.dispatch(socketConnect());
+    const client = onlyClient();
+
+    store.dispatch(
+      socketEmit({ event: 'chat:typing', payload: { conversationId: 'cv_1', isTyping: true } }),
+    );
+    store.dispatch(socketEmit({ event: 'chat:read', payload: { conversationId: 'cv_1' } }));
+
+    expect(client.sent).toEqual([
+      { event: 'chat:typing', payload: { conversationId: 'cv_1', isTyping: true } },
+      { event: 'chat:read', payload: { conversationId: 'cv_1' } },
+    ]);
+  });
+
+  it('(E16) chưa có client → không ném, không tạo client, tin bị bỏ (D-050)', () => {
+    const store = makeStore();
+    expect(() =>
+      store.dispatch(socketEmit({ event: 'chat:read', payload: { conversationId: 'cv_1' } })),
+    ).not.toThrow();
+    expect(fake.clients).toHaveLength(0);
   });
 });

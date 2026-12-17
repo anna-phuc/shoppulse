@@ -19,6 +19,7 @@ import {
   resyncRequired,
   socketConnect,
   socketDisconnect,
+  socketEmit,
   statusChanged,
 } from './socketActions';
 
@@ -132,6 +133,11 @@ export function createSocketMiddleware(options: SocketMiddlewareOptions): {
       }
       if (socketDisconnect.match(action)) {
         client?.disconnect();
+        return result;
+      }
+      if (socketEmit.match(action)) {
+        // Không tạo client ở đây: chưa `socket/connect` thì không có kết nối, tin bị bỏ như D-050.
+        client?.emit(action.payload.event, action.payload.payload);
         return result;
       }
 

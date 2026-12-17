@@ -3,6 +3,7 @@ import {
   type AckData,
   type AckEvents,
   type EmitPayload,
+  type NoAckEvents,
   type RealtimeClientOptions,
 } from '@shoppulse/realtime-client';
 import type { AckResult } from '@shoppulse/shared-types';
@@ -15,6 +16,7 @@ export type RealtimeClientLike = Pick<
   | 'onStatusChange'
   | 'onBatch'
   | 'onResyncRequired'
+  | 'emit'
   | 'emitWithAck'
   | 'setBatchWindow'
   | 'simulateOffline'
@@ -31,6 +33,14 @@ export type AppAckEvent = Exclude<AckEvents, 'sync:since'>;
 export type EmitRequest = {
   [E in AppAckEvent]: { event: E; payload: EmitPayload<E> };
 }[AppAckEvent];
+
+/**
+ * Một sự kiện không ack (`chat:typing`, `chat:read`) cho action `socket/emit`. Client bỏ tin khi
+ * không kết nối (D-050), nên không có kết quả để chờ.
+ */
+export type NoAckRequest = {
+  [E in NoAckEvents]: { event: E; payload: EmitPayload<E> };
+}[NoAckEvents];
 
 /** Một lời gọi có ack của sự kiện `E`: kiểu payload và ack suy từ hợp đồng của realtime-client. */
 export type EmitRequestOf<E extends AppAckEvent> = { event: E; payload: EmitPayload<E> };
