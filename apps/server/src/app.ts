@@ -81,6 +81,12 @@ export function createApp({
   const allowedOrigins = env.ALLOWED_ORIGINS;
 
   app.disable('x-powered-by');
+  // Production chạy sau proxy của nền tảng (D-114): tin đúng số hop cấu hình, để `req.ip` (key của
+  // rate limit login) là IP do proxy cuối ghi vào, không phải IP của proxy hay giá trị client tự gửi.
+  // Ngoài production không có proxy: không tin `X-Forwarded-For`.
+  if (isProduction) {
+    app.set('trust proxy', env.TRUST_PROXY_HOPS);
+  }
   app.use(helmet());
   app.use(
     cors({

@@ -5,6 +5,8 @@ import { DEFAULT_DATABASE_URL } from '../db/sqlite-url.js';
 
 const DEV_DEFAULTS = {
   PORT: '4000',
+  /** Số proxy đứng trước server ở production (Railway: 1). Ngoài production không dùng. */
+  TRUST_PROXY_HOPS: '1',
   DATABASE_URL: DEFAULT_DATABASE_URL,
   ALLOWED_ORIGINS: 'http://localhost:3000,http://localhost:3001',
 } as const;
@@ -61,6 +63,15 @@ const envSchema = z.object({
     .pipe(z.array(originSchema).min(1, { error: 'cần ít nhất một origin' })),
   /** Chế độ simulator lúc khởi động (T06); NODE_ENV=test luôn `paused`. */
   SIMULATOR_MODE: z.enum(SIMULATOR_MODES, { error: 'phải là normal, burst hoặc paused' }),
+  /**
+   * Số hop proxy được tin khi đọc `X-Forwarded-For` (`app.set('trust proxy', n)`), **chỉ áp dụng ở
+   * production** (D-114). Không dùng `true`: Express khi đó lấy IP trái nhất, client tự ghi được.
+   */
+  TRUST_PROXY_HOPS: z.coerce
+    .number({ error: 'phải là số' })
+    .int({ error: 'phải là số nguyên' })
+    .min(0, { error: 'phải từ 0 đến 3' })
+    .max(3, { error: 'phải từ 0 đến 3' }),
 });
 
 export type Env = z.output<typeof envSchema>;
@@ -76,6 +87,7 @@ const ENV_KEYS = [
   'JWT_SECRET',
   'ALLOWED_ORIGINS',
   'SIMULATOR_MODE',
+  'TRUST_PROXY_HOPS',
 ] as const;
 
 /**
@@ -96,6 +108,7 @@ export function parseEnv(source: EnvSource): ParseEnvResult {
   } else {
     raw.PORT ??= DEV_DEFAULTS.PORT;
   }
+  raw.TRUST_PROXY_HOPS ??= DEV_DEFAULTS.TRUST_PROXY_HOPS;
   // Test không bao giờ chạy simulator, kể cả khi máy dev có đặt SIMULATOR_MODE.
   raw.SIMULATOR_MODE = raw.NODE_ENV === 'test' ? 'paused' : (raw.SIMULATOR_MODE ?? 'normal');
 

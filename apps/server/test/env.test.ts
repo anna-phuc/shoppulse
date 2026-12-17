@@ -25,6 +25,7 @@ describe('parseEnv', () => {
         JWT_SECRET: SECRET,
         ALLOWED_ORIGINS: ['http://localhost:3000', 'http://localhost:3001'],
         SIMULATOR_MODE: 'normal',
+        TRUST_PROXY_HOPS: 1,
       },
     });
   });
@@ -47,6 +48,7 @@ describe('parseEnv', () => {
         JWT_SECRET: SECRET,
         ALLOWED_ORIGINS: ['https://shoppulse-admin.vercel.app', 'https://shoppulse.vercel.app'],
         SIMULATOR_MODE: 'normal',
+        TRUST_PROXY_HOPS: 1,
       },
     });
   });
@@ -108,6 +110,37 @@ describe('parseEnv', () => {
     const errors = errorsOf({ NODE_ENV: 'production', JWT_SECRET: SECRET });
 
     expect(errors.map((line) => line.split(':')[0])).toEqual(['DATABASE_URL', 'ALLOWED_ORIGINS']);
+  });
+
+  it('production thiếu JWT_SECRET → lỗi, dù các biến khác đã đủ', () => {
+    const errors = errorsOf({
+      NODE_ENV: 'production',
+      DATABASE_URL: 'file:/data/shoppulse.db',
+      ALLOWED_ORIGINS: 'https://shoppulse-admin.vercel.app',
+    });
+
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatch(/^JWT_SECRET: bắt buộc/);
+  });
+
+  it('TRUST_PROXY_HOPS: mặc định 1, nhận số nguyên 0–3 (D-114)', () => {
+    const hopsOf = (value: string | undefined) => {
+      const result = parseEnv({ JWT_SECRET: SECRET, TRUST_PROXY_HOPS: value });
+      return result.ok ? result.env.TRUST_PROXY_HOPS : null;
+    };
+    expect(hopsOf(undefined)).toBe(1);
+    expect(hopsOf(' ')).toBe(1);
+    expect(hopsOf('0')).toBe(0);
+    expect(hopsOf('2')).toBe(2);
+  });
+
+  it.each([
+    ['âm', '-1', 'TRUST_PROXY_HOPS: phải từ 0 đến 3'],
+    ['quá 3', '4', 'TRUST_PROXY_HOPS: phải từ 0 đến 3'],
+    ['số thực', '1.5', 'TRUST_PROXY_HOPS: phải là số nguyên'],
+    ['"true" (không cho tin mọi hop)', 'true', 'TRUST_PROXY_HOPS: phải là số'],
+  ])('TRUST_PROXY_HOPS %s → lỗi', (_label, value, message) => {
+    expect(errorsOf({ JWT_SECRET: SECRET, TRUST_PROXY_HOPS: value })).toEqual([message]);
   });
 
   it('formatEnvErrors liệt kê từng lỗi và chỉ tới .env.example', () => {

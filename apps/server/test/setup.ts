@@ -53,6 +53,7 @@ export function testEnv(overrides: Partial<Env> = {}): Env {
     JWT_SECRET: TEST_JWT_SECRET,
     ALLOWED_ORIGINS: ['http://localhost:3000', ALLOWED_ORIGIN],
     SIMULATOR_MODE: 'paused',
+    TRUST_PROXY_HOPS: 1,
     ...overrides,
   };
 }
