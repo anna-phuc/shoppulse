@@ -32,17 +32,26 @@ pnpm turbo run typecheck lint test --filter=@shoppulse/realtime-client
 
 Đã có code vòng 1, nên chỉ các test sau đang đỏ (lý do đỏ hiện tại):
 
-| Test                        | Đỏ vì                                                                                  |
-| --------------------------- | -------------------------------------------------------------------------------------- |
-| R1 bão refresh              | `refreshUsed` được xoá ở mỗi `connect` → refresh lặp lại mỗi lần bị ngắt.              |
-| R3 refresh chồng nhau (X7)  | Mỗi yêu cầu gọi `refreshToken()` riêng; cần dùng chung promise đang chạy (như D-104).  |
-| R5 `emit()` (3 trường hợp)  | Socket.IO buffer tin lúc không kết nối rồi gửi bù.                                     |
-| R6 listener ném lỗi         | Lỗi lan ra `disconnect()` trước khi `socket.disconnect()` chạy.                        |
-| R7 listener gọi `connect()` | `connect()` chạy giữa `disconnect()`, rồi `socket.disconnect()` ngắt luôn kết nối mới. |
+| Test                        | Đỏ vì                                                                                      |
+| --------------------------- | ------------------------------------------------------------------------------------------ |
+| R1 bão refresh              | `refreshUsed` được xoá ở mỗi `connect` → refresh lặp lại mỗi lần bị ngắt (D-051 mục 2, 3). |
+| R3 refresh chồng nhau (X7)  | Mỗi yêu cầu gọi `refreshToken()` riêng; cần dùng chung promise đang chờ (D-051 mục 1).     |
+| R5 `emit()` (3 trường hợp)  | Socket.IO buffer tin lúc không kết nối rồi gửi bù.                                         |
+| R6 listener ném lỗi         | Lỗi lan ra `disconnect()` trước khi `socket.disconnect()` chạy.                            |
+| R7 listener gọi `connect()` | `connect()` chạy giữa `disconnect()`, rồi `socket.disconnect()` ngắt luôn kết nối mới.     |
 
-Các test R còn lại đã xanh với code vòng 1; chúng giữ hành vi đúng khi sửa các chỗ trên (ví dụ
-sửa R1 không được làm hỏng R2 và R4: lượt refresh vẫn được cấp lại sau kết nối ổn định, và sau
-một lỗi mạng chen giữa).
+Các test R còn lại đã xanh với code vòng 1; chúng giữ hành vi đúng khi sửa các chỗ trên. Sửa R1
+không được làm hỏng các trường hợp D-051 mục 3 đặt bộ đếm lỗi auth về 0:
+
+- R2: kết nối giữ ổn định ít nhất `stableConnectionMs` (mặc định 5 000 ms; test đặt 50 ms).
+  Mất kết nối thì huỷ hẹn giờ này (mục 4).
+- R4 (X10): có `connect_error` không phải `UNAUTHORIZED` chen giữa (lỗi mạng). Test đặt
+  `stableConnectionMs` rất lớn, nên R4 chỉ xanh nhờ ý này, không nhờ kết nối ổn định.
+- R3, R13: `connect()` khi đang `idle`/`offline`.
+
+R3 còn yêu cầu: khi promise refresh dùng chung resolve `true`, client kết nối bằng token mới và
+sang `connected`, dù trước đó đã có `disconnect()` rồi `connect()`. Kết quả refresh không bị bỏ
+vì "thế hệ" đã đổi (khác 10d, nơi `disconnect()` không có `connect()` theo sau).
 
 Server test có thêm: `typings`/`waitForTypings` (`chat:typing`), `setHandshakeError(msg)` (từ
 chối mọi handshake bằng lỗi không phải auth), `setKickOnConnect(true)` (ngắt ngay sau mỗi kết
