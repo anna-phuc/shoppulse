@@ -1007,6 +1007,63 @@ Bổ sung (T10), không đổi mục 1–5:
   - Query tóm tắt đơn vẫn chạy khi cột bị ẩn dưới 1280 px (một request nhỏ mỗi lần mở hội thoại);
     không đọc breakpoint bằng JS (D-109).
 
+## D-058 – Admin T16: Settings và chuông thông báo
+- **Chế độ simulator nằm trong cache RTK Query**, không có slice riêng: `getSimulatorMode` (GET
+  `/simulator/mode`) và `setSimulatorMode` (POST body đúng `{ mode }`). Mutation thành công thì
+  upsert response vào entry GET. Sự kiện `simulator:mode` (cũng là đường nhận thay đổi từ tab Admin
+  khác) chỉ upsert khi entry đã tồn tại: lấy sự kiện **cuối** của lô, một lần ghi. `resyncRequired`
+  → refetch nếu đã có entry. Không thêm tag `Simulator` bằng `enhanceEndpoints` như kế hoạch: thêm
+  tag làm kiểu `RootState` của selector lệch với store (lỗi TS); refetch thẳng bằng
+  `initiate(undefined, { subscribe: false, forceRefetch: true })` cho kết quả tương đương.
+- **Đếm ngược burst theo giờ server:** `burstEndsAt` là giờ server, đồng hồ máy demo có thể lệch.
+  Độ lệch = `Date.parse(ts) − receivedAt`, **chỉ lấy từ `kpi:tick`** (sự kiện tạm thời, không phát
+  lại, server gửi mỗi lần kết nối). Không lấy từ sự kiện có seq: `simulator:mode` được ghi event log
+  (D-036) nên có thể phát lại với `ts` cũ hàng phút. Chỉ đổi khi mẫu mới lệch quá 1 giây (tránh
+  render thừa). Chưa có mẫu → độ lệch 0. Mốc đã qua mà server chưa báo `normal` → "Đang kết thúc…".
+- **Giả lập mất mạng:** action `socket/simulateOffline(ms)` gọi `client.simulateOffline(ms)` của
+  realtime-client (API giữ nguyên); kết quả là action `simulateOfflineStarted { ms, endsAt }` hoặc
+  `simulateOfflineRejected`. Nút disable khi đang giả lập và **chỉ bật lại khi client báo
+  `connected` sau mốc kết thúc**, không theo hẹn giờ 10 giây. Client trả `false` → cảnh báo. Badge
+  kết nối: `reconnecting` với `attempt = 0` (do giả lập) hiện "Đang kết nối lại…" thay vì "(lần 0)".
+- **`demoToolsAvailable()`** = cờ `NEXT_PUBLIC_DEMO_TOOLS` **hoặc** `NODE_ENV !== 'production'`.
+  Card "Công cụ demo" luôn hiện; khi `false` thì nút disable kèm ghi chú tên biến env. Card "Hiệu
+  năng" (switch "Batch sự kiện", `socket/setBatchWindow` 250 ↔ 0) chỉ hiện khi `true`. Khác chữ của
+  task ("chỉ khi có cờ demo"): ở dev/test không cần đặt cờ; bản production vẫn cần cờ. **T22A phải
+  build với `NEXT_PUBLIC_DEMO_TOOLS=true`** (biến `NEXT_PUBLIC_*` được nhúng lúc build), nếu không bản
+  demo trên mạng không giả lập mất mạng được.
+- **Âm báo đơn mới:** tự tổng hợp bằng Web Audio (hai nốt sine 880/1320 Hz). Không có file âm thanh,
+  không thêm `public/sounds`, không lo bản quyền bên thứ ba. **Mặc định tắt.** `AudioContext` tạo
+  lười. Bị chặn autoplay (`suspended`) → thử `resume()` (luôn có `.catch`) và gắn listener
+  `pointerdown`/`keydown` một lần để mở khoá; mọi lỗi bị nuốt, không unhandled rejection. Bật switch
+  → phát thử ngay trong thao tác người dùng (mở khoá). Throttle **cạnh đầu 3 giây** theo
+  `receivedAt`: đơn đầu kêu ngay, các đơn trong 3 giây sau im (burst 20 đơn/giây kêu một lần).
+- **Lưu tuỳ chọn âm báo** ở key riêng `shoppulse.admin.sound` (JSON boolean), không gộp vào key UI
+  của T07: test của `AdminShell` khẳng định đúng chuỗi `{"siderCollapsed":true}`, nên gộp sẽ phải
+  sửa test ngoài phạm vi. Đọc sau mount (D-112), state ban đầu luôn tắt.
+- **Thông báo (`notificationsSlice`)**: entity adapter, mới nhất trước, tối đa **50** (bỏ cái cũ
+  nhất; cái cũ hơn tất cả thì không vào). Id: `inventory_low:<seq>`, `chat:<messageId>`; trùng id
+  (phát lại sau resync) → bỏ. **Gộp theo chủ thể** (thêm trường `subject`, `count` so với kế hoạch):
+  còn thông báo **chưa đọc** cùng sản phẩm/hội thoại → thay bằng bản mới (chat cộng `count`, hiện
+  "(N tin)"), nên 10 `inventory:low` của một sản phẩm chỉ +1 trên chuông. Đã đọc thì tạo mục mới.
+  `sessionEnded` xoá hết. **Không lưu qua F5**: thông báo là tín hiệu "trong lúc đang xem"; dữ liệu
+  gốc (tồn kho, hội thoại chưa đọc) đã có ở màn tương ứng.
+- **Nguồn:** `inventory:low` luôn tạo thông báo → `/admin/inventory?view=low`. `chat:message` của
+  khách tạo thông báo **trừ khi** đúng hội thoại đang mở trong Inbox **và** trang đang hiện
+  (`activeConversationId` + `pageVisible` của D-057) → `/admin/inbox?customer=<id>`. Mở hội thoại
+  hoặc tab hiện lại → thông báo chat của hội thoại đó thành đã đọc. Tin admin gửi không báo.
+- **Listener bất đồng bộ, kiểm phiên sau mỗi `await`:** tên sản phẩm/khách lấy từ cache; nếu có
+  request đang bay thì chờ nó (tránh gọi trùng `/products` với listener Inventory), rồi mới gọi
+  REST một lần (`subscribe: false`). Lỗi → chữ mặc định ("Sắp hết hàng", "Tin nhắn mới từ khách").
+  Ghi nhận `auth.status` + `user.id` lúc bắt đầu; sau **mỗi** `await` chỉ dispatch khi vẫn
+  `authenticated` với cùng `user.id` (đăng xuất, hoặc người khác đăng nhập trong lúc chờ → bỏ kết
+  quả). Một `notificationsReceived` cho mỗi lô.
+- **Chuông** (đã có chỗ trong `AdminShell` từ T07, không sửa `layout.tsx`): Popover click, panel
+  `min(360px, 100vw − 24px)`, danh sách cuộn; mục là `<button>`, text thuần; Escape đóng và trả focus
+  (antd 6.7 Popover không tự xử lý); click mục → đánh dấu đã đọc rồi `router.push` (đổi route, D-046).
+  Nhãn nút đọc số chưa đọc ("Thông báo, 3 chưa đọc").
+- **Mốc 2 kiểm ở chế độ `normal`:** mất mạng 10 giây trong burst dễ vượt buffer `sync:since` và đi
+  đường resync (D-039), vẫn đúng nhưng không cho thấy đường bù sự kiện; số liệu ghi ở PR T16.
+
 ## D-101 – Service dùng chung cho REST và Socket.IO, publisher được inject
 - Bối cảnh: đổi trạng thái đơn và gửi chat có thể đến từ REST, Socket.IO hoặc simulator.
 - Lựa chọn: logic nghiệp vụ nằm trong service (`orders.service`, `chat.service`) nhận `prisma`
