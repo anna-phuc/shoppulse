@@ -1,5 +1,5 @@
 import { RealtimeClient } from '@shoppulse/realtime-client';
-import { act, renderHook } from '@testing-library/react';
+import { act, render, renderHook } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { StrictMode, type ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
@@ -11,8 +11,11 @@ import { fakeClients, onlyFakeClient } from '@/test/FakeRealtimeClient';
 import { api, recordRequests, refreshOk, refreshRejected, server } from '@/test/msw';
 import { renderApp } from '@/test/renderApp';
 
-import { useAuth, useAuthSession } from './AuthContext';
-import { useConnectionStatus, useSocket } from './SocketContext';
+import { AppThemeProvider } from '@/theme/AppThemeProvider';
+
+import { AuthProvider, useAuth, useAuthSession } from './AuthContext';
+import { LocaleProvider } from './LocaleContext';
+import { SocketProvider, useConnectionStatus, useSocket } from './SocketContext';
 
 /** Chờ microtask (disconnect được hẹn bằng `queueMicrotask`, SocketController). */
 const flushMicrotasks = () =>
@@ -54,6 +57,35 @@ function createCountingIo() {
   return { stats, factory: factory as unknown as IoFactory };
 }
 
+/**
+ * SocketProvider **mount** khi phiên đã `authenticated` (ví dụ subtree được mount lại mà AuthProvider
+ * giữ nguyên). Trong cây của app, SocketProvider mount lúc `unknown` nên effect kết nối chạy ở lần
+ * cập nhật, không bị StrictMode chạy đôi; ca này mới là ca StrictMode chạy effect kết nối hai lần
+ * (mount → cleanup → mount).
+ */
+function MountSocketWhenAuthenticated({ children }: { children?: ReactNode }) {
+  const { status } = useAuth();
+  return status === 'authenticated' ? <SocketProvider>{children}</SocketProvider> : null;
+}
+
+function renderLateSocket() {
+  server.use(refreshOk('tok-1'));
+  const log = createAuthLog();
+  const view = render(
+    <StrictMode>
+      <AppThemeProvider>
+        <LocaleProvider>
+          <AuthProvider>
+            <AuthProbe log={log} />
+            <MountSocketWhenAuthenticated />
+          </AuthProvider>
+        </LocaleProvider>
+      </AppThemeProvider>
+    </StrictMode>,
+  );
+  return { log, view };
+}
+
 async function renderAuthenticated(options: { strict?: boolean } = {}) {
   server.use(refreshOk('tok-1'));
   const log = createAuthLog();
@@ -71,7 +103,33 @@ describe('SocketProvider: một kết nối, an toàn với StrictMode', () => {
     expect(client.disconnectCalls).toBe(0);
   });
 
-  it('RealtimeClient thật + io giả, StrictMode: đúng 1 handshake, không đóng handshake nào', async () => {
+  it('StrictMode chạy đôi effect kết nối (mount khi đã đăng nhập): vẫn đúng 1 connect(), 0 disconnect', async () => {
+    const { log, view } = renderLateSocket();
+    await log.until('authenticated:pending');
+    await flushMicrotasks();
+    const client = onlyFakeClient();
+    expect(client.connectCalls).toBe(1);
+    expect(client.disconnectCalls).toBe(0);
+    view.unmount();
+    await flushMicrotasks();
+    expect(client.disconnectCalls).toBe(1);
+  });
+
+  it('RealtimeClient thật + io giả, StrictMode chạy đôi effect: đúng 1 handshake, không đóng handshake nào', async () => {
+    const io = createCountingIo();
+    vi.mocked(createRealtimeClient).mockImplementationOnce(
+      (options) => new RealtimeClient(options, io.factory),
+    );
+    const { log, view } = renderLateSocket();
+    await log.until('authenticated:pending');
+    await flushMicrotasks();
+    expect(io.stats).toEqual({ handshakes: 1, closes: 0 });
+    view.unmount();
+    await flushMicrotasks();
+    expect(io.stats).toEqual({ handshakes: 1, closes: 1 });
+  });
+
+  it('RealtimeClient thật + io giả, app StrictMode: đúng 1 handshake, không đóng handshake nào', async () => {
     const io = createCountingIo();
     vi.mocked(createRealtimeClient).mockImplementationOnce(
       (options) => new RealtimeClient(options, io.factory),
