@@ -561,7 +561,7 @@ describe('T23: một trình duyệt, hai phiên độc lập', () => {
   const other = { admin: 'customer', customer: 'admin' } as const;
 
   it.each(['admin', 'customer'] as const)(
-    '(6) refresh %s (gửi cả hai cookie) chỉ xoay vòng cookie của %s',
+    '(6) refresh %s (gửi cả hai cookie) chỉ xoay vòng cookie của chính app đó',
     async (audience) => {
       const cookies = await loginBoth();
 
@@ -578,7 +578,7 @@ describe('T23: một trình duyệt, hai phiên độc lập', () => {
   );
 
   it.each(['admin', 'customer'] as const)(
-    '(6) logout %s chỉ xoá cookie của %s; app kia refresh vẫn 200',
+    '(6) logout %s chỉ xoá cookie của chính app đó; app kia refresh vẫn 200',
     async (audience) => {
       const cookies = await loginBoth();
 
