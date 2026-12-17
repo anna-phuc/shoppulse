@@ -953,3 +953,24 @@ Bổ sung (T10), không đổi mục 1–5:
   dòng và `customer` của cache chi tiết.
 - Lý do: một trường thêm, không đổi kiểu cũ (`OrderListItem` mở rộng `Order`), nên Customer
   không phải sửa gì; Admin chèn dòng mới bằng đúng payload, không cần request thêm.
+
+## D-109 – Admin shell trên mobile: lớp phủ bằng CSS, không ghi đè tuỳ chọn đã lưu
+- Bối cảnh: ở 375 px, Sider của `AdminShell` (T07) mở sẵn 200 px, không tự thu gọn, nội dung còn
+  127 px; Header chồng chữ.
+- Lựa chọn: bố cục theo breakpoint nằm trong `AdminShell.module.css` (`@media (max-width:
+  767.98px)`, `md` của AntD), không dùng `Grid.useBreakpoint` hay `breakpoint`/`onBreakpoint` của
+  Sider. Dưới `md`: Sider `position: fixed` (z-index trên Content, có lớp nền bấm để đóng), đóng
+  thì `display: none`; nút mở ở Header chỉ hiện dưới `md`; chọn mục menu hoặc bấm nền thì đóng.
+  Header/Content dùng biến `--shell-gutter` (12 px mobile, 24 px desktop). Huy hiệu kết nối còn
+  chấm màu (chữ chỉ ẩn thị giác, vẫn được trình đọc màn hình đọc), nút tài khoản còn icon (giữ
+  `aria-label`), làm bằng CSS phía layout nên không sửa `ConnectionBadge`/`AccountMenu`.
+- Mở/đóng ở mobile là state cục bộ `mobileOpen`, không dispatch `siderCollapsedChanged`, nên
+  không ghi vào `ui.siderCollapsed`/localStorage. Khi mở, Sider luôn hiện đủ chữ (`collapsed`
+  = false); khi đóng, `collapsed` vẫn là tuỳ chọn đã lưu, nên từ `md` trở lên hành vi như T07.
+  Đang mở mà màn hình rộng ra ≥ `md` thì một listener `matchMedia` đóng lớp phủ.
+- Lý do: HTML và lần paint đầu đã đúng bố cục, không nháy (JS không quyết định bố cục ban đầu).
+  `collapsedWidth={0}` của chỉ thị được thực hiện bằng CSS (đóng = không chiếm chỗ, link không
+  nhận focus): một prop không đổi theo media query được nếu không đọc breakpoint bằng JS.
+- Giới hạn: jsdom không tính layout/media query nên test kiểm hợp đồng CSS qua CSSOM (fixed,
+  z-index, ẩn/hiện, gutter) cộng hành vi state; bố cục thật được thử trong trình duyệt ở 375 và
+  1440 px. Bảng Orders chưa có `scroll.x` nên ở 375 px vẫn tràn ngang (việc riêng của Orders).

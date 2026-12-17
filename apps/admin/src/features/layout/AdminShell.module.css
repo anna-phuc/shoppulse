@@ -1,0 +1,87 @@
+/*
+ * Khung Admin trên mobile (D-109). Bố cục theo breakpoint nằm ở media query, không ở
+ * Grid.useBreakpoint: HTML và lần paint đầu đã đúng bố cục, không nháy khi JS chạy.
+ * 768 px là `md` của AntD (token screenMD); media query không đọc được token nên ghi số.
+ * Selector `aside.sider`, `span.badge`… thêm tên thẻ để thắng style CSS-in-JS của AntD bất kể thứ
+ * tự chèn <style>.
+ */
+
+.shell {
+  /* Khoảng đệm ngang của Header và Content (inline style đọc biến này). */
+  --shell-gutter: 24px;
+}
+
+/* Nút mở menu và lớp nền chỉ có ở mobile. Thêm tên thẻ: `.ant-btn { display: inline-flex }` của
+   AntD cùng độ ưu tiên với một class và được chèn sau, sẽ thắng `.menuButton` trần. */
+button.menuButton,
+div.backdrop {
+  display: none;
+}
+
+@media (max-width: 767.98px) {
+  .shell {
+    --shell-gutter: 12px;
+  }
+
+  button.menuButton {
+    display: inline-flex;
+    margin-inline-end: auto;
+  }
+
+  /*
+   * Sider là lớp phủ: `position: fixed` đưa nó ra khỏi luồng flex, nên nội dung luôn giữ đủ bề
+   * rộng. Đóng = không hiển thị (tương đương collapsedWidth 0, và link trong menu không nhận focus).
+   */
+  aside.sider {
+    position: fixed;
+    inset-block: 0;
+    inset-inline-start: 0;
+    z-index: 101;
+    display: none;
+    overflow-y: auto;
+    padding-bottom: 0;
+  }
+
+  aside.siderOpen {
+    display: block;
+  }
+
+  /* Nút thu gọn của T07 ghi tuỳ chọn đã lưu; ở mobile đóng Sider bằng lớp nền hoặc chọn mục. */
+  aside.sider :global(.ant-layout-sider-trigger) {
+    display: none;
+  }
+
+  div.backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    background: var(--ant-color-bg-mask, rgba(0, 0, 0, 0.45));
+  }
+
+  /*
+   * Huy hiệu kết nối chỉ còn chấm màu (màu theo trạng thái như Tag). Chữ chỉ ẩn về mặt thị giác (font-size 0), vẫn nằm trong cây
+   * trợ năng, nên trình đọc màn hình vẫn đọc trạng thái. Nút "Thử lại" giữ nguyên.
+   */
+  span.badge :global(.ant-tag) {
+    box-sizing: border-box;
+    width: 10px;
+    height: 10px;
+    min-width: 10px;
+    padding: 0;
+    margin: 0;
+    overflow: hidden;
+    font-size: 0;
+    line-height: 0;
+    vertical-align: middle;
+    border-radius: 50%;
+    /* Tô kín bằng màu chữ của trạng thái. Không dùng background: luật màu của AntD
+       (.ant-tag.ant-tag-success:not(…).ant-tag-filled) mạnh hơn, còn box-shadow thì AntD không đặt. */
+    box-shadow: inset 0 0 0 5px currentcolor;
+  }
+
+  /* Menu tài khoản chỉ còn icon; nút vẫn có aria-label "Tài khoản", email hiện trong dropdown. */
+  span.account :global(.ant-btn > span:not(.ant-btn-icon)) {
+    display: none;
+  }
+}

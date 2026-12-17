@@ -1,14 +1,17 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
-import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { UI_PREFS_KEY } from '@/features/ui/uiPersistence';
+import { UI_PREFS_KEY, writeUiPrefs } from '@/features/ui/uiPersistence';
 import { api, server } from '@/test/msw';
 import { setLocation } from '@/test/navigation';
 import { authenticated, renderWithStore } from '@/test/render';
 
 import { AdminShell } from './AdminShell';
+import styles from './AdminShell.module.css';
 import { activeNavHref } from './navItems';
 
 describe('activeNavHref', () => {
@@ -76,5 +79,285 @@ describe('AdminShell', () => {
       expect(store.getState().auth.status).toBe('anonymous');
     });
     expect(logoutCalls).toBe(1);
+  });
+});
+
+/**
+ * `matchMedia` giả theo bề rộng viewport, chỉ trong file này (test/setup.ts luôn trả `false`).
+ * Hiểu `(min-width: Npx)` / `(max-width: Npx)`; `resizeTo` phát `change` cho query đổi kết quả.
+ */
+class FakeMediaQueryList extends EventTarget implements MediaQueryList {
+  onchange: ((this: MediaQueryList, ev: MediaQueryListEvent) => void) | null = null;
+  readonly media: string;
+  matches: boolean;
+
+  constructor(media: string, width: number) {
+    super();
+    this.media = media;
+    this.matches = evaluateQuery(media, width);
+  }
+
+  update(width: number): void {
+    const next = evaluateQuery(this.media, width);
+    if (next === this.matches) return;
+    this.matches = next;
+    this.dispatchEvent(Object.assign(new Event('change'), { matches: next, media: this.media }));
+  }
+
+  addListener(listener: ((this: MediaQueryList, ev: MediaQueryListEvent) => void) | null): void {
+    if (listener) this.addEventListener('change', listener as EventListener);
+  }
+
+  removeListener(listener: ((this: MediaQueryList, ev: MediaQueryListEvent) => void) | null): void {
+    if (listener) this.removeEventListener('change', listener as EventListener);
+  }
+}
+
+function evaluateQuery(media: string, width: number): boolean {
+  const conditions = [...media.matchAll(/\((min|max)-width:\s*([\d.]+)px\)/g)];
+  return (
+    conditions.length > 0 &&
+    conditions.every(([, kind, value]) =>
+      kind === 'min' ? width >= Number(value) : width <= Number(value),
+    )
+  );
+}
+
+const originalMatchMedia = window.matchMedia.bind(window);
+let viewport: { width: number; lists: FakeMediaQueryList[] } = { width: 1440, lists: [] };
+
+function mockViewport(width: number): void {
+  viewport = { width, lists: [] };
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    value: (query: string): MediaQueryList => {
+      const list = new FakeMediaQueryList(query, viewport.width);
+      viewport.lists.push(list);
+      return list;
+    },
+  });
+}
+
+afterEach(() => {
+  Object.defineProperty(window, 'matchMedia', { writable: true, value: originalMatchMedia });
+});
+
+function resizeTo(width: number): void {
+  act(() => {
+    viewport.width = width;
+    for (const list of viewport.lists) list.update(width);
+  });
+}
+
+const siderOf = (container: HTMLElement) => {
+  const aside = container.querySelector('aside');
+  expect(aside).not.toBeNull();
+  return aside as HTMLElement;
+};
+const menuButton = () => screen.getByRole('button', { name: 'Mở menu điều hướng' });
+const moduleClass = (name: string): string => {
+  const value = styles[name];
+  if (!value) throw new Error(`AdminShell.module.css không có class ${name}`);
+  return value;
+};
+const isMobileOpen = (container: HTMLElement) =>
+  siderOf(container).classList.contains(moduleClass('siderOpen'));
+
+describe('AdminShell dưới md (375 px)', () => {
+  beforeEach(() => {
+    mockViewport(375);
+  });
+
+  it('Sider mặc định đóng; nút ở Header mở lớp phủ; chọn mục menu hoặc bấm nền thì đóng', async () => {
+    setLocation('/admin');
+    const { container } = renderWithStore(<AdminShell>x</AdminShell>, { auth: authenticated() });
+    const user = userEvent.setup();
+
+    expect(isMobileOpen(container)).toBe(false);
+    expect(menuButton().getAttribute('aria-expanded')).toBe('false');
+    expect(menuButton().getAttribute('aria-controls')).toBe(siderOf(container).id);
+    expect(screen.queryByTestId('sider-backdrop')).toBeNull();
+
+    await user.click(menuButton());
+    expect(isMobileOpen(container)).toBe(true);
+    expect(menuButton().getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByTestId('sider-backdrop')).toBeTruthy();
+
+    // Chọn mục đang mở (không điều hướng) vẫn đóng lớp phủ.
+    await user.click(within(screen.getByRole('menu')).getByText('Tổng quan'));
+    expect(isMobileOpen(container)).toBe(false);
+    expect(menuButton().getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByTestId('sider-backdrop')).toBeNull();
+
+    await user.click(menuButton());
+    await user.click(screen.getByTestId('sider-backdrop'));
+    expect(isMobileOpen(container)).toBe(false);
+    expect(screen.queryByTestId('sider-backdrop')).toBeNull();
+  });
+
+  it('tuỳ chọn đã lưu là "thu gọn": Sider mở ở mobile vẫn hiện đủ chữ', async () => {
+    const { container } = renderWithStore(<AdminShell>x</AdminShell>, {
+      auth: authenticated(),
+      ui: { siderCollapsed: true },
+    });
+
+    await userEvent.setup().click(menuButton());
+
+    expect(siderOf(container).classList.contains('ant-layout-sider-collapsed')).toBe(false);
+    expect(within(siderOf(container)).getByText('ShopPulse')).toBeTruthy();
+  });
+
+  it.each([true, false])(
+    'mở rồi đóng Sider không đổi tuỳ chọn đã lưu (siderCollapsed=%s)',
+    async (stored) => {
+      writeUiPrefs(window.localStorage, { siderCollapsed: stored });
+      const before = window.localStorage.getItem(UI_PREFS_KEY);
+      const { store } = renderWithStore(<AdminShell>x</AdminShell>, {
+        auth: authenticated(),
+        ui: { siderCollapsed: stored },
+      });
+      const user = userEvent.setup();
+      // Kiểm sau từng bước: ghi rồi ghi lại đúng giá trị cũ khi đóng cũng là ghi đè.
+      const expectUnchanged = () => {
+        expect(window.localStorage.getItem(UI_PREFS_KEY)).toBe(before);
+        expect(store.getState().ui.siderCollapsed).toBe(stored);
+      };
+
+      await user.click(menuButton());
+      expectUnchanged();
+      await user.click(within(screen.getByRole('menu')).getByText('Tổng quan'));
+      expectUnchanged();
+      await user.click(menuButton());
+      expectUnchanged();
+      await user.click(screen.getByTestId('sider-backdrop'));
+      expectUnchanged();
+    },
+  );
+
+  it('chưa có tuỳ chọn đã lưu: mở/đóng ở mobile không tạo bản ghi localStorage', async () => {
+    renderWithStore(<AdminShell>x</AdminShell>, { auth: authenticated() });
+    const user = userEvent.setup();
+
+    await user.click(menuButton());
+    await user.click(screen.getByTestId('sider-backdrop'));
+
+    expect(window.localStorage.getItem(UI_PREFS_KEY)).toBeNull();
+  });
+
+  it('đang mở lớp phủ mà màn hình rộng ra ≥ md: đóng, Sider về đúng tuỳ chọn đã lưu', async () => {
+    const { container } = renderWithStore(<AdminShell>x</AdminShell>, {
+      auth: authenticated(),
+      ui: { siderCollapsed: true },
+    });
+    await userEvent.setup().click(menuButton());
+    expect(siderOf(container).classList.contains('ant-layout-sider-collapsed')).toBe(false);
+
+    resizeTo(1024);
+
+    expect(isMobileOpen(container)).toBe(false);
+    expect(siderOf(container).classList.contains('ant-layout-sider-collapsed')).toBe(true);
+    expect(screen.queryByTestId('sider-backdrop')).toBeNull();
+  });
+});
+
+describe('AdminShell từ md (1440 px): hành vi thu gọn như T07', () => {
+  beforeEach(() => {
+    mockViewport(1440);
+  });
+
+  it('nút thu gọn của Sider đổi 200 ↔ 80 px và ghi tuỳ chọn đã lưu', async () => {
+    const { store, container } = renderWithStore(<AdminShell>x</AdminShell>, {
+      auth: authenticated(),
+    });
+    const trigger = container.querySelector('.ant-layout-sider-trigger');
+    expect(trigger).not.toBeNull();
+    const user = userEvent.setup();
+
+    expect(siderOf(container).style.width).toBe('200px');
+    await user.click(trigger as HTMLElement);
+    expect(store.getState().ui.siderCollapsed).toBe(true);
+    expect(siderOf(container).style.width).toBe('80px');
+    expect(window.localStorage.getItem(UI_PREFS_KEY)).toBe('{"siderCollapsed":true}');
+
+    await user.click(trigger as HTMLElement);
+    expect(siderOf(container).style.width).toBe('200px');
+    expect(window.localStorage.getItem(UI_PREFS_KEY)).toBe('{"siderCollapsed":false}');
+    expect(isMobileOpen(container)).toBe(false);
+  });
+
+  it('tuỳ chọn đã lưu "thu gọn" được giữ: Sider 80 px, logo "SP"', () => {
+    const { container } = renderWithStore(<AdminShell>x</AdminShell>, {
+      auth: authenticated(),
+      ui: { siderCollapsed: true },
+    });
+    expect(siderOf(container).style.width).toBe('80px');
+    expect(within(siderOf(container)).getByText('SP')).toBeTruthy();
+  });
+});
+
+/**
+ * jsdom không tính layout hay media query, nên phần "Sider phủ lên, không ép nội dung" được kiểm ở
+ * mức hợp đồng CSS: đọc AdminShell.module.css bằng CSSOM của jsdom và xem các luật trong
+ * `@media (max-width: 767.98px)`. Bố cục thật được thử ở 375/1440 px trong trình duyệt (PR).
+ */
+describe('AdminShell.module.css', () => {
+  // `URL` trong jsdom không phải của Node, nên đổi đường dẫn bằng chuỗi.
+  const cssPath = fileURLToPath(import.meta.url).replace(
+    /AdminShell\.test\.tsx$/,
+    'AdminShell.module.css',
+  );
+  const loadSheet = () => {
+    const style = document.createElement('style');
+    style.textContent = readFileSync(cssPath, 'utf8');
+    document.head.append(style);
+    const parsed = style.sheet;
+    style.remove();
+    expect(parsed).not.toBeNull();
+    return parsed as CSSStyleSheet;
+  };
+  const rulesIn = (rules: CSSRuleList, selector: string) =>
+    [...rules].filter(
+      (rule): rule is CSSStyleRule =>
+        rule instanceof CSSStyleRule && rule.selectorText === selector,
+    );
+  const mobileRules = (sheet: CSSStyleSheet) => {
+    const media = [...sheet.cssRules].find(
+      (rule): rule is CSSMediaRule =>
+        rule instanceof CSSMediaRule && rule.media.mediaText === '(max-width: 767.98px)',
+    );
+    expect(media).toBeDefined();
+    return (media as CSSMediaRule).cssRules;
+  };
+
+  it('dưới md: Sider ra khỏi luồng (fixed) trên nội dung, đóng thì ẩn, nền nằm dưới Sider', () => {
+    const rules = mobileRules(loadSheet());
+    const [sider] = rulesIn(rules, 'aside.sider');
+    const [open] = rulesIn(rules, 'aside.siderOpen');
+    const [backdrop] = rulesIn(rules, 'div.backdrop');
+    expect(sider?.style.position).toBe('fixed');
+    expect(sider?.style.display).toBe('none');
+    expect(open?.style.display).toBe('block');
+    expect(backdrop?.style.position).toBe('fixed');
+    expect(Number(sider?.style.zIndex)).toBeGreaterThan(Number(backdrop?.style.zIndex));
+    expect(Number(backdrop?.style.zIndex)).toBeGreaterThan(0);
+  });
+
+  it('từ md: nút mở menu và lớp nền bị ẩn', () => {
+    const [hidden] = rulesIn(loadSheet().cssRules, 'button.menuButton, div.backdrop');
+    expect(hidden?.style.display).toBe('none');
+  });
+
+  it('đệm ngang 12 px ở mobile, 24 px từ md', () => {
+    const sheet = loadSheet();
+    const [desktop] = rulesIn(sheet.cssRules, '.shell');
+    const [narrow] = rulesIn(mobileRules(sheet), '.shell');
+    expect(desktop?.style.getPropertyValue('--shell-gutter').trim()).toBe('24px');
+    expect(narrow?.style.getPropertyValue('--shell-gutter').trim()).toBe('12px');
+  });
+
+  it('Sider mang class `sider` của module (luật mobile ở trên áp vào nó)', () => {
+    mockViewport(375);
+    const { container } = renderWithStore(<AdminShell>x</AdminShell>, { auth: authenticated() });
+    expect(siderOf(container).classList.contains(moduleClass('sider'))).toBe(true);
   });
 });
