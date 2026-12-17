@@ -31,6 +31,8 @@ describe('vòng đời kết nối', () => {
 
     expect(client.attempt).toBe(0);
     const afterDrop = statuses.slice(2);
+    // Báo `reconnecting` ngay khi rớt, trước cả lần thử lại đầu tiên (attempt 0).
+    expect(afterDrop[0]).toEqual(['reconnecting', 0]);
     expect(afterDrop.at(-1)).toEqual(['connected', 0]);
     const whileDown = afterDrop.slice(0, -1);
     expect(whileDown.every(([status]) => status === 'reconnecting')).toBe(true);
@@ -171,6 +173,31 @@ describe('listener của onStatusChange', () => {
     await waitForStatus(client, 'connected');
     expect(reconnectRequested).toBe(true);
     expect(server.handshakes).toHaveLength(2);
+  });
+
+  it('N24. listener A gọi connect() khi thấy idle → listener B nhận đúng thứ tự idle → connecting → connected', async () => {
+    const server = await startServer({ tokens: ['token-1'] });
+    const { client } = createTestClient(server);
+    client.connect();
+    await waitForStatus(client, 'connected');
+    let reconnectRequested = false;
+    client.onStatusChange((status) => {
+      if (status === 'idle' && !reconnectRequested) {
+        reconnectRequested = true;
+        client.connect();
+      }
+    });
+    const seenByB = recordStatuses(client);
+
+    client.disconnect();
+
+    await server.waitForConnections(2);
+    await waitForStatus(client, 'connected');
+    expect(seenByB).toEqual([
+      ['idle', 0],
+      ['connecting', 0],
+      ['connected', 0],
+    ]);
   });
 
   it('R15. listener gọi disconnect() khi thấy connecting → idle, server không nhận handshake nào', async () => {

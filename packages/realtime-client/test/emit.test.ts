@@ -125,4 +125,11 @@ describe('tin trong sendBuffer khi ping quá hạn (D-050)', () => {
       expect(onAuthFailed).toHaveBeenCalledTimes(1);
     });
   });
+
+  it('N20. → disconnect() → connect() bằng token khác → server không nhận tin cũ', async () => {
+    await expectBufferedMessageDroppedAfterStop(({ client }) => {
+      // Dừng ngay, trước tick mà engine đóng vì ping timeout: tin vẫn nằm trong buffer.
+      client.disconnect();
+    });
+  });
 });

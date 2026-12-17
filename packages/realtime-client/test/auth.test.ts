@@ -117,6 +117,24 @@ describe('connect_error UNAUTHORIZED', () => {
     expect(onAuthFailed).toHaveBeenCalledTimes(1);
     expect(server.handshakes).toHaveLength(1);
   });
+
+  it('M23. app gọi disconnect() ngay trong onAuthFailed (đăng xuất) → kết thúc idle, không kết nối lại', async () => {
+    const server = await startServer({ tokens: [] });
+    const { client, refreshToken, onAuthFailed } = createTestClient(server);
+    refreshToken.mockResolvedValue(false);
+    onAuthFailed.mockImplementation(() => {
+      client.disconnect();
+    });
+
+    client.connect();
+    await waitForStatus(client, 'idle');
+    // Khoảng lặng: không được có status nào (ví dụ offline) báo muộn sau idle, hay handshake lại.
+    await sleepReal(QUIET_WINDOW_MS);
+
+    expect(onAuthFailed).toHaveBeenCalledTimes(1);
+    expect(client.status).toBe('idle');
+    expect(server.handshakes).toHaveLength(1);
+  });
 });
 
 describe('server ngắt với lý do "io server disconnect" (token hết hạn, D-030)', () => {
@@ -210,6 +228,37 @@ describe('server ngắt với lý do "io server disconnect" (token hết hạn, 
     expect(client.status).toBe('idle');
     expect(refreshToken).toHaveBeenCalledTimes(1);
     expect(onAuthFailed).not.toHaveBeenCalled();
+  });
+
+  it('M01. connect() trong lúc refresh (sau io server disconnect) đang chờ → không có handshake thừa; handshake sau refresh mang token mới', async () => {
+    const server = await startServer({ tokens: ['token-1', 'token-2'] });
+    const { client, refreshToken, setToken } = createTestClient(server);
+    const refreshCalled = deferred<undefined>();
+    const refreshResult = deferred<boolean>();
+    refreshToken.mockImplementation(() => {
+      refreshCalled.resolve(undefined);
+      return refreshResult.promise;
+    });
+    client.connect();
+    await waitForStatus(client, 'connected');
+
+    server.revoke('token-1');
+    server.kickAll();
+    await refreshCalled.promise;
+    // Khác R12: status lúc này là `reconnecting` (không phải `connecting`) và socket đã bị huỷ.
+    expect(client.status).toBe('reconnecting');
+    client.connect();
+    // Khoảng lặng: handshake thừa bằng token cũ (nếu có) phải xuất hiện trong khoảng này.
+    await sleepReal(QUIET_WINDOW_MS);
+    expect(server.handshakes).toHaveLength(1);
+
+    setToken('token-2');
+    refreshResult.resolve(true);
+
+    expect(await server.waitForHandshake(2)).toEqual({ token: 'token-2', accepted: true });
+    await waitForStatus(client, 'connected');
+    expect(server.handshakes).toHaveLength(2);
+    expect(refreshToken).toHaveBeenCalledTimes(1);
   });
 
   /*
@@ -373,6 +422,42 @@ describe('chính sách refresh (D-051)', () => {
     await waitForStatus(client, 'connected');
     expect(refreshToken).toHaveBeenCalledTimes(2);
     expect(onAuthFailed).not.toHaveBeenCalled();
+  });
+
+  it('N05/N06/N27. server ngắt ngay sau mỗi kết nối, refresh chờ lâu hơn stableConnectionMs → refreshToken đúng 1 lần, onAuthFailed, offline', async () => {
+    const STABLE_MS = 30;
+    const server = await startServer({ tokens: ['token-1', 'token-2', 'token-3'] });
+    server.setKickOnConnect(true);
+    const { client, refreshToken, onAuthFailed, setToken } = createTestClient(server, {
+      overrides: { stableConnectionMs: STABLE_MS },
+    });
+    const refreshCalled = deferred<undefined>();
+    const refreshResult = deferred<boolean>();
+    refreshToken.mockImplementationOnce(() => {
+      refreshCalled.resolve(undefined);
+      return refreshResult.promise;
+    });
+    // Lượt refresh thứ hai (nếu có, tức là sai) cũng thành công, để client tiếp tục vòng lặp.
+    refreshToken.mockImplementation(refreshInto(['token-3'], setToken));
+
+    client.connect();
+    await refreshCalled.promise;
+    // Thời gian cố định là kịch bản: refresh chờ lâu hơn stableConnectionMs. Kết nối đã mất từ lúc
+    // server ngắt, nên hẹn giờ "ổn định" phải đã bị huỷ (D-051 mục 4) và không được đặt bộ đếm về 0.
+    await sleepReal(STABLE_MS * 3);
+    setToken('token-2');
+    refreshResult.resolve(true);
+
+    await waitForStatus(client, 'offline');
+    // Khoảng lặng: không được refresh hay handshake thêm sau khi đã offline.
+    await sleepReal(QUIET_WINDOW_MS);
+    expect(refreshToken).toHaveBeenCalledTimes(1);
+    expect(onAuthFailed).toHaveBeenCalledTimes(1);
+    expect(client.status).toBe('offline');
+    expect(server.handshakes).toEqual([
+      { token: 'token-1', accepted: true },
+      { token: 'token-2', accepted: true },
+    ]);
   });
 
   /*
