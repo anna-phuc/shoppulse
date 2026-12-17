@@ -357,6 +357,9 @@ describe('O2b. online tới khi refresh còn chờ (lỗi thật #1)', () => {
     expect(test.client.status).toBe('offline');
     const release = server.holdHandshakes();
     browser.goOnline();
+    // D-052 vòng 2: mạng đã có, client tự đi tiếp khi refresh xong → báo `connecting` (không
+    // `reconnecting`, không giữ `offline`).
+    expect(test.client.status).toBe('connecting');
     // Khoảng lặng: refresh còn chờ thì `online` không được mở handshake (token hiện có là token cũ).
     // Nếu client có mở, handshake đó tới server trong khoảng này và câu trả lời bị giữ.
     await sleepReal(QUIET_WINDOW_MS);
@@ -472,6 +475,45 @@ describe('O2b. online tới khi refresh còn chờ (lỗi thật #1)', () => {
     expect(test.client.status).toBe('offline');
     expect(statuses.at(-1)).toEqual(['offline', 0]);
     expect(server.handshakes).toEqual([{ token: 'token-1', accepted: true }]);
+
+    server.emitToAll('order:updated', order(B + 2, 3));
+    // Khoảng lặng: chứng minh handler KHÔNG nhận tin nào sau khi phiên đã hết.
+    await sleepReal(QUIET_WINDOW_MS);
+    expect(test.probe.calls).toEqual([test.e1]);
+  });
+
+  /**
+   * Ca còn handshake mở lúc failAuth() dù đã có guard của `online`: connect() công khai lúc refresh
+   * còn chờ mà status là `offline` (trình duyệt offline) không bị chặn, nên mở handshake bằng token
+   * hiện có. Refresh trả `false` trước khi server trả lời handshake đó → failAuth() phải ngắt hẳn
+   * socket; câu trả lời "nhận" tới sau không được làm client sống lại dưới phiên đã hết.
+   */
+  it('O2b-f3. connect() lúc refresh chờ (status offline) mở handshake; refresh trả false trước khi server trả lời → onAuthFailed 1 lần; handshake được nhận sau đó không làm client connected', async () => {
+    const browser = installFakeBrowser();
+    const server = await startServer({ tokens: ['token-1'] });
+    const test = await connectedWithFirstEvent(server);
+    const pending = deferred<boolean | 'unavailable'>();
+    const refreshCalls = trackRefresh(test, () => pending.promise);
+    // Server ngắt (token-1 vẫn hợp lệ) → refresh treo.
+    server.kickAll();
+    await refreshCalls.nthCall(1);
+    browser.goOffline();
+    expect(test.client.status).toBe('offline');
+
+    const release = server.holdHandshakes();
+    test.client.connect();
+    expect(await server.waitForHandshake(2)).toEqual({ token: 'token-1', accepted: true });
+    const statuses = recordStatuses(test.client);
+
+    pending.resolve(false);
+    await drainMicrotasks();
+    expect(test.onAuthFailed).toHaveBeenCalledTimes(1);
+    release();
+    // Khoảng lặng: chứng minh câu trả lời "nhận" tới muộn không làm client kết nối lại.
+    await sleepReal(QUIET_WINDOW_MS);
+    expect(test.client.status).toBe('offline');
+    expect(statuses.at(-1)).toEqual(['offline', 0]);
+    expect(test.onAuthFailed).toHaveBeenCalledTimes(1);
 
     server.emitToAll('order:updated', order(B + 2, 3));
     // Khoảng lặng: chứng minh handler KHÔNG nhận tin nào sau khi phiên đã hết.
