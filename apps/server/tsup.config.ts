@@ -1,7 +1,8 @@
 import { defineConfig } from 'tsup';
 
 export default defineConfig({
-  entry: ['src/index.ts'],
+  // `seed-if-empty`: bước khởi động production (D-115), chạy trước `index`.
+  entry: { index: 'src/index.ts', 'seed-if-empty': 'scripts/seed-if-empty.ts' },
   format: ['esm'],
   platform: 'node',
   target: 'node26',
