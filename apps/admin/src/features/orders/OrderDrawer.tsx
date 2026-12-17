@@ -8,12 +8,12 @@ import Link from 'next/link';
 
 import { formatVnd } from '@/shared/formatVnd';
 import { formatDateTime } from '@/shared/RelativeTime';
-import { StatusTag } from '@/shared/StatusTag';
 
 import { readApiError } from './apiError';
 import { OrderActions } from './OrderActions';
 import { useGetOrderQuery } from './ordersApi';
 import { OrderStatusSteps } from './OrderStatusSteps';
+import { OrderStatusTag } from './OrderStatusTag';
 
 type ItemRow = OrderItem & { key: string };
 
@@ -52,7 +52,11 @@ export function OrderDrawer({ orderId, onClose }: { orderId: string | null; onCl
           column={1}
           size="small"
           items={[
-            { key: 'status', label: 'Trạng thái', children: <StatusTag status={order.status} /> },
+            {
+              key: 'status',
+              label: 'Trạng thái',
+              children: <OrderStatusTag status={order.status} saving={order.saving} />,
+            },
             { key: 'createdAt', label: 'Đặt lúc', children: formatDateTime(order.createdAt) },
             { key: 'name', label: 'Khách hàng', children: order.customer.name },
             { key: 'email', label: 'Email', children: order.customer.email },
