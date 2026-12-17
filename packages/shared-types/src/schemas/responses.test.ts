@@ -14,6 +14,11 @@ describe('apiErrorBodySchema', () => {
     expect(apiErrorBodySchema.parse(withDetails)).toEqual(withDetails);
   });
 
+  it('nhận mã UNAVAILABLE (D-050)', () => {
+    const body = { error: { code: 'UNAVAILABLE', message: 'NOT_CONNECTED' } };
+    expect(apiErrorBodySchema.parse(body)).toEqual(body);
+  });
+
   it.each([
     ['code lạ', { error: { code: 'TEAPOT', message: 'x' } }],
     ['thiếu message', { error: { code: 'INTERNAL' } }],

@@ -625,6 +625,61 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
   server trong `Alert`; bỏ lời gọi `/auth/logout` sau login sai vai trò. Phân loại `RefreshOutcome`
   (D-045) và mutex (D-104) không đổi.
 
+## D-050 – Lỗi đường truyền của `emitWithAck` dùng mã `UNAVAILABLE` (T09)
+- Bối cảnh: T09 ban đầu ghi hết giờ ack là `INTERNAL`/`ACK_TIMEOUT` và chưa nói lỗi khi gọi lúc
+  chưa kết nối có dạng gì. `INTERNAL` là mã server dùng cho lỗi của chính nó; dùng chung thì UI
+  không phân biệt được "server hỏng" với "mạng chưa thông, thử lại được".
+- Lựa chọn: thêm `'UNAVAILABLE'` vào cuối `ERROR_CODES` (chỉ thêm, không đổi mã cũ). Server không
+  trả mã này; chỉ realtime-client tạo ra:
+  - gọi khi không ở trạng thái `connected` → `{ ok: false, error: { code: 'UNAVAILABLE', message: 'NOT_CONNECTED' } }`,
+    trả ngay, không xếp hàng trong buffer của Socket.IO;
+  - hết `ackTimeoutMs` → `{ ok: false, error: { code: 'UNAVAILABLE', message: 'ACK_TIMEOUT' } }`.
+  Cả hai đều resolve, không reject, để caller xử lý mọi kết quả qua một nhánh `ok`.
+- `onStatusChange` chỉ gọi khi status hoặc attempt đổi, không gọi ngay lúc đăng ký; nơi dùng đọc
+  trạng thái ban đầu qua getter `status`.
+- Hệ quả: `apiErrorBodySchema` nhận thêm `UNAVAILABLE`; không có `switch` vét cạn nào trên
+  `ErrorCode` ở app nên không phải sửa chỗ khác. Hết giờ ack không có nghĩa server chưa xử lý
+  (ack có thể chỉ bị chậm): caller gửi lại phải idempotent (chat dùng `clientId`).
+- Bổ sung sau review T09 (vòng 2):
+  - `emit()` (sự kiện không ack) khi không ở trạng thái `connected` thì **bỏ tin**, không xếp
+    hàng trong buffer của Socket.IO: sau khi kết nối lại server không nhận tin cũ, kể cả khi
+    kết nối lại bằng token khác (người dùng khác).
+  - `ACK_TIMEOUT` nghĩa là **không nhận được ack**: hết `ackTimeoutMs`, hoặc mất kết nối giữa
+    chừng (resolve ngay khi socket ngắt, không chờ hết giờ). Kết quả phía server chưa biết.
+  - Giới hạn đã biết, áp dụng cho cả `emit()` lẫn `emitWithAck`: khi ping quá hạn mà socket
+    chưa kịp báo ngắt (ví dụ máy vừa thức dậy), `socket.connected` vẫn `true` nên client không
+    bỏ tin, nhưng Socket.IO 4.8.4 thấy ping đã quá hạn và đưa tin vào `sendBuffer` thay vì gửi.
+    `emit()` không biết tin có tới server hay không; `emitWithAck` có thể nằm chờ tới hết
+    `ackTimeoutMs` mới trả `ACK_TIMEOUT`.
+  - `disconnect()` xoá `sendBuffer`: tin đang chờ trong buffer (trường hợp trên) không bị gửi bù
+    dưới phiên sau, kể cả khi `connect()` sau đó dùng token của người dùng khác (X5). Lời gọi
+    `emitWithAck` có tin bị xoá vẫn resolve `ACK_TIMEOUT` khi hết giờ.
+  - Lỗi handshake không phải `UNAUTHORIZED` (server từ chối vì lý do khác) → status `offline`,
+    client không tự thử lại; app gọi `connect()` để thử lại.
+- Bổ sung sau review T09 (vòng 3):
+  - **Mọi đường dừng đều xoá `sendBuffer`**: cả `disconnect()` lẫn lúc refresh thất bại
+    (`onAuthFailed()`, `offline`). Sau `onAuthFailed` app thường đăng xuất rồi đăng nhập người
+    dùng khác và gọi `connect()`; tin nằm trong buffer lúc ping quá hạn (giới hạn ở trên) không
+    được gửi bù dưới token mới (R17, N20). Xoá **trước** khi báo status và gọi `onAuthFailed()`,
+    vì app có thể gọi `connect()` ngay trong các callback đó.
+  - `disconnect()` ngắt socket trước rồi mới xoá `sendBuffer`; `emitWithAck` có tin còn nằm trong
+    buffer lúc ngắt sẽ trả `ACK_TIMEOUT` khi hết giờ chờ, không trả ngay.
+
+## D-051 – Chính sách refresh của realtime-client
+
+1. Một promise refresh dùng chung: mọi yêu cầu refresh trong lúc đang chờ đều dùng lại promise đó.
+2. Bộ đếm lỗi auth liên tiếp: cộng 1 mỗi lần bắt đầu một lượt refresh mới. Chạm 2 → `onAuthFailed()`, `offline`, không refresh nữa.
+3. Đặt bộ đếm về 0 khi:
+   * kết nối giữ ổn định ít nhất `stableConnectionMs` (mặc định 5.000 ms, cấu hình được để test);
+   * gặp `connect_error` không phải `UNAUTHORIZED` (lỗi mạng chứng tỏ lần trước không phải lỗi auth);
+   * người dùng gọi `connect()` khi đang `idle` hoặc `offline`.
+4. Huỷ hẹn giờ "ổn định" khi mất kết nối.
+5. Lời từ chối không thuộc lượt mới thì không được cộng bộ đếm:
+   * (a) đến trong lúc đang có lượt refresh chờ → dùng chung promise đó;
+   * (b) của handshake đã đọc token trước lần refresh thành công gần nhất → không refresh thêm, chỉ kết nối lại bằng token hiện tại.
+
+Hệ quả: token hết hạn mỗi 15 phút vẫn refresh bình thường; server ngắt ngay sau khi nhận kết nối thì lần thứ hai dừng lại (không còn bão refresh); rớt mạng xen giữa không làm logout oan.
+
 ## D-101 – Service dùng chung cho REST và Socket.IO, publisher được inject
 - Bối cảnh: đổi trạng thái đơn và gửi chat có thể đến từ REST, Socket.IO hoặc simulator.
 - Lựa chọn: logic nghiệp vụ nằm trong service (`orders.service`, `chat.service`) nhận `prisma`
