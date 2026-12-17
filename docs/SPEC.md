@@ -144,7 +144,7 @@ REST dùng cho lần tải đầu và các truy vấn có lọc/phân trang. Web
 | --- | --- | --- | --- |
 | POST | `/auth/login` | Tất cả | Trả về JWT (access token 15 phút) + refresh token |
 | POST | `/auth/refresh` | Tất cả | Cấp access token mới |
-| GET | `/orders` | admin | Query: `page`, `pageSize`, `status`, `q`, `from`, `to`, `sort` |
+| GET | `/orders` | admin | Query: `page`, `pageSize`, `status`, `q`, `customerId`, `from`, `to`, `sort` (các bộ lọc kết hợp bằng AND; `customerId` không tồn tại → danh sách rỗng, D-111) |
 | GET | `/orders/:id` | admin, customer (chỉ đơn của mình) | Chi tiết đơn |
 | PATCH | `/orders/:id/status` | admin | Đổi trạng thái (bản REST của `order:updateStatus`) |
 | GET | `/kpi/today` | admin | KPI hiện tại |
