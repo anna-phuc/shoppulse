@@ -430,3 +430,34 @@ Mỗi bước dựa trên bước trước. Sau mỗi bước, 61 test của T09
   đối chiếu lại khi xong; chỗ nào hành vi khác README thì sửa README hoặc báo người dùng.
 - T11: `refreshToken` của Admin trả `'unavailable'` khi refresher trả `unavailable`; `enableDemoTools`
   đọc từ cờ env demo tools (đã ghi vào `docs/tasks/T11.md`).
+
+## Kết quả phiên viết code (T10)
+
+Không sửa file nào trong `test/`. 100/100 test xanh (88 runtime + 12 type), chạy lại nhiều lần không
+flaky. README đã đối chiếu và chỉnh những chỗ lệch (commit `docs(realtime-client): align README ...`).
+
+Cấu trúc trong `src/realtime-client.ts`:
+
+| Phần                                           | Ghi chú                                                                                                                                                                                                                    |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `createHandlerRegistry()`                      | Registry `on()` đủ mọi `ServerEventName` (kiểu bắt buộc đủ khoá, không thừa). Đồng thời là danh sách tên sự kiện client gắn **một** listener socket cho mỗi tên, gắn ở constructor. Không dùng `onAny`: không nhận tên lạ. |
+| `receive()` → `ingestInOrder()` → batcher      | Bỏ trùng `seq <= lastSeq`; sync chờ → `held` (không tăng `lastSeq`); còn lại `lastSeq = seq` rồi `push`. Kết quả sync gộp với `held`, `sort` ổn định theo `seq`, bỏ trùng khi đẩy.                                         |
+| `deliver()` / `dispatch()`                     | Handler `on()` từng tin rồi `onBatch()`; mỗi callback trong `try/catch` riêng → `onListenerError`. Callback gọi `disconnect()` giữa lô → dừng giao phần còn lại (so `stopGeneration`).                                     |
+| `startSync()`                                  | Gọi từ handler `connect` (khi `hasConnected`) và từ `visibilitychange`. `syncId` bỏ kết quả lỗi thời (sync mới hơn, hoặc `stop()`); `connectionGeneration` (tăng ở mọi `disconnect` của socket) phân biệt Y2 với Y4b.      |
+| `handleBrowserOffline/Online/VisibilityChange` | Arrow property (giữ tham chiếu để gỡ). Gắn trong `connect()` qua `listenToBrowser()`, gỡ trong `stop()`.                                                                                                                   |
+| `resumeOnOnline`                               | Cờ lý do `offline`: đặt khi trình duyệt offline lúc đang `connecting/connected/reconnecting`, hoặc refresh `'unavailable'`, hoặc refresh `true` lúc trình duyệt còn offline. Xoá ở `connect()`, `online`, `stop()`.        |
+
+Quyết định nhỏ (không thêm vào DECISIONS, chỉ là chi tiết của D-052):
+
+- `online` báo status `connecting` (cùng đường với `connect()` từ `offline`), không phải `reconnecting`.
+- `simulateOffline`: đọc `process.env.NODE_ENV` lúc gọi, trong `try/catch`. Không có `process` mà bundler
+  cũng không thay chuỗi → coi như production (tắt). Bản demo dùng `enableDemoTools`.
+- `'unavailable'` hoàn lại bộ đếm bằng `Math.max(0, n - 1)`: `connect()` lúc `offline` (ví dụ O2 rồi người
+  dùng bấm kết nối) có thể đã đặt bộ đếm về 0 trong lúc lượt refresh còn chờ.
+- `browserOffline` về `false` mỗi lần gắn listener (không đọc `navigator.onLine`, vốn hay báo sai).
+- Tab đang ẩn ngay lúc `connect()` (mở ở nền) → tính thời gian ẩn từ lúc đó.
+- Trình duyệt `offline` trong lúc `simulateOffline` chờ → huỷ hẹn giờ, `online` kết nối lại.
+
+Nhánh phòng thủ chưa có test riêng (phiên review có thể thấy mutant sống ở đây): dừng giao giữa lô khi
+callback gọi `disconnect()` (`deliver`, `dispatch`, `ingestInOrder`, vòng `onResyncRequired`); `hiddenAt`
+lúc gắn listener khi tab đang ẩn; `Math.max` khi hoàn lại bộ đếm; `catch` của `demoToolsAllowedByEnv`.
