@@ -578,9 +578,7 @@ export class RealtimeClient {
    */
   private sharedRefresh(): Promise<RefreshResult> {
     if (this.refreshInFlight === null) {
-      this.refreshInFlight = this.opts
-        .refreshToken()
-        .catch(() => false)
+      this.refreshInFlight = this.callRefreshToken()
         .then((refreshed) => {
           if (refreshed === true) {
             this.refreshEpoch += 1;
@@ -599,6 +597,23 @@ export class RealtimeClient {
     return this.refreshInFlight;
   }
 
+  /**
+   * Gọi `refreshToken()` của app. Lỗi của app (promise reject, hoặc ném đồng bộ) tới
+   * `onListenerError` rồi được coi như `false` (D-051: phiên hết). Ném đồng bộ mà không bắt thì lỗi
+   * đi ngược vào handler `connect_error`/`disconnect` của socket và client kẹt giữa chừng (F2c).
+   */
+  private callRefreshToken(): Promise<RefreshResult> {
+    const fail = (error: unknown): false => {
+      this.onListenerError(error);
+      return false;
+    };
+    try {
+      return this.opts.refreshToken().catch(fail);
+    } catch (error) {
+      return Promise.resolve(fail(error));
+    }
+  }
+
   /** Refresh thất bại: dừng hẳn (`offline`) rồi để app đăng xuất. */
   private failAuth(): void {
     // Ngắt hẳn socket: handshake đã mở (nếu có) không được nhận SAU onAuthFailed() và làm client
@@ -608,7 +623,10 @@ export class RealtimeClient {
     // Dừng TRƯỚC khi gọi code app: listener và onAuthFailed() có thể gọi connect() ngay (R17).
     this.stop();
     this.setStatus('offline');
-    this.opts.onAuthFailed();
+    // Code app: lỗi tới onListenerError, không thành unhandled rejection trong chuỗi refresh (F2a).
+    this.callListener(() => {
+      this.opts.onAuthFailed();
+    });
   }
 
   /**
