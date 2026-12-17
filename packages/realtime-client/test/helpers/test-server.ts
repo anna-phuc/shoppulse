@@ -3,7 +3,10 @@
  *
  * - Auth: `handshake.auth.token` phải nằm trong tập token hợp lệ (`accept`/`revoke`), sai thì
  *   `next(new Error('UNAUTHORIZED'))` giống server thật (apps/server, D-030).
- * - Mọi handshake (kể cả bị từ chối), kết nối, `chat:send` đều được ghi lại và chờ được.
+ * - Mọi handshake (kể cả bị từ chối), kết nối, `chat:send`, `chat:typing` đều được ghi lại và
+ *   chờ được.
+ * - `setHandshakeError(msg)`: từ chối MỌI handshake bằng `new Error(msg)` (lỗi không phải auth).
+ * - `setKickOnConnect(true)`: ngắt (`io server disconnect`) ngay sau mỗi kết nối thành công.
  * - `stop()` đóng server: client nhận `transport close` và Socket.IO tự reconnect.
  *   `restart()` mở lại đúng cổng cũ. `kickAll()` = `socket.disconnect(true)` như khi access
  *   token hết hạn: client nhận `io server disconnect` và Socket.IO KHÔNG tự reconnect.
@@ -16,6 +19,7 @@ import type { AddressInfo } from 'node:net';
 import type {
   AckResult,
   ChatSendPayload,
+  ChatTypingPayload,
   ClientToServerEvents,
   InterServerEvents,
   Message,
@@ -42,9 +46,15 @@ export type TestServer = {
   readonly handshakes: readonly Handshake[];
   /** Mọi `chat:send` server đã nhận, theo thứ tự. */
   readonly chatSends: readonly ChatSendPayload[];
+  /** Mọi `chat:typing` (sự kiện không ack) server đã nhận, theo thứ tự. */
+  readonly typings: readonly ChatTypingPayload[];
   accept(token: string): void;
   revoke(token: string): void;
   setChatSendReply(reply: ChatSendReply): void;
+  /** `null` = auth bình thường; chuỗi = từ chối mọi handshake bằng `new Error(chuỗi)`. */
+  setHandshakeError(message: string | null): void;
+  /** `true` = gọi `socket.disconnect(true)` ngay sau mỗi kết nối thành công. */
+  setKickOnConnect(on: boolean): void;
   /** Chờ tới khi có ít nhất `n` handshake; trả về handshake thứ n. */
   waitForHandshake(n: number): Promise<Handshake>;
   /** Chờ tới khi có ít nhất `n` kết nối thành công (sự kiện `connection` phía server). */
@@ -53,6 +63,8 @@ export type TestServer = {
   waitForDisconnects(n: number): Promise<void>;
   /** Chờ tới khi server đã nhận ít nhất `n` `chat:send`. */
   waitForChatSends(n: number): Promise<void>;
+  /** Chờ tới khi server đã nhận ít nhất `n` `chat:typing`. */
+  waitForTypings(n: number): Promise<void>;
   emitToAll<E extends ServerEventName>(
     event: E,
     envelope: ServerEnvelope<ServerEventPayloads[E]>,
@@ -69,6 +81,9 @@ export async function startTestServer(options: { tokens?: string[] } = {}): Prom
   const validTokens = new Set(options.tokens ?? []);
   const handshakes: Handshake[] = [];
   const chatSends: ChatSendPayload[] = [];
+  const typings: ChatTypingPayload[] = [];
+  let handshakeError: string | null = null;
+  let kickOnConnect = false;
   let connections = 0;
   let disconnects = 0;
   let chatSendReply: ChatSendReply = okReply;
@@ -102,6 +117,12 @@ export async function startTestServer(options: { tokens?: string[] } = {}): Prom
       const auth: unknown = socket.handshake.auth;
       const token =
         typeof auth === 'object' && auth !== null && 'token' in auth ? auth.token : undefined;
+      if (handshakeError !== null) {
+        handshakes.push({ token, accepted: false });
+        changed.emit('change');
+        next(new Error(handshakeError));
+        return;
+      }
       const accepted = typeof token === 'string' && validTokens.has(token);
       handshakes.push({ token, accepted });
       changed.emit('change');
@@ -119,6 +140,11 @@ export async function startTestServer(options: { tokens?: string[] } = {}): Prom
         changed.emit('change');
         if (chatSendReply) ack(chatSendReply(payload));
       });
+      socket.on('chat:typing', (payload) => {
+        typings.push(payload);
+        changed.emit('change');
+      });
+      if (kickOnConnect) socket.disconnect(true);
     });
     await new Promise<void>((resolve, reject) => {
       httpServer.once('error', reject);
@@ -153,6 +179,7 @@ export async function startTestServer(options: { tokens?: string[] } = {}): Prom
     url: `http://127.0.0.1:${String(port)}`,
     handshakes,
     chatSends,
+    typings,
     accept: (token) => {
       validTokens.add(token);
     },
@@ -161,6 +188,12 @@ export async function startTestServer(options: { tokens?: string[] } = {}): Prom
     },
     setChatSendReply: (reply) => {
       chatSendReply = reply;
+    },
+    setHandshakeError: (message) => {
+      handshakeError = message;
+    },
+    setKickOnConnect: (on) => {
+      kickOnConnect = on;
     },
     waitForHandshake: async (n) => {
       await waitUntil(() => handshakes.length >= n, `server nhận handshake thứ ${String(n)}`);
@@ -173,6 +206,8 @@ export async function startTestServer(options: { tokens?: string[] } = {}): Prom
       waitUntil(() => disconnects >= n, `server thấy ${String(n)} lần ngắt`),
     waitForChatSends: (n) =>
       waitUntil(() => chatSends.length >= n, `server nhận ${String(n)} chat:send`),
+    waitForTypings: (n) =>
+      waitUntil(() => typings.length >= n, `server nhận ${String(n)} chat:typing`),
     emitToAll,
     kickAll: () => {
       if (!io) throw new Error('server đang tắt');
