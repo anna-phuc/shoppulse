@@ -1,8 +1,10 @@
-import type { Order, ServerEnvelope } from '@shoppulse/shared-types';
+import type { Order, ServerEnvelope, SyncedEvent } from '@shoppulse/shared-types';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import type { ConnectionStatus, RealtimeClient } from '../src';
 import { cleanup, createTestClient, startServer } from './helpers/client';
-import { envelope, makeOrder } from './helpers/fixtures';
+import { envelope, makeOrder, synced } from './helpers/fixtures';
+import type { TestServer } from './helpers/test-server';
 import { createProbe, waitForStatus } from './helpers/wait';
 
 afterEach(cleanup);
@@ -132,3 +134,107 @@ describe('R14. đăng ký cùng một handler 2 lần', () => {
     expect(probe.calls).toEqual([first, first, second]);
   });
 });
+
+/**
+ * M27 (review T09): như R14 nhưng cho `onStatusChange`, `onBatch`, `onResyncRequired`. Mỗi lần
+ * đăng ký là một đăng ký riêng, kể cả cùng một callback; hàm huỷ gỡ đúng đăng ký của nó (không
+ * gỡ theo giá trị callback), gọi 2 lần vô hại.
+ */
+describe('M27. đăng ký cùng một callback 2 lần', () => {
+  it('onStatusChange: mỗi lần đổi status gọi 2 lần; huỷ lần 1 (gọi 2 lần) chỉ gỡ 1 đăng ký', async () => {
+    const server = await startServer({ tokens: ['token-1'] });
+    const { client } = createTestClient(server);
+    const seen: ConnectionStatus[] = [];
+    const cb = (status: ConnectionStatus): void => {
+      seen.push(status);
+    };
+    const offFirst = client.onStatusChange(cb);
+    const offSecond = client.onStatusChange(cb);
+
+    client.connect();
+    await waitForStatus(client, 'connected');
+    expect(seen).toEqual(['connecting', 'connecting', 'connected', 'connected']);
+
+    offFirst();
+    offFirst();
+    client.disconnect();
+    expect(seen.slice(4)).toEqual(['idle']);
+
+    offSecond();
+    client.connect();
+    await waitForStatus(client, 'connected');
+    expect(seen.slice(5)).toEqual([]);
+  });
+
+  it('onBatch: mỗi lô gọi 2 lần; huỷ lần 1 (gọi 2 lần) chỉ gỡ 1 đăng ký', async () => {
+    const server = await startServer({ tokens: ['token-1'] });
+    const { client } = createTestClient(server, { overrides: { batchWindowMs: 0 } });
+    const seen: SyncedEvent[][] = [];
+    const cb = (events: SyncedEvent[]): void => {
+      seen.push([...events]);
+    };
+    const offFirst = client.onBatch(cb);
+    const offSecond = client.onBatch(cb);
+    // Mốc đăng ký sau cùng: nó nhận lô nghĩa là `cb` cũng đã có cơ hội nhận.
+    const marker = createProbe<SyncedEvent[]>('onBatch mốc');
+    client.onBatch(marker.handler);
+    client.connect();
+    await waitForStatus(client, 'connected');
+
+    const first = envelope(makeOrder({ version: 2 }));
+    server.emitToAll('order:updated', first);
+    await marker.nthCall(1);
+    expect(seen).toEqual([[synced('order:updated', first)], [synced('order:updated', first)]]);
+
+    offFirst();
+    offFirst();
+    const second = envelope(makeOrder({ version: 3 }));
+    server.emitToAll('order:updated', second);
+    await marker.nthCall(2);
+    expect(seen.slice(2)).toEqual([[synced('order:updated', second)]]);
+
+    offSecond();
+    const third = envelope(makeOrder({ version: 4 }));
+    server.emitToAll('order:updated', third);
+    await marker.nthCall(3);
+    expect(seen.slice(3)).toEqual([]);
+  });
+
+  it('onResyncRequired: mỗi lần resync gọi 2 lần; huỷ lần 1 (gọi 2 lần) chỉ gỡ 1 đăng ký', async () => {
+    const server = await startServer({ tokens: ['token-1'] });
+    server.setSyncReply(() => ({ ok: true, data: { resync: true } }));
+    const { client } = createTestClient(server, { overrides: { batchWindowMs: 0 } });
+    const cb = vi.fn<() => void>();
+    const offFirst = client.onResyncRequired(cb);
+    const offSecond = client.onResyncRequired(cb);
+    const marker = createProbe<undefined>('onResyncRequired mốc');
+    client.onResyncRequired(() => {
+      marker.handler(undefined);
+    });
+    client.connect();
+    await waitForStatus(client, 'connected');
+
+    await dropAndReconnect(server, client);
+    await marker.nthCall(1);
+    expect(cb).toHaveBeenCalledTimes(2);
+
+    offFirst();
+    offFirst();
+    await dropAndReconnect(server, client);
+    await marker.nthCall(2);
+    expect(cb).toHaveBeenCalledTimes(3);
+
+    offSecond();
+    await dropAndReconnect(server, client);
+    await marker.nthCall(3);
+    expect(cb).toHaveBeenCalledTimes(3);
+  });
+});
+
+/** Server tắt rồi bật lại: client rớt và tự kết nối lại (lần kết nối lại → `sync:since`). */
+async function dropAndReconnect(server: TestServer, client: RealtimeClient): Promise<void> {
+  await server.stop();
+  await waitForStatus(client, 'reconnecting');
+  await server.restart();
+  await waitForStatus(client, 'connected');
+}

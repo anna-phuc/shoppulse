@@ -74,6 +74,8 @@ type BrowserTargets = { window: EventTarget; document: EventTarget };
 function browserTargets(): BrowserTargets | null {
   // Qua biến kiểu `object` để `in` thu hẹp được (kiểu `typeof globalThis` thì không).
   const scope: object = globalThis;
+  // Môi trường lạ có `window` nhưng không có `EventTarget`: `instanceof` bên dưới sẽ ném lỗi.
+  if (typeof EventTarget === 'undefined') return null;
   if (!('window' in scope) || !('document' in scope)) return null;
   const win = scope.window;
   const doc = scope.document;
@@ -180,7 +182,13 @@ export class RealtimeClient {
   private syncPending = false;
   /** Tin tới trong lúc sync chờ; gộp với kết quả sync rồi mới vào batcher. */
   private held: SyncedEvent[] = [];
-  /** Định danh lần sync mới nhất; kết quả của lần cũ hơn (hoặc trước khi dừng) bị bỏ. */
+  /**
+   * Định danh lần sync mới nhất; kết quả của lần cũ hơn (hoặc trước khi dừng) bị bỏ. LỚP PHÒNG THỦ:
+   * với các luồng hiện có, một sync chỉ thành lỗi thời sau khi socket ngắt (stop() ngắt socket; sync
+   * mới chỉ bắt đầu khi lần trước đã xong hoặc sau một lần nối lại), và khi ngắt Socket.IO trả lỗi cho
+   * ack đang chờ, nên nhánh `connectionGeneration` bên dưới đã chặn trước. Giữ lại để một luồng mới
+   * (ví dụ sync thêm khi vẫn nối) không âm thầm giao kết quả cũ.
+   */
   private syncId = 0;
   /** Tăng mỗi lần socket ngắt: phân biệt "ack sync hết giờ" với "mất kết nối giữa chừng". */
   private connectionGeneration = 0;
@@ -578,9 +586,7 @@ export class RealtimeClient {
    */
   private sharedRefresh(): Promise<RefreshResult> {
     if (this.refreshInFlight === null) {
-      this.refreshInFlight = this.opts
-        .refreshToken()
-        .catch(() => false)
+      this.refreshInFlight = this.callRefreshToken()
         .then((refreshed) => {
           if (refreshed === true) {
             this.refreshEpoch += 1;
@@ -599,12 +605,36 @@ export class RealtimeClient {
     return this.refreshInFlight;
   }
 
+  /**
+   * Gọi `refreshToken()` của app. Lỗi của app (promise reject, hoặc ném đồng bộ) tới
+   * `onListenerError` rồi được coi như `false` (D-051: phiên hết). Ném đồng bộ mà không bắt thì lỗi
+   * đi ngược vào handler `connect_error`/`disconnect` của socket và client kẹt giữa chừng (F2c).
+   */
+  private callRefreshToken(): Promise<RefreshResult> {
+    const fail = (error: unknown): false => {
+      this.onListenerError(error);
+      return false;
+    };
+    try {
+      return this.opts.refreshToken().catch(fail);
+    } catch (error) {
+      return Promise.resolve(fail(error));
+    }
+  }
+
   /** Refresh thất bại: dừng hẳn (`offline`) rồi để app đăng xuất. */
   private failAuth(): void {
+    // Ngắt hẳn socket: handshake đã mở (nếu có) không được nhận SAU onAuthFailed() và làm client
+    // sống lại dưới phiên đã hết (O2b-f2). Socket đã bị huỷ thì lời gọi này vô hại. Ngắt TRƯỚC
+    // stop() như disconnect() (D-050 vòng 3).
+    this.socket.disconnect();
     // Dừng TRƯỚC khi gọi code app: listener và onAuthFailed() có thể gọi connect() ngay (R17).
     this.stop();
     this.setStatus('offline');
-    this.opts.onAuthFailed();
+    // Code app: lỗi tới onListenerError, không thành unhandled rejection trong chuỗi refresh (F2a).
+    this.callListener(() => {
+      this.opts.onAuthFailed();
+    });
   }
 
   /**
@@ -812,6 +842,14 @@ export class RealtimeClient {
     this.browserOffline = false;
     if (!this.resumeOnOnline) return;
     this.resumeOnOnline = false;
+    // Refresh còn chờ (O2, O2b): token hiện có là token cũ, mở handshake lúc này chỉ để bị từ chối,
+    // và lời từ chối tới SAU khi refresh xong sẽ bị tính là lượt mới → onAuthFailed oan. Để kết quả
+    // refresh quyết định: `true` → kết nối bằng token mới (một handshake); `'unavailable'` →
+    // `offline`, chờ `online`; `false` → failAuth(). Chỉ báo `connecting` cho UI.
+    if (this.refreshInFlight !== null) {
+      this.setStatus('connecting');
+      return;
+    }
     // Trực tiếp, không qua connect(): không đặt bộ đếm lỗi auth về 0. Sau refresh `'unavailable'`
     // handshake này đọc token hiện tại; server từ chối thì nhánh UNAUTHORIZED refresh lại (U-b).
     this.socket.connect();

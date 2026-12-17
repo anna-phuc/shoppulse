@@ -528,6 +528,48 @@ describe('mọi đường dừng: lastSeq về 0, bỏ tin còn sót, lần kế
     expect(client.lastSeq).toBe(B + 9);
   });
 
+  it('D1b (M19). như D1, rồi connect() bằng token-2 chưa nhận tin nào; kết nối lại (kickAll) → sync trả [] → handler không nhận tin đang giữ của phiên trước', async () => {
+    const server = await startServer({ tokens: ['token-1', 'token-2'] });
+    const e2 = order(B + 2, 3);
+    server.setSyncReply(() => ({ ok: true, data: { events: [synced('order:updated', e2)] } }));
+    const spy = createIoSpy();
+    const { client, probe, refreshToken, setToken, e1 } = await connectedWithFirstEvent(server, {
+      ioFactory: spy.factory,
+    });
+    const raw = rawEvents(spy.sockets);
+    const release = server.holdSyncReplies();
+    await dropAndReconnect(server, client);
+    await server.waitForSyncSinces(1);
+    // e3 tới lúc sync đang chờ: bị giữ.
+    server.emitToAll('order:updated', order(B + 3, 4));
+    await raw.nthCall(1);
+
+    client.disconnect();
+    release();
+
+    // Người dùng khác (token-2) đăng nhập; phiên mới chưa nhận tin nào (lastSeq 0).
+    setToken('token-2');
+    server.setSyncReply(() => ({ ok: true, data: { events: [] } }));
+    client.connect();
+    await waitForStatus(client, 'connected');
+    await marker(client, 'marker-1');
+    expect(server.syncSinces).toHaveLength(1);
+
+    // Kết nối lại qua refresh (io server disconnect): đây là kết nối lại thật của phiên mới → sync.
+    refreshToken.mockResolvedValue(true);
+    server.kickAll();
+    expect(await server.waitForSyncSinces(2)).toEqual({ lastSeq: 0, token: 'token-2' });
+    await waitForStatus(client, 'connected');
+    // Ack của sync tới trước ack của mốc: khi mốc xong, kết quả sync đã được xử lý.
+    await marker(client, 'marker-2');
+
+    const e9 = order(B + 9, 9);
+    server.emitToAll('order:updated', e9);
+    await probe.nthCall(2);
+    expect(probe.calls).toEqual([e1, e9]);
+    expect(client.lastSeq).toBe(B + 9);
+  });
+
   it('D2. sau onAuthFailed, connect() bằng token khác → không sync:since, handler không nhận tin còn sót trong batch của phiên trước', async () => {
     const server = await startServer({ tokens: ['token-A', 'token-B'] });
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -576,5 +618,164 @@ describe('mọi đường dừng: lastSeq về 0, bỏ tin còn sót, lần kế
     expect(probe.calls).toEqual([fresh]);
     expect(batches).toEqual([[synced('order:updated', fresh)]]);
     expect(client.lastSeq).toBe(B + 10);
+  });
+});
+
+/**
+ * Code app (handler `on()`, callback `onBatch`, `onResyncRequired`, `onStatusChange`) gọi
+ * `disconnect()` ngay trong lúc được gọi: phần còn lại của lô / vòng gọi thuộc phiên đã kết thúc,
+ * không được giao tiếp (D-052). Mọi việc trong một lần xả là đồng bộ, nên khi probe của callback
+ * vừa gọi `disconnect()` resolve thì phần còn lại (nếu có) đã chạy xong.
+ */
+describe('dừng giữa chừng: callback gọi disconnect() (D-052)', () => {
+  it('M25. listener onStatusChange gọi disconnect() khi thấy connected ở lần kết nối lại → idle, lastSeq 0, không onResyncRequired; connect() sau đó là lần đầu', async () => {
+    const server = await startServer({ tokens: ['token-1'] });
+    const { client } = await connectedWithFirstEvent(server);
+    // Kết quả sync (nếu tới) đòi resync: client đã dừng thì không được gọi onResyncRequired.
+    server.setSyncReply(() => ({ ok: true, data: { resync: true } }));
+    const resync = vi.fn<() => void>();
+    client.onResyncRequired(resync);
+    const off = client.onStatusChange((status) => {
+      if (status === 'connected') client.disconnect();
+    });
+
+    await server.stop();
+    await waitForStatus(client, 'reconnecting');
+    await server.restart();
+    await waitForStatus(client, 'idle');
+    await drainMicrotasks();
+    expect(resync).not.toHaveBeenCalled();
+    expect(client.lastSeq).toBe(0);
+
+    off();
+    const syncsBefore = server.syncSinces.length;
+    client.connect();
+    await waitForStatus(client, 'connected');
+    await marker(client, 'marker-1');
+    expect(server.syncSinces).toHaveLength(syncsBefore);
+    expect(resync).not.toHaveBeenCalled();
+  });
+
+  it('M43. sync trả [e2, e3], handler gọi disconnect() ở e2 → e3 không tới handler, lastSeq 0', async () => {
+    const server = await startServer({ tokens: ['token-1'] });
+    const e2 = order(B + 2, 3);
+    const e3 = order(B + 3, 4);
+    server.setSyncReply(() => ({
+      ok: true,
+      data: { events: [synced('order:updated', e2), synced('order:updated', e3)] },
+    }));
+    const { client, probe, e1 } = await connectedWithFirstEvent(server);
+    client.on('order:updated', (env) => {
+      if (env.seq === e2.seq) client.disconnect();
+    });
+
+    await dropAndReconnect(server, client);
+    await probe.nthCall(2);
+    expect(probe.calls).toEqual([e1, e2]);
+    expect(client.lastSeq).toBe(0);
+    expect(client.status).toBe('idle');
+  });
+
+  it('M44. 2 handler cùng sự kiện, handler đầu gọi disconnect() → handler sau không được gọi với tin đó', async () => {
+    const server = await startServer({ tokens: ['token-1'] });
+    const { client } = createTestClient(server, { overrides: { batchWindowMs: 0 } });
+    const e1 = order(B + 1);
+    const e2 = order(B + 2, 3);
+    const first = createProbe<ServerEnvelope<Order>>('handler đầu');
+    const second = createProbe<ServerEnvelope<Order>>('handler sau');
+    client.on('order:updated', (env) => {
+      first.handler(env);
+      if (env.seq === e2.seq) client.disconnect();
+    });
+    client.on('order:updated', second.handler);
+    client.connect();
+    await waitForStatus(client, 'connected');
+
+    server.emitToAll('order:updated', e1);
+    await second.nthCall(1);
+    server.emitToAll('order:updated', e2);
+    await first.nthCall(2);
+    expect(second.calls).toEqual([e1]);
+    expect(client.lastSeq).toBe(0);
+    expect(client.status).toBe('idle');
+  });
+
+  it('M45. lô 2 tin, handler của tin 1 gọi disconnect() → tin 2 không được giao, onBatch không được gọi', async () => {
+    const server = await startServer({ tokens: ['token-1'] });
+    // Fake timers để cửa sổ batch (mặc định) không tự xả: lô chỉ xả khi chat:* tới (immediate).
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const { client } = createTestClient(server);
+    const orders = createProbe<ServerEnvelope<Order>>('order:updated');
+    client.on('order:updated', (env) => {
+      orders.handler(env);
+      client.disconnect();
+    });
+    const chats = vi.fn<(env: ServerEnvelope<Message>) => void>();
+    client.on('chat:message', chats);
+    const batches: SyncedEvent[][] = [];
+    client.onBatch((events) => batches.push([...events]));
+    client.connect();
+    await waitForStatus(client, 'connected');
+
+    // o1 nằm trong buffer; m2 (chat:*) xả ngay một lô [o1, m2].
+    server.emitToAll('order:updated', order(B + 1));
+    server.emitToAll('chat:message', envelope(makeMessage(), B + 2));
+    await orders.nthCall(1);
+    expect(chats).not.toHaveBeenCalled();
+    expect(batches).toEqual([]);
+    expect(client.lastSeq).toBe(0);
+    expect(client.status).toBe('idle');
+  });
+
+  it('M46. 2 callback onBatch, callback đầu gọi disconnect() → callback sau không được gọi với lô đó', async () => {
+    const server = await startServer({ tokens: ['token-1'] });
+    const { client } = createTestClient(server, { overrides: { batchWindowMs: 0 } });
+    const e1 = order(B + 1);
+    const e2 = order(B + 2, 3);
+    const first = createProbe<SyncedEvent[]>('onBatch đầu');
+    const second = createProbe<SyncedEvent[]>('onBatch sau');
+    client.onBatch((events) => {
+      first.handler([...events]);
+      if (events.some((e) => e.envelope.seq === e2.seq)) client.disconnect();
+    });
+    client.onBatch((events) => {
+      second.handler([...events]);
+    });
+    client.connect();
+    await waitForStatus(client, 'connected');
+
+    server.emitToAll('order:updated', e1);
+    await second.nthCall(1);
+    server.emitToAll('order:updated', e2);
+    await first.nthCall(2);
+    expect(second.calls).toEqual([[synced('order:updated', e1)]]);
+    expect(client.status).toBe('idle');
+  });
+
+  it('M47. 2 callback onResyncRequired, callback đầu gọi disconnect() → callback sau không được gọi, tin đang giữ không được giao', async () => {
+    const server = await startServer({ tokens: ['token-1'] });
+    server.setSyncReply(() => ({ ok: true, data: { resync: true } }));
+    const spy = createIoSpy();
+    const { client, probe, e1 } = await connectedWithFirstEvent(server, { ioFactory: spy.factory });
+    const raw = rawEvents(spy.sockets);
+    const first = createProbe<undefined>('onResyncRequired đầu');
+    client.onResyncRequired(() => {
+      first.handler(undefined);
+      client.disconnect();
+    });
+    const second = vi.fn<() => void>();
+    client.onResyncRequired(second);
+    const release = server.holdSyncReplies();
+    await dropAndReconnect(server, client);
+    await server.waitForSyncSinces(1);
+    server.emitToAll('order:updated', order(B + 2, 3));
+    await raw.nthCall(1);
+
+    release();
+    await first.nthCall(1);
+    expect(second).not.toHaveBeenCalled();
+    expect(probe.calls).toEqual([e1]);
+    expect(client.lastSeq).toBe(0);
+    expect(client.status).toBe('idle');
   });
 });

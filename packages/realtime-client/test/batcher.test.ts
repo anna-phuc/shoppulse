@@ -3,7 +3,14 @@
  *
  * Mọi mốc thời gian dùng fake timers (CLAUDE.md): không có test nào chờ đồng hồ thật.
  */
-import type { Message, Order, ServerEnvelope, SyncedEvent } from '@shoppulse/shared-types';
+import type {
+  ChatReadBroadcast,
+  ChatTypingBroadcast,
+  Message,
+  Order,
+  ServerEnvelope,
+  SyncedEvent,
+} from '@shoppulse/shared-types';
 import { LIMITS } from '@shoppulse/shared-types';
 import type { Socket } from 'socket.io-client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -131,6 +138,45 @@ describe('createBatcher', () => {
     expect(flushes).toEqual([['order:1', 'order:2'], ['order:3'], ['order:4']]);
     batcher.push('order:5');
     expect(flushes).toEqual([['order:1', 'order:2'], ['order:3'], ['order:4'], ['order:5']]);
+  });
+
+  it('B5b. clear() bỏ buffer và huỷ cửa sổ đang chờ: item sau đó mở cửa sổ mới của riêng nó', () => {
+    const { batcher, flushes, flushTimes } = setupBatcher(250);
+    batcher.push('order:1');
+    vi.advanceTimersByTime(100);
+    batcher.clear();
+    vi.advanceTimersByTime(100);
+    // t = 200: cửa sổ cũ (hết hạn ở 250) phải đã bị huỷ, item này chờ tới 450.
+    batcher.push('order:2');
+    vi.advanceTimersByTime(50);
+    expect(flushes).toEqual([]);
+    vi.advanceTimersByTime(199);
+    expect(flushes).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(flushes).toEqual([['order:2']]);
+    expect(flushTimes).toEqual([450]);
+  });
+
+  it('M07. flush gọi lại push(x) rồi setWindowMs(0) ngay trong lúc xả → không lặp lô, x vào lô sau', () => {
+    vi.useFakeTimers();
+    const flushes: string[][] = [];
+    let reentered = false;
+    const batcher = createBatcher<string>({
+      windowMs: 250,
+      flush: (items) => {
+        flushes.push([...items]);
+        if (reentered) return;
+        reentered = true;
+        batcher.push('x');
+        batcher.setWindowMs(0);
+      },
+    });
+    batcher.push('a');
+    batcher.push('b');
+    vi.advanceTimersByTime(250);
+    expect(flushes).toEqual([['a', 'b'], ['x']]);
+    vi.advanceTimersByTime(1000);
+    expect(flushes).toHaveLength(2);
   });
 });
 
@@ -319,6 +365,87 @@ describe('RealtimeClient: on() và onBatch() đi qua batcher (D-052)', () => {
     expect(other.calls).toEqual([[synced('order:updated', e1)], [synced('order:updated', e2)]]);
     expect(handler.calls).toEqual([e1, e2]);
     expect(onListenerError).toHaveBeenCalledTimes(1);
+  });
+
+  it('M09. disconnect() huỷ cửa sổ đang chờ: tin đầu tiên của phiên mới tới lúc 200 ms được xả lúc 450 ms, không phải 250 ms', async () => {
+    const server = await startServer({ tokens: ['token-1'] });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const spy = createIoSpy();
+    const { client } = createTestClient(server, { ioFactory: spy.factory });
+    const batches: SyncedEvent[][] = [];
+    client.onBatch((events) => {
+      batches.push([...events]);
+    });
+    client.connect();
+    await waitForStatus(client, 'connected');
+    const raw = createProbe<string>('socket thô nhận sự kiện');
+    rawSocket(spy.sockets).onAny((event: string) => {
+      raw.handler(event);
+    });
+
+    // t = 0: tin của phiên cũ mở cửa sổ (hết hạn ở 250).
+    server.emitToAll('order:updated', envelope(makeOrder({ version: 2 })));
+    await raw.nthCall(1);
+    await vi.advanceTimersByTimeAsync(100);
+    // t = 100: dừng; phiên mới.
+    client.disconnect();
+    client.connect();
+    await waitForStatus(client, 'connected');
+    await vi.advanceTimersByTimeAsync(100);
+    // t = 200: tin đầu của phiên mới mở cửa sổ của riêng nó.
+    const fresh = envelope(makeOrder({ version: 3 }));
+    server.emitToAll('order:updated', fresh);
+    await raw.nthCall(2);
+
+    await vi.advanceTimersByTimeAsync(50);
+    expect(batches).toEqual([]);
+    await vi.advanceTimersByTimeAsync(199);
+    expect(batches).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(batches).toEqual([[synced('order:updated', fresh)]]);
+  });
+
+  it('M50. mọi chat:* xả ngay, không riêng chat:message: chat:typing và chat:read không chờ cửa sổ', async () => {
+    const server = await startServer({ tokens: ['token-1'] });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const spy = createIoSpy();
+    const { client } = createTestClient(server, { ioFactory: spy.factory });
+    const batches: SyncedEvent[][] = [];
+    client.onBatch((events) => {
+      batches.push([...events]);
+    });
+    client.connect();
+    await waitForStatus(client, 'connected');
+    const raw = createProbe<string>('socket thô nhận sự kiện');
+    rawSocket(spy.sockets).onAny((event: string) => {
+      raw.handler(event);
+    });
+
+    const o1 = envelope(makeOrder({ version: 2 }));
+    const typing: ChatTypingBroadcast = {
+      conversationId: 'conv_1',
+      sender: 'customer',
+      isTyping: true,
+    };
+    const t2 = envelope(typing);
+    server.emitToAll('order:updated', o1);
+    server.emitToAll('chat:typing', t2);
+    await raw.nthCall(2);
+    // Không tua đồng hồ: chat:typing xả ngay cùng buffer đang chờ.
+    expect(batches).toEqual([[synced('order:updated', o1), synced('chat:typing', t2)]]);
+
+    const read: ChatReadBroadcast = {
+      conversationId: 'conv_1',
+      reader: 'admin',
+      readAt: '2026-12-17T08:00:00.000Z',
+    };
+    const r3 = envelope(read);
+    server.emitToAll('chat:read', r3);
+    await raw.nthCall(3);
+    expect(batches).toEqual([
+      [synced('order:updated', o1), synced('chat:typing', t2)],
+      [synced('chat:read', r3)],
+    ]);
   });
 });
 

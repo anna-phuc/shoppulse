@@ -49,24 +49,26 @@ in which case it is held as shown above).
 
 ## Options
 
-| Option               | Default                          | Meaning                                                                                         |
-| -------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `url`                | required                         | Socket.IO server URL.                                                                           |
-| `getToken`           | required                         | Returns the latest access token; read on every handshake.                                       |
-| `refreshToken`       | required                         | Called when the server rejects the token. Returns `true \| false \| 'unavailable'` (see below). |
-| `onAuthFailed`       | required                         | The session is over (refresh returned `false` or threw): log out.                               |
-| `reconnection`       | 1 000 ms → 30 000 ms, jitter 0.5 | Socket.IO backoff (`delayMs`, `maxDelayMs`, `randomization`).                                   |
-| `ackTimeoutMs`       | `LIMITS.ACK_TIMEOUT_MS` (5 000)  | How long `emitWithAck` (and `sync:since`) waits for an ack.                                     |
-| `stableConnectionMs` | 5 000                            | A connection held this long resets the auth-failure counter (D-051).                            |
-| `onListenerError`    | `console.error`                  | Receives errors thrown by `onStatusChange`, `on`, `onBatch` and `onResyncRequired` callbacks.   |
-| `batchWindowMs`      | `LIMITS.BATCH_WINDOW_MS` (250)   | Batch window; `0` delivers every event immediately.                                             |
-| `enableDemoTools`    | `false`                          | Allows `simulateOffline()` even when `NODE_ENV === 'production'`.                               |
+| Option               | Default                          | Meaning                                                                                                             |
+| -------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `url`                | required                         | Socket.IO server URL.                                                                                               |
+| `getToken`           | required                         | Returns the latest access token; read on every handshake.                                                           |
+| `refreshToken`       | required                         | Called when the server rejects the token. Returns `true \| false \| 'unavailable'` (see below).                     |
+| `onAuthFailed`       | required                         | The session is over (refresh returned `false` or threw): log out.                                                   |
+| `reconnection`       | 1 000 ms → 30 000 ms, jitter 0.5 | Socket.IO backoff (`delayMs`, `maxDelayMs`, `randomization`).                                                       |
+| `ackTimeoutMs`       | `LIMITS.ACK_TIMEOUT_MS` (5 000)  | How long `emitWithAck` (and `sync:since`) waits for an ack.                                                         |
+| `stableConnectionMs` | 5 000                            | A connection held this long resets the auth-failure counter (D-051).                                                |
+| `onListenerError`    | `console.error`                  | Receives errors thrown by `onStatusChange`, `on`, `onBatch`, `onResyncRequired`, `onAuthFailed` and `refreshToken`. |
+| `batchWindowMs`      | `LIMITS.BATCH_WINDOW_MS` (250)   | Batch window; `0` delivers every event immediately.                                                                 |
+| `enableDemoTools`    | `false`                          | Allows `simulateOffline()` even when `NODE_ENV === 'production'`.                                                   |
 
 `refreshToken` results (D-051):
 
 - `true`: a new token is available; the client reconnects and the handshake reads it from `getToken()`.
-- `false` (or the promise rejects): the session is over → `onAuthFailed()`, status `offline`. Two
-  refresh rounds in a row without a stable connection end the same way.
+- `false` (or the promise rejects, or `refreshToken` throws synchronously): the session is over →
+  `onAuthFailed()`, status `offline`. The error itself is passed to `onListenerError`; it is never
+  treated as `'unavailable'` (classifying network errors is the app wrapper's job). Two refresh
+  rounds in a row without a stable connection end the same way.
 - `'unavailable'`: no usable answer (network error, 5xx). Status `offline`, `onAuthFailed()` is
   **not** called and the round is not counted. The browser `online` event or `connect()` retries: the
   client connects with the token it has and refreshes again only if the server rejects it. Repeated
@@ -128,7 +130,10 @@ held during a sync.
   `'unavailable'`. It does nothing after `disconnect()` or after `onAuthFailed()`; `offline` while
   `idle` changes nothing.
 - `online` sets status `connecting` until the handshake is accepted. While the browser is still
-  offline, a refresh that returns `true` does not reconnect; the next `online` does.
+  offline, a refresh that returns `true` does not reconnect; the next `online` does. If `online`
+  arrives while a refresh is still pending, it opens no handshake (the current token is the old
+  one): the refresh result decides (`true` → one handshake with the new token, `'unavailable'` →
+  `offline` again, `false` → `onAuthFailed()`).
 - The tab-visible sync only runs while `connected` and when no `sync:since` is already pending;
   otherwise the next reconnect (or the pending sync) covers it.
 - `simulateOffline(ms)` drops the connection (status `reconnecting`) and reconnects after `ms`.
@@ -139,7 +144,9 @@ held during a sync.
   leftovers and its first connection does not send `sync:since`. A callback that calls
   `disconnect()` during a flush also ends that flush: the rest of the batch is not delivered.
 - A callback that throws (`on`, `onBatch`, `onResyncRequired`, `onStatusChange`) is reported to
-  `onListenerError`; the other callbacks, the rest of the batch and later batches still run.
+  `onListenerError`; the other callbacks, the rest of the batch and later batches still run. An
+  `onAuthFailed` that throws is reported the same way; the client has already stopped (`offline`)
+  and a later `connect()` works.
 - The module never touches `window` at import time, so it can be imported during SSR. The
   `window` (`offline`/`online`) and `document` (`visibilitychange`) listeners are added by
   `connect()` only when running in a browser and removed on every stop path.
@@ -152,6 +159,11 @@ when the window ends. Events arriving later do **not** push the flush back. Unde
 250 ms pause, so a busy stream (for example the simulator's burst mode) would update nothing until
 the stream stops. `chat:*` events bypass the window: they flush the buffer, in order, together with
 the chat event.
+
+The batcher is exported on its own as `createBatcher({ windowMs, flush, immediate? })`, returning
+`{ push, setWindowMs, clear }`. `setWindowMs` flushes the current buffer before applying the new
+window; `clear()` drops the buffer and cancels the pending window without flushing (the client calls
+it on every stop path).
 
 ## Why new events are held during sync
 

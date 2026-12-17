@@ -12,7 +12,39 @@ import { vi } from 'vitest';
 
 type VisibilityState = 'visible' | 'hidden';
 
-class FakeDocument extends EventTarget {
+type AddListenerArgs = Parameters<EventTarget['addEventListener']>;
+type RemoveListenerArgs = Parameters<EventTarget['removeEventListener']>;
+
+/**
+ * `EventTarget` đếm được listener đang gắn (Node không có API đếm). Đếm theo cặp (loại sự kiện,
+ * listener) giống cách `EventTarget` bỏ trùng; bỏ qua cờ `capture` vì client không dùng.
+ */
+class CountingEventTarget extends EventTarget {
+  private readonly attached = new Map<string, Set<unknown>>();
+
+  override addEventListener(...args: AddListenerArgs): void {
+    super.addEventListener(...args);
+    const [type, listener] = args;
+    const set = this.attached.get(type) ?? new Set<unknown>();
+    set.add(listener);
+    this.attached.set(type, set);
+  }
+
+  override removeEventListener(...args: RemoveListenerArgs): void {
+    super.removeEventListener(...args);
+    const [type, listener] = args;
+    this.attached.get(type)?.delete(listener);
+  }
+
+  /** Số listener đang gắn, mọi loại sự kiện. */
+  listenerCount(): number {
+    let count = 0;
+    for (const set of this.attached.values()) count += set.size;
+    return count;
+  }
+}
+
+class FakeDocument extends CountingEventTarget {
   visibilityState: VisibilityState = 'visible';
 
   get hidden(): boolean {
@@ -31,10 +63,12 @@ export type FakeBrowser = {
   hide(): void;
   /** `visibilityState = 'visible'` rồi phát `visibilitychange` trên `document`. */
   show(): void;
+  /** Số listener client đang gắn trên `window` và trên `document` (M37). */
+  listenerCount(): { window: number; document: number };
 };
 
 export function installFakeBrowser(): FakeBrowser {
-  const win = new EventTarget();
+  const win = new CountingEventTarget();
   const doc = new FakeDocument();
   const nav = { onLine: true };
   vi.stubGlobal('window', win);
@@ -63,5 +97,6 @@ export function installFakeBrowser(): FakeBrowser {
     show: () => {
       setVisibility('visible');
     },
+    listenerCount: () => ({ window: win.listenerCount(), document: doc.listenerCount() }),
   };
 }

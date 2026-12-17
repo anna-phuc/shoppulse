@@ -461,3 +461,147 @@ Quyết định nhỏ (không thêm vào DECISIONS, chỉ là chi tiết của D
 Nhánh phòng thủ chưa có test riêng (phiên review có thể thấy mutant sống ở đây): dừng giao giữa lô khi
 callback gọi `disconnect()` (`deliver`, `dispatch`, `ingestInOrder`, vòng `onResyncRequired`); `hiddenAt`
 lúc gắn listener khi tab đang ẩn; `Math.max` khi hoàn lại bộ đếm; `catch` của `demoToolsAllowedByEnv`.
+
+## Vòng 2 (sau review T10)
+
+Phiên review chạy mutation trên commit `188c183`: một lỗi thật (#1) và nhiều mutant sống vì thiếu
+test. Cố vấn thêm hai việc còn lại của review T09 (PR #17): F2 và M27. Phiên viết test vòng 2 chỉ
+sửa `test/**` và mục này; `src/` không đổi.
+
+Tổng: 127 test (115 runtime + 12 type; trước đây ghi nhầm 139). Lúc đó 120 xanh, **7 đỏ**: O2b, O2b-u, O2b-f, O2b-f2 (lỗi
+#1) và F2a, F2b, F2c. Phiên viết code làm 7 test này xanh mà **không sửa file test**.
+
+### Helper mới
+
+- `helpers/browser.ts`: `listenerCount()` trả `{ window, document }`: số listener client đang gắn
+  (`EventTarget` của Node không đếm được, nên window/document giả đếm theo cặp loại sự kiện,
+  listener).
+- `helpers/process-errors.ts`: `captureProcessErrors(onError?)` thay tạm listener
+  `unhandledRejection`/`uncaughtException` của Vitest bằng listener ghi lại lỗi, trả lại listener
+  cũ ở `cleanup()`. Test F2 tự kiểm "không có lỗi lọt ra" và đỏ đúng chỗ, không làm hỏng cả lượt
+  chạy.
+
+### Test mới
+
+Mutant ghi theo số dòng ở `188c183`. Cột "Bắt mutant": đã áp tạm mutant vào `src/`, chạy test,
+thấy đỏ, rồi `git checkout -- src`.
+
+| Test                                                | File          | Nhắm tới                                          | Hiện tại | Bắt mutant                                                                  |
+| --------------------------------------------------- | ------------- | ------------------------------------------------- | -------- | --------------------------------------------------------------------------- |
+| O2b                                                 | network       | Lỗi #1, refresh `true`                            | **đỏ**   | –                                                                           |
+| O2b-u                                               | network       | Lỗi #1, refresh `'unavailable'`                   | **đỏ**   | –                                                                           |
+| O2b-f                                               | network       | Lỗi #1, refresh `false`, token cũ bị thu hồi      | **đỏ**   | –                                                                           |
+| O2b-f2                                              | network       | Lỗi #1, refresh `false`, server vẫn nhận token cũ | **đỏ**   | –                                                                           |
+| F2a, F2b, F2c                                       | auth          | F2: lỗi của `onAuthFailed`/`refreshToken`         | **đỏ**   | –                                                                           |
+| D1b                                                 | sync          | M19 (R:629, `stop()` không bỏ `held`)             | xanh     | có                                                                          |
+| M39a, M39b                                          | network       | M39 (R:813, bỏ kiểm `resumeOnOnline`)             | xanh     | có (cả hai)                                                                 |
+| M25                                                 | sync          | M25 (`startSync` sau `setStatus('connected')`)    | xanh     | có                                                                          |
+| M36                                                 | network       | M36 (R:802, `offline` không huỷ hẹn giờ simulate) | xanh     | có                                                                          |
+| M37                                                 | network       | M37 (R:634, `stop()` không gỡ listener)           | xanh     | có                                                                          |
+| M30                                                 | network       | M30 (R:590, bỏ `Math.max`)                        | xanh     | có                                                                          |
+| M28                                                 | network       | M28 (R:777, `hiddenAt` khi gắn listener)          | xanh     | có                                                                          |
+| M43, M44, M45, M46, M47                             | sync          | M43–M47 (dừng giữa lô)                            | xanh     | có (mỗi test bắt đúng mutant của nó)                                        |
+| M07                                                 | batcher       | M07 (B:44, `flush` trước khi thay buffer)         | xanh     | có                                                                          |
+| M09, B5b                                            | batcher       | M09 (B:68, `clear()` không huỷ timer)             | xanh     | có (cả hai)                                                                 |
+| M50                                                 | batcher       | M50 (R:235, `immediate` chỉ cho `chat:message`)   | xanh     | có                                                                          |
+| 10 (thêm `expect`)                                  | network       | M52 (R:817, `online` báo `reconnecting`)          | xanh     | có                                                                          |
+| M27 `onStatusChange`, `onBatch`, `onResyncRequired` | subscriptions | M27: đăng ký cùng callback 2 lần                  | xanh     | có: mutant "add/delete theo callback" và mutant "huỷ lần 2 gỡ đăng ký khác" |
+
+### Lý do đỏ hiện tại (7 test)
+
+| Test   | Đỏ vì                                                                                                                                                                                                                                                                                                                                     |
+| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| O2b    | `onAuthFailed` bị gọi 1 lần. `online` lúc refresh còn chờ gọi `socket.connect()` (token-1); refresh `true` → `socket.connect()` lần nữa gửi CONNECT thứ hai (token-2) và `auth` ghi đè `handshakeEpoch`; lời từ chối token-1 tới sau bị coi là lượt mới → lượt thứ 2 → `failAuth`. Handshake thực tế `[token-1 ✓, token-1 ✗, token-2 ✓]`. |
+| O2b-u  | Handshake `[token-1 ✓, token-1 ✗]` thay vì `[token-1 ✓]`: `online` đã mở handshake token-1, lời từ chối tới sau `'unavailable'` mở thêm một lượt refresh (`refreshToken` 2 lần).                                                                                                                                                          |
+| O2b-f  | `onAuthFailed` 2 lần: `failAuth` không ngắt handshake `online` đã mở; lời từ chối tới sau làm bộ đếm chạm 2 → `failAuth` lần nữa.                                                                                                                                                                                                         |
+| O2b-f2 | `expected 'connected' to be 'offline'`: handshake `online` đã mở được server nhận SAU `onAuthFailed` → client `connected` dưới phiên đã hết, handler nhận tin.                                                                                                                                                                            |
+| F2a    | `processErrors.errors` có `unhandledRejection` (lỗi của `onAuthFailed` ném trong `.then` bị `void` ở `requestRefresh`).                                                                                                                                                                                                                   |
+| F2b    | `onListenerError` không được gọi: `.catch(() => false)` trong `sharedRefresh` nuốt lỗi.                                                                                                                                                                                                                                                   |
+| F2c    | `processErrors.errors` có `uncaughtException`: `refreshToken()` ném đồng bộ trong `sharedRefresh`, lỗi đi ngược qua handler `connect_error` của socket; client không tới `onAuthFailed`.                                                                                                                                                  |
+
+### Phiên viết code cần sửa
+
+1. **Lỗi #1** (O2b*): `online` tới khi `refreshInFlight !== null` thì **không** `socket.connect()`;
+   để nhánh kết quả của `requestRefresh` quyết định (`true` → kết nối bằng token mới; `'unavailable'`
+   → `offline` + chờ `online`; `false` → `failAuth`). Sau `online` chỉ được có **một** handshake mới.
+   Status lúc chờ test không kiểm, nhưng không được kẹt `connecting` khi refresh trả
+   `'unavailable'`. Phiên test đã thử tạm một cách sửa (kiểm `refreshInFlight` trong
+   `handleBrowserOnline`, báo `connecting` rồi return): 23/23 test network xanh; đã hoàn tác. Cân nhắc
+   thêm: `failAuth()` nên ngắt hẳn socket (`socket.disconnect()`) phòng trường hợp còn handshake
+   đang mở; `connect()` công khai lúc refresh chờ hiện đã bị chặn bởi status, nhưng `online` đi đường
+   riêng nên không được chặn.
+2. **F2**: lỗi do code app ném ra đi tới `onListenerError`, không lọt ra ngoài:
+   - `failAuth()` gọi `onAuthFailed()` qua `callListener` (hoặc tương đương); client vẫn dừng
+     (`offline`) trước khi gọi.
+   - `sharedRefresh()`: `refreshToken()` reject → `onListenerError(err)` rồi coi như `false`;
+     `refreshToken()` ném đồng bộ → cũng vậy (bọc lời gọi trong `try`, hoặc gọi trong
+     `Promise.resolve().then(...)` / `new Promise`), không để lỗi đi ngược vào handler của socket.
+   - Hành vi D-051 giữ nguyên: lỗi của `refreshToken` = `false` → `onAuthFailed` 1 lần (5b vẫn xanh).
+
+### Ghi chú về kỳ vọng đã điều chỉnh so với đề xuất của review
+
+- **M25**: review đề xuất kiểm "không `sync:since`". Code hiện tại gửi `sync:since` **đồng bộ trước**
+  khi báo `connected` (cố ý, D-052: tin server đẩy ngay sau handshake đã bị giữ), nên gói tin đó có
+  rời client. Server test không ghi nhận nó (DISCONNECT tới trước lúc server phát sự kiện) nhưng đó là
+  chi tiết thời gian của Socket.IO server, không nên khẳng định. Test M25 kiểm điều phân biệt được
+  mutant: không `onResyncRequired`, `idle`, `lastSeq` 0, và `connect()` sau đó không `sync:since`.
+- **M39b**: `offline` vì `onAuthFailed` đã có ở O3, nhưng ở đó `stop()` gỡ listener nên `online` không
+  tới client và mutant M39 không lộ ra (chỉ lộ nếu đồng thời có M37). M39b dùng `offline` vì server
+  từ chối handshake với lỗi không phải auth (`SERVER_BUSY`): listener còn gắn, chỉ cờ
+  `resumeOnOnline` chặn được.
+- **M37**: test kiểm `listenerCount() > 0` lúc đang chạy (không khoá số cụ thể) và `= 0` sau
+  `disconnect()`/`onAuthFailed`.
+
+### Kết quả phiên viết code vòng 2
+
+Không sửa file nào trong `test/`. 7 test đỏ đã xanh. Vitest báo `Tests 127 passed (127)`: đó là 115
+runtime + 12 type test (đếm theo file: ack 7, auth 24, batcher 12, connection 13, emit 6, network 23,
+subscriptions 8, sync 22). Con số "127 runtime + 12 type = 139" ở đầu mục này đếm nhầm; không test
+nào bị skip.
+
+- **Lỗi #1**: `handleBrowserOnline` thấy `refreshInFlight !== null` thì chỉ báo `connecting` rồi
+  return, không `socket.connect()`. Nhánh kết quả của `requestRefresh` đi tiếp như cũ (`true` →
+  `socket.connect()` một lần; `'unavailable'` → `resumeOnOnline = true`, `offline`; `false` →
+  `failAuth()`). Chọn `connecting` thay vì giữ `offline`: mạng đã có, client đang tự đi tiếp, UI
+  không nên hiện nút "Thử lại"; không kẹt vì mọi kết quả refresh đều đổi status (O2b-u kiểm).
+  `failAuth()` gọi `socket.disconnect()` trước `stop()` (phòng thủ cho O2b-f2; với sửa ở trên không
+  còn handshake nào mở trong các test hiện có).
+- **F2**: `callRefreshToken()` bọc `refreshToken()` trong `try` + `.catch`: lỗi → `onListenerError`
+  → `false`. `failAuth()` gọi `onAuthFailed()` qua `callListener`, sau `stop()` và `setStatus('offline')`.
+- Giới hạn còn lại: nếu chính `onListenerError` ném lỗi trên đường refresh thì lỗi đó vẫn lọt ra
+  (unhandled rejection), giống mọi chỗ khác dùng `onListenerError` từ T09.
+- Góp ý nhỏ: `browserTargets()` trả `null` khi `typeof EventTarget === 'undefined'`; comment `syncId`
+  ghi rõ là lớp phòng thủ; README thêm `createBatcher`/`clear()`, F2, `online` lúc refresh chờ.
+- Việc còn mở (không làm theo chỉ đạo): `online` khi đang `reconnecting` mà không có refresh chờ chưa
+  kick lại để đặt lại backoff. Đã ghi ở D-052.
+- F2a chưa kiểm "`connect()` sau `onAuthFailed` ném lỗi vẫn chạy"; code hiện tại đáp ứng (lỗi bị bắt
+  trong `callListener`, client đã `offline` nên `connect()` đi nhánh bình thường). Phiên test sẽ thêm.
+
+### Vòng 2b (phiên viết test, sau khi phiên code sửa lỗi #1 và F2)
+
+Chỉ sửa `test/**` và mục này; `src/` không đổi. Tổng: **130 test (118 runtime + 12 type), xanh hết**.
+
+Test mới / đổi:
+
+| Test                | Nội dung                                                                                                                                                                                                                                                |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| F2d                 | Sau F2a (`onAuthFailed` ném lỗi): `setToken` sang token hợp lệ rồi `connect()` → `connected`; đúng một handshake mới; không lỗi nào lọt ra, `onListenerError` vẫn 1 lần.                                                                                |
+| F2e                 | Như F2d, sau F2b (`refreshToken` reject); `refreshToken` vẫn 1 lần.                                                                                                                                                                                     |
+| O2b-f3              | `connect()` công khai lúc refresh chờ (status `offline` vì trình duyệt offline) mở handshake token-1 (server giữ câu trả lời); refresh `false` → `onAuthFailed` 1 lần; câu trả lời "nhận" tới sau không làm client `connected`, handler không nhận tin. |
+| O2b* (helper chung) | Thêm `expect(status).toBe('connecting')` ngay sau `online` lúc refresh chờ (D-052 vòng 2).                                                                                                                                                              |
+
+Mutation trên code mới (áp tạm, chạy cả suite, `git checkout -- src`):
+
+| Mutant                                                              | Kết quả                                                                           |
+| ------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| (a) bỏ guard `refreshInFlight !== null` trong `handleBrowserOnline` | bị bắt: O2b, O2b-u, O2b-f, O2b-f2                                                 |
+| (b) bỏ `socket.disconnect()` trong `failAuth()`                     | bị bắt: O2b-f3 (test mới). Trước O2b-f3 mutant này sống, đúng như phiên code nói. |
+| (c) `callRefreshToken` lỗi → `'unavailable'`                        | bị bắt: 5b, F2b, F2c, F2e                                                         |
+| (d) `onAuthFailed` trước `stop()`/`setStatus('offline')`            | bị bắt: M23                                                                       |
+| (e) `online` lúc refresh chờ báo `reconnecting`                     | bị bắt: O2b, O2b-u, O2b-f, O2b-f2 (nhờ `expect` mới trong helper chung)           |
+| (f) `callRefreshToken` không gọi `onListenerError`                  | bị bắt: F2b, F2c, F2e                                                             |
+
+Ghi chú (b): với guard của `online`, đường duy nhất còn handshake mở lúc `failAuth()` mà test tái hiện
+được là `connect()` công khai khi status `offline` trong lúc refresh chờ (`connect()` chỉ chặn theo
+status, không xét `refreshInFlight`). Vì vậy `socket.disconnect()` trong `failAuth()` không chỉ là
+phòng thủ: O2b-f3 cần nó.

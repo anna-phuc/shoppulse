@@ -715,6 +715,22 @@ Bổ sung (T10), không đổi mục 1–5:
   `connected` → `sync:since`; đang có sync chờ thì không gửi thêm.
 - `simulateOffline(ms)` trả `boolean`: `true` nếu đã bắt đầu, `false` nếu không làm gì (tắt vì
   `NODE_ENV === 'production'` mà không có `enableDemoTools`, hoặc chưa `connected`).
+- Bổ sung sau review T10 (vòng 2):
+  - `online` tới khi lượt refresh còn chờ → **không** mở handshake, chỉ báo `connecting`; kết quả
+    refresh quyết định (`true` → một handshake bằng token mới; `'unavailable'` → `offline`, chờ
+    `online`; `false` → `onAuthFailed()`). Lý do: token hiện có lúc đó là token cũ; handshake bằng
+    nó tạo CONNECT thứ hai và lời từ chối tới muộn bị tính là lượt refresh mới → `onAuthFailed` oan
+    (lỗi #1). Báo `connecting` (không giữ `offline`) vì mạng đã có và client đang tự đi tiếp; không
+    kẹt ở đó vì mọi kết quả refresh đều đổi status.
+  - `failAuth()` ngắt hẳn socket (`socket.disconnect()`, trước `stop()`) rồi mới báo `offline` và
+    gọi `onAuthFailed()`: handshake còn mở không được làm client sống lại dưới phiên đã hết.
+  - Lỗi của code app trên đường refresh tới `onListenerError`, không thành unhandled rejection hay
+    lỗi đi ngược vào handler của socket: `refreshToken()` reject hoặc ném đồng bộ → báo lỗi rồi coi
+    như `false` (D-051, như T09; không đổi thành `'unavailable'`, phân loại lỗi mạng là việc lớp
+    bọc ở app); `onAuthFailed()` ném lỗi → báo lỗi, client vẫn đã dừng (`offline`), `connect()` sau
+    đó vẫn chạy.
+  - Còn mở, chưa làm: `online` khi đang `reconnecting` (Manager chờ backoff, không có refresh chờ)
+    chưa đặt lại backoff; trình duyệt thường đã báo `offline` trước nên hiếm gặp.
 
 ## D-053 – Admin T11: realtime vào Redux, một lần ghi cache cho mỗi lô
 - Luồng: `RealtimeClient.onBatch` → `socket/eventsReceived(events)` → listener vá cache RTK Query.
