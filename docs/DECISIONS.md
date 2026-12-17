@@ -1186,6 +1186,61 @@ Bổ sung (T10), không đổi mục 1–5:
   (`sp_admin_theme`, `sp_refresh_admin` cùng tên ở mọi instance). Hai agent/instance thử thật cùng
   lúc sẽ ghi đè cookie của nhau, gây đăng xuất hoặc đổi theme không rõ lý do; khi thử thật chỉ chạy
   một instance tại một thời điểm.
+- **Đã làm** (PR `fix/multi-tab-refresh-lock`, sau T17, cho cả Admin và Customer; T22 không làm lại):
+  - `withRefreshLock(call)` trong `apps/admin/src/features/auth/sessionRefresher.ts` và
+    `apps/customer/src/lib/auth/sessionRefresher.ts` (mỗi app một bản, không đặt vào `packages/**`):
+    `navigator.locks.request(REFRESH_LOCK_NAME, () => call())`. Tên lock riêng mỗi app:
+    `shoppulse.refresh.admin`, `shoppulse.refresh.customer` (cookie refresh khác nhau, D-049, nên hai
+    app không cần chờ nhau; origin khác nhau thì lock vốn đã tách, tên riêng để không phụ thuộc vào
+    điều đó).
+  - Trong lock là **cả** `call()`: `fetch` + đọc body + phân loại. Lock nhả khi callback resolve, tức
+    sau khi response đã về; trình duyệt xử lý `Set-Cookie` lúc nhận header, trước khi `fetch` resolve,
+    nên lúc nhả lock cookie mới đã nằm trong jar.
+  - Mutex trong tab (D-104) giữ nguyên và nằm **ngoài** lock: `inFlight ??= withRefreshLock(call)`.
+    Trong một tab nhiều lời gọi đồng thời vẫn chỉ xin lock một lần, gửi một request.
+  - Không có `navigator.locks` (jsdom, trình duyệt cũ, trang không phải secure context: thuộc tính
+    `[SecureContext]` không có trên `navigator`) → gọi `call()` không lock, như trước.
+  - `call()` không bao giờ reject (tự phân loại D-045), nên phân loại `rejected`/`unavailable` không
+    đổi. `locks.request` chỉ reject khi không lấy được lock (vd. `SecurityError`); khi đó, nếu
+    callback chưa chạy thì gọi `call()` không lock (không kẹt ở `unavailable` mãi), nếu đã chạy thì
+    trả `unavailable` (không gửi request lần hai). Không có unhandled rejection.
+- **Vì sao tab vào sau nhận 200** (đã đọc `apps/server/src/modules/auth`, không sửa):
+  `authService.refresh` tìm token theo hash; token đã `revokedAt` → `revokeFamily` + 401 (reuse
+  detection); token hợp lệ → trong transaction `updateMany({ id, revokedAt: null })` thu hồi token cũ
+  (count 0 nghĩa là request khác vừa dùng nó → cũng `revokeFamily` + 401) rồi tạo token mới cùng
+  family; route đặt `Set-Cookie` mới (401 thì xoá cookie). Có lock: tab A xoay vòng T0 → T1, cookie
+  T1 được ghi trước khi lock nhả; tab B vào lock, trình duyệt gắn cookie **lúc gửi** nên B gửi T1 (chưa
+  bị thu hồi) → xoay vòng T1 → T2, 200. Không request nào mang token đã thu hồi, nên nhánh reuse
+  detection không bao giờ chạy với hai tab hợp lệ; kiểm tra trên server giữ nguyên. Access token của
+  A vẫn dùng được (JWT không trạng thái, `requireAuth` chỉ verify chữ ký và hạn), nên B xoay vòng tiếp
+  không ảnh hưởng A. Không lock: A và B cùng gửi T0, một bên thắng, bên kia vào nhánh count 0 → thu
+  hồi cả family (gồm T1 vừa cấp cho bên thắng) và xoá cookie → cả hai tab mất phiên ở lần refresh sau.
+- Giới hạn còn lại (chấp nhận):
+  - Tab đang giữ lock mà `fetch` treo thì tab khác chờ theo; không thêm timeout vì nhả lock khi request
+    còn bay là đúng điều D-110 tránh. Trình duyệt tự nhả lock khi tab đóng/crash.
+  - Server đã xoay vòng nhưng response mất trên đường về (mất mạng đúng lúc) → cookie không được cập
+    nhật, lần sau gửi token đã thu hồi → family bị thu hồi. Đã có từ trước, lock không giải quyết.
+  - Trình duyệt không có Web Locks vẫn có thể gặp race giữa tab như trước.
+  - Production (D-114): cookie `Partitioned` theo site của app, Web Locks theo storage key; app là
+    trang cấp cao nhất nên các tab cùng app chung cả ngăn cookie lẫn phạm vi lock.
+- Test (`sessionRefresher.test.ts` mỗi app, `navigator.locks` giả là một hàng đợi trong file test):
+  hai refresher (hai tab) gọi cùng lúc, MSW giữ response đầu bằng `deferred` → khi server đã nhận
+  request 1, log chỉ có `grant, request:1`; thả ra thì log đúng thứ tự
+  `grant, request:1, response, release, grant, request:2, response, release` (`response` ghi khi
+  `fetch` resolve) và tên lock là tên của app; trong một tab 2 lời gọi → 1 lần xin lock, 1 request;
+  401/lỗi mạng trong lock vẫn `rejected`/`unavailable`; không có `navigator.locks` → vẫn refresh;
+  `request` reject trước callback → refresh không lock.
+- Mutation (mỗi app): (a) nhả lock trước khi response về (callback chỉ khởi động `call()` rồi trả
+  ngay) → test hai tab đỏ (`request:2` tới trước khi response 1 về); (b) dùng chung tên
+  `shoppulse.refresh` cho hai app → test hai tab và test mutex đỏ (kiểm tên); (c) bỏ nhánh không có
+  `navigator.locks` → TypeError, Admin 16/20 và Customer 11/15 test đỏ.
+- Thử thật (Browser pane, bản `next build` + `next start` cổng 3110, server cổng 4110, DB riêng):
+  2 tab Admin cùng đăng nhập, hẹn `location.reload()` cùng một mốc thời gian ở cả hai tab (2 lần) →
+  cả hai tab vẫn đăng nhập, mỗi tab một `/auth/refresh` 200, request tab sau bắt đầu 3–13 ms sau
+  khi response tab trước xong. Giữ lock `shoppulse.refresh.admin` 3 giây ở tab A rồi F5 tab B → refresh
+  của B bắt đầu 2 ms sau khi lock nhả (chờ ~3 giây), vẫn 200. Gọi thẳng `/auth/refresh` hai lần song
+  song trong trang: trong lock → 200, 200; không lock → 200, 401 và lần sau 401 (family bị thu hồi),
+  đúng hành vi server mô tả ở trên.
 
 ## D-111 – `GET /orders` lọc theo `customerId` (server + Admin), `acceptsNewOrder` so cả khách
 - Bối cảnh: Inbox cần hiện đơn gần nhất của khách đang chat. Tìm bằng `q` theo tên không chắc
