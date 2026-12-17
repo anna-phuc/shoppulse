@@ -1,74 +1,36 @@
 # ShopPulse
 
-Dashboard bán hàng realtime: Admin theo dõi và xử lý đơn, khách hàng thấy trạng thái đơn cập nhật tức thì.
-Monorepo gồm 2 app Next.js, 1 server Express + Socket.IO và các package TypeScript dùng chung.
+A real-time sales dashboard: orders, KPIs, inventory and chat stream live over Socket.IO, with automatic reconnect and replay of missed events.
 
-## Yêu cầu môi trường
+<!-- Demo GIF (docs/demo.gif) will be added here after deployment. -->
 
-- Node.js 26 (LTS), xem `.nvmrc` — `nvm use`
-- pnpm 12.29.0, xem trường `packageManager` trong `package.json`
+**Live demo: coming in the next commit.**
+Demo account: `admin@shoppulse.dev` / `Admin@12345`, or click **"Dùng tài khoản demo"** (Use demo account) on the sign-in page.
 
-## Chạy local
+## Try it in 1 minute
 
-```bash
-pnpm install
-cp apps/admin/.env.example apps/admin/.env.local
-cp apps/customer/.env.example apps/customer/.env.local
-cp apps/server/.env.example apps/server/.env
-```
+The Admin UI is in Vietnamese; button labels are quoted as they appear.
 
-Mở `apps/server/.env` và điền `JWT_SECRET` (bắt buộc, tối thiểu 32 ký tự; thiếu thì server dừng ngay
-khi khởi động). Tạo giá trị ngẫu nhiên bằng:
+1. **"Đơn hàng"** (Orders): change an order's status. The list and the **"Tổng quan"** (Overview) KPIs update instantly. Open a second tab and watch it follow.
+2. **"Cài đặt"** (Settings) → **Simulator**: switch to **Burst** (50 events/s for 30 s) and watch orders pour in.
+3. **"Cài đặt"** → **"Giả lập mất mạng 10 giây"** (simulate offline for 10 s). Orders created while offline are replayed when the connection comes back (`sync:since`).
 
-```bash
-openssl rand -base64 48
-```
+## Tech stack
 
-Tạo database SQLite và dữ liệu mẫu, rồi chạy cả 3 app:
+- **Admin:** Next.js 16 (App Router), Ant Design 6, Redux Toolkit + RTK Query
+- **Server:** Express 5, Socket.IO 4, Prisma 7 + SQLite (better-sqlite3), Zod
+- **Shared:** TypeScript (strict), pnpm + Turborepo monorepo, Vitest, GitHub Actions
+- **Hosting:** Admin on Vercel, server on Railway (Docker)
+- **Customer portal: coming soon**
 
-```bash
-pnpm db:reset
-pnpm dev
-```
+## Demo notes
 
-`pnpm db:reset` xoá file SQLite tại `DATABASE_URL` (mặc định `apps/server/dev.db`), chạy migration rồi seed
-lại dữ liệu cố định: 50 khách, 30 sản phẩm, 200 đơn trong 7 ngày gần nhất, 10 hội thoại. Script từ chối chạy
-khi `NODE_ENV=production`, khi URL không phải `file:…db` hoặc file nằm ngoài `apps/server/`.
+- The free server sleeps when idle, so the first visit may take ~30–60 s. If you see **"Không kết nối được máy chủ"** (cannot reach the server), wait a few seconds and press **"Thử lại"** (Retry). You stay signed in.
+- Data lives in SQLite on a small volume and is seeded automatically on first boot. It may be reset at any time.
+- Safari < 26.2: refreshing the page signs you out (the refresh cookie is a partitioned cross-site cookie).
 
-| Lệnh (chạy trong `apps/server` hoặc `pnpm -F @shoppulse/server <lệnh>`) | Việc làm                                            |
-| ----------------------------------------------------------------------- | --------------------------------------------------- |
-| `db:reset`                                                              | Xoá DB → `migrate deploy` → seed                    |
-| `db:migrate`                                                            | Tạo migration mới sau khi sửa `schema.prisma`       |
-| `db:deploy`                                                             | Áp dụng các migration chưa chạy                     |
-| `db:seed`                                                               | Xoá dữ liệu trong các bảng rồi seed lại             |
-| `db:generate`                                                           | Sinh lại Prisma Client (tự chạy sau `pnpm install`) |
+## Built with
 
-**Tài khoản demo** (chỉ dùng cho môi trường demo, không phải mật khẩu thật):
+Built with Claude Code. I wrote the product spec and broke it into tasks; Claude Code agents implemented each task on its own branch and pull request; every plan and PR went through a review step (an AI reviewer plus my own checks), with manual mutation-testing results recorded in each PR.
 
-| Vai trò | Email                 | Mật khẩu      | Ghi chú                                            |
-| ------- | --------------------- | ------------- | -------------------------------------------------- |
-| Admin   | `admin@shoppulse.dev` | `Admin@12345` |                                                    |
-| Khách   | `khach@shoppulse.dev` | `Khach@12345` | 6 đơn ở đủ các trạng thái, 1 hội thoại 10 tin nhắn |
-
-| App                       | Cổng | URL                          |
-| ------------------------- | ---- | ---------------------------- |
-| Admin Dashboard           | 3000 | http://localhost:3000/admin  |
-| Customer Portal           | 3001 | http://localhost:3001        |
-| Server (REST + WebSocket) | 4000 | http://localhost:4000/health |
-
-Các lệnh khác: `pnpm build`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm format`.
-Chạy riêng một app/package: `pnpm -F @shoppulse/<tên> <script>`.
-
-## Demo
-
-## Kiến trúc
-
-## Why RTK here and Context there?
-
-## Why middleware over onCacheEntryAdded?
-
-## Hiệu năng
-
-## Testing
-
-## Deploy
+Spec: [docs/SPEC.md](docs/SPEC.md) · Decisions: [docs/DECISIONS.md](docs/DECISIONS.md) · Run locally: [docs/LOCAL-DEV.md](docs/LOCAL-DEV.md)
