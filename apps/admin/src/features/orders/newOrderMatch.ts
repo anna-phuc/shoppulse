@@ -33,7 +33,5 @@ export function acceptsNewOrder(args: OrderFilters, order: Order): boolean {
 
 /** Trang 1, không lọc, sort mới nhất (cỡ trang tuỳ ý): xem được mọi đơn mới ngay khi tới. */
 export function isNewestView(args: OrderFilters): boolean {
-  return (
-    args.page === 1 && args.sort === DEFAULT_ORDER_FILTERS.sort && !hasActiveFilters(args)
-  );
+  return args.page === 1 && args.sort === DEFAULT_ORDER_FILTERS.sort && !hasActiveFilters(args);
 }

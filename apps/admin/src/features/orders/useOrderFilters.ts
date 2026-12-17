@@ -90,6 +90,17 @@ export function useOrderFilters() {
     );
   }, [replaceUrl]);
 
+  /**
+   * Về bảng "mới nhất" (banner đơn mới): trang 1, bỏ lọc, sort mới nhất; giữ cỡ trang và Drawer
+   * đang mở. Trả bộ lọc vừa ghi lên URL để caller tải lại đúng bảng đó.
+   */
+  const showNewest = useCallback((): OrderFilters => {
+    const { filters: current, orderId } = locationNow();
+    const next = { ...DEFAULT_ORDER_FILTERS, pageSize: current.pageSize };
+    replaceUrl(next, orderId);
+    return next;
+  }, [replaceUrl]);
+
   const openOrder = useCallback(
     (id: string) => {
       const { filters: current, orderId } = locationNow();
@@ -114,5 +125,14 @@ export function useOrderFilters() {
     else window.history.replaceState(null, '', base);
   }, [router, urlFor]);
 
-  return { filters, openOrderId, setFilters, setPage, clearFilters, openOrder, closeOrder };
+  return {
+    filters,
+    openOrderId,
+    setFilters,
+    setPage,
+    clearFilters,
+    showNewest,
+    openOrder,
+    closeOrder,
+  };
 }

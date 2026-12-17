@@ -3,12 +3,14 @@
 import type { OrderListItem, OrderSort, Paginated } from '@shoppulse/shared-types';
 import { Button, Empty, Table, Typography, type TableColumnsType, type TableProps } from 'antd';
 import type { SortOrder } from 'antd/es/table/interface';
+import type { HTMLAttributes } from 'react';
 
 import { formatVnd } from '@/shared/formatVnd';
 import { RelativeTime } from '@/shared/RelativeTime';
 import { StatusTag } from '@/shared/StatusTag';
 
 import { DEFAULT_ORDER_FILTERS, hasActiveFilters, type OrderFilters } from './orderFilters';
+import styles from './OrdersTable.module.css';
 
 const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
 
@@ -23,9 +25,21 @@ function sortOrderOf(sort: OrderSort, field: SortField): SortOrder {
 const totalQuantity = (order: OrderListItem) =>
   order.items.reduce((sum, item) => sum + item.qty, 0);
 
+/** Thuộc tính của `<tr>`: thêm `data-*` cho trạng thái dòng (CSS và test đọc). */
+type RowProps = HTMLAttributes<HTMLElement> & Record<`data-${string}`, string | undefined>;
+
+/** Đơn đổi trạng thái qua realtime, không còn khớp bộ lọc trạng thái đang chọn (vẫn giữ trong trang). */
+function isStale(order: OrderListItem, filters: OrderFilters): boolean {
+  return Boolean(
+    filters.status && filters.status.length > 0 && !filters.status.includes(order.status),
+  );
+}
+
 type Props = {
   data: Paginated<OrderListItem> | undefined;
   isFetching: boolean;
+  /** Đơn mới vừa chèn qua realtime, đang được highlight. */
+  highlightedIds?: ReadonlySet<string>;
   filters: OrderFilters;
   selectedIds: readonly string[];
   onSelect: (ids: string[]) => void;
@@ -43,6 +57,7 @@ type Props = {
 export function OrdersTable({
   data,
   isFetching,
+  highlightedIds,
   filters,
   selectedIds,
   onSelect,
@@ -68,7 +83,12 @@ export function OrdersTable({
         </Typography.Link>
       ),
     },
-    { title: 'Khách', dataIndex: 'customerName' },
+    {
+      title: 'Khách',
+      dataIndex: 'customerName',
+      // Đơn vừa tới qua realtime có thể chưa có tên khách (payload không kèm tên, D-053).
+      render: (name: string) => name || '—',
+    },
     {
       title: 'Số lượng',
       key: 'quantity',
@@ -140,6 +160,7 @@ export function OrdersTable({
   return (
     <Table<OrderListItem>
       rowKey="id"
+      className={styles.table}
       columns={columns}
       dataSource={data?.items ?? []}
       loading={isFetching}
@@ -151,7 +172,9 @@ export function OrdersTable({
           onSelect(keys.map(String));
         },
       }}
-      onRow={(order) => ({
+      onRow={(order): RowProps => ({
+        'data-highlighted': highlightedIds?.has(order.id) ? 'true' : undefined,
+        'data-stale': isStale(order, filters) ? 'true' : undefined,
         onClick: (event) => {
           // Bấm ô chọn (checkbox) không mở Drawer.
           if (

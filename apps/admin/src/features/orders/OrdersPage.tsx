@@ -1,22 +1,45 @@
 'use client';
 
 import { Alert, Button } from 'antd';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { PageTitle } from '@/shared/PageTitle';
+import { useAppDispatch } from '@/store/hooks';
 
 import { BulkActionBar } from './BulkActionBar';
+import { NewOrdersBanner } from './NewOrdersBanner';
+import { ordersViewChanged } from './newOrdersSlice';
 import { OrderDrawer } from './OrderDrawer';
 import { OrderFiltersBar } from './OrderFiltersBar';
 import { orderFiltersToParams } from './orderFilters';
-import { useGetOrdersQuery } from './ordersApi';
+import { ordersApi, useGetOrdersQuery } from './ordersApi';
 import { OrdersTable } from './OrdersTable';
+import { useHighlightedOrders } from './useHighlightedOrders';
 import { useOrderFilters } from './useOrderFilters';
 
 export function OrdersPage() {
-  const { filters, openOrderId, setFilters, setPage, clearFilters, openOrder, closeOrder } =
-    useOrderFilters();
+  const {
+    filters,
+    openOrderId,
+    setFilters,
+    setPage,
+    clearFilters,
+    showNewest,
+    openOrder,
+    closeOrder,
+  } = useOrderFilters();
   const { data, isFetching, isError, refetch } = useGetOrdersQuery(filters);
+  const dispatch = useAppDispatch();
+  const highlightedIds = useHighlightedOrders();
+
+  // Báo bảng đang xem cho banner đơn mới (đếm đơn bảng này không hiện được; về trang 1 không lọc
+  // thì về 0). Rời màn Orders → không còn bảng nào.
+  useEffect(() => {
+    dispatch(ordersViewChanged(filters));
+    return () => {
+      dispatch(ordersViewChanged(null));
+    };
+  }, [dispatch, filters]);
 
   // Lựa chọn gắn với đúng trang/bộ lọc đang xem: đổi trang hay bộ lọc là bỏ chọn.
   const viewKey = orderFiltersToParams(filters).toString();
@@ -35,6 +58,18 @@ export function OrdersPage() {
     <>
       <PageTitle>Đơn hàng</PageTitle>
       <OrderFiltersBar filters={filters} onChange={setFilters} onClear={clearFilters} />
+      <NewOrdersBanner
+        onView={() => {
+          const newest = showNewest();
+          // Tải lại đúng bảng đó (kể cả khi còn cache cũ); hook sẽ dùng chung request này.
+          void dispatch(
+            ordersApi.endpoints.getOrders.initiate(newest, {
+              forceRefetch: true,
+              subscribe: false,
+            }),
+          );
+        }}
+      />
       {isError && !isFetching && (
         <Alert
           type="error"
@@ -61,6 +96,7 @@ export function OrdersPage() {
       <OrdersTable
         data={data}
         isFetching={isFetching}
+        highlightedIds={highlightedIds}
         filters={filters}
         selectedIds={selectedIds}
         onSelect={(ids) => {
