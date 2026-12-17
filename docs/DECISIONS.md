@@ -757,9 +757,10 @@ Bổ sung (T10), không đổi mục 1–5:
   bất kỳ) → về 0. "Xem": trang 1, bỏ lọc, sort `createdAt:desc`, giữ `pageSize` và Drawer, tải lại
   đúng bảng đó (`forceRefetch`).
 - Chèn đơn mới khi bảng là trang 1, sort mới nhất, bộ lọc trạng thái/ngày (ngày VN, D-102) khớp.
-  **Có `q` → coi là không khớp** (q tìm cả tên khách mà payload không có tên). Đơn đã có trong trang
-  không chèn lại. `order:updated` chỉ nhận `version` lớn hơn (chặt); đơn không còn khớp bộ lọc
-  trạng thái giữ nguyên chỗ, làm mờ.
+  **Có `q` → coi là không khớp:** server tìm `q` theo `nameSearch` đã chuẩn hoá (D-024) và theo
+  mã; chép lại cách so đó ở client dễ lệch, nên báo bằng banner thay vì chèn có thể sai. Đơn đã có
+  trong trang không chèn lại. `order:updated` chỉ nhận `version` lớn hơn (chặt); đơn không còn khớp
+  bộ lọc trạng thái giữ nguyên chỗ, làm mờ.
 - **Tên khách:** dòng mới lấy `customerName` từ chính payload `order:created` (D-108 đổi payload
   thành `OrderListItem`), qua một hàm duy nhất `orderRowFromCreated`. Không tra tên trong cache.
   `order:updated` và response/ack cập nhật trạng thái vẫn là `Order`: luôn **gộp** trường của

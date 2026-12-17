@@ -16,8 +16,8 @@ export function vnDateOf(iso: string): string {
 
 /**
  * Bảng với bộ lọc `args` có hiện đơn vừa tạo ở đầu trang không: trang 1, sort mới nhất, và bộ lọc
- * khớp đơn. Có `q` → coi là **không** khớp: `q` tìm cả theo tên khách mà payload `order:created`
- * không có tên, nên không biết chắc; khi đó banner báo đơn mới thay vì chèn sai.
+ * khớp đơn. Có `q` → coi là không khớp: server tìm `q` theo `nameSearch` đã chuẩn hoá (D-024) và
+ * theo mã; chép lại cách so đó ở client dễ lệch, nên báo bằng banner thay vì chèn có thể sai.
  */
 export function acceptsNewOrder(args: OrderFilters, order: Order): boolean {
   if (args.page !== 1 || args.sort !== 'createdAt:desc') return false;
