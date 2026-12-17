@@ -28,16 +28,24 @@ describe('connect_error UNAUTHORIZED', () => {
   it('4. refreshToken được gọi đúng 1 lần → kết nối lại thành công với token mới', async () => {
     const server = await startServer({ tokens: ['token-2'] });
     const { client, refreshToken, onAuthFailed, setToken } = createTestClient(server);
+    const refreshCalled = deferred<undefined>();
+    const refreshResult = deferred<boolean>();
     refreshToken.mockImplementation(() => {
-      setToken('token-2');
-      return Promise.resolve(true);
+      refreshCalled.resolve(undefined);
+      return refreshResult.promise;
     });
 
     client.connect();
+    await refreshCalled.promise;
+    // Refresh đang chờ: client chưa được thử lại bằng token cũ.
+    expect(server.handshakes).toEqual([{ token: 'token-1', accepted: false }]);
+    setToken('token-2');
+    refreshResult.resolve(true);
+
     expect(await server.waitForHandshake(2)).toEqual({ token: 'token-2', accepted: true });
     await waitForStatus(client, 'connected');
 
-    expect(server.handshakes[0]).toEqual({ token: 'token-1', accepted: false });
+    expect(server.handshakes).toHaveLength(2);
     expect(refreshToken).toHaveBeenCalledTimes(1);
     expect(onAuthFailed).not.toHaveBeenCalled();
   });
@@ -98,11 +106,13 @@ describe('server ngắt với lý do "io server disconnect" (token hết hạn, 
   it('10. reconnecting → refreshToken đúng 1 lần → kết nối lại với token mới', async () => {
     const server = await startServer({ tokens: ['token-1', 'token-2'] });
     const { client, refreshToken, onAuthFailed, setToken } = createTestClient(server);
+    const refreshCalled = deferred<undefined>();
+    const refreshResult = deferred<boolean>();
     let statusDuringRefresh: ConnectionStatus | undefined;
     refreshToken.mockImplementation(() => {
       statusDuringRefresh = client.status;
-      setToken('token-2');
-      return Promise.resolve(true);
+      refreshCalled.resolve(undefined);
+      return refreshResult.promise;
     });
     client.connect();
     await waitForStatus(client, 'connected');
@@ -110,6 +120,11 @@ describe('server ngắt với lý do "io server disconnect" (token hết hạn, 
 
     server.revoke('token-1');
     server.kickAll();
+    await refreshCalled.promise;
+    // Refresh đang chờ: chưa có handshake nào sau lần kết nối đầu (không thử lại bằng token cũ).
+    expect(server.handshakes).toHaveLength(1);
+    setToken('token-2');
+    refreshResult.resolve(true);
 
     expect(await server.waitForHandshake(2)).toEqual({ token: 'token-2', accepted: true });
     await waitForStatus(client, 'connected');
