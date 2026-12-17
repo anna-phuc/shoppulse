@@ -39,7 +39,15 @@ const rowOf = (code: string) => {
 const banner = () => screen.queryByRole('status');
 
 const created = (code: string, overrides: Partial<OrderListItem> = {}) =>
-  orderCreated(toOrder(makeOrder({ code, customerId: 'c_new', status: 'pending', ...overrides })));
+  orderCreated(
+    makeOrder({
+      code,
+      customerId: 'c_new',
+      customerName: 'Lê Thị Mới',
+      status: 'pending',
+      ...overrides,
+    }),
+  );
 
 describe('Orders: banner đơn mới', () => {
   it('ở trang 2 → bảng không đổi, banner "Có N đơn mới"; bấm Xem → về trang 1 không lọc (giữ cỡ trang), tải lại, banner mất', async () => {
@@ -97,8 +105,7 @@ describe('Orders: banner đơn mới', () => {
     expect(rows[0]?.textContent).toContain('SP9001');
     expect(rowOf('SP9001').dataset.highlighted).toBe('true');
     expect(rowOf('SP1001').dataset.highlighted).toBeUndefined();
-    // Payload realtime không có tên khách; không có trong cache → "—".
-    expect(within(rowOf('SP9001')).getByText('—')).toBeTruthy();
+    expect(within(rowOf('SP9001')).getByText('Lê Thị Mới')).toBeTruthy();
 
     act(() => {
       vi.advanceTimersByTime(HIGHLIGHT_MS - 1);

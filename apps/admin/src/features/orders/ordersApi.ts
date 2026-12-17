@@ -11,6 +11,7 @@ import { api } from '@/services/api';
 import type { AppThunk } from '@/store';
 
 import { orderFiltersToParams, type OrderFilters } from './orderFilters';
+import { mergeOrderFields } from './orderRows';
 
 export type UpdateOrderStatusArgs = { id: string; to: OrderStatus; version: number };
 export type BulkUpdateStatusArgs = { items: { id: string; version: number }[]; to: OrderStatus };
@@ -71,14 +72,14 @@ export const orderSaved =
   (dispatch, getState) => {
     dispatch(
       ordersApi.util.updateQueryData('getOrder', order.id, (draft) => {
-        if (order.version >= draft.version) Object.assign(draft, order);
+        if (order.version >= draft.version) mergeOrderFields(draft, order);
       }),
     );
     for (const args of ordersApi.util.selectCachedArgsForQuery(getState(), 'getOrders')) {
       dispatch(
         ordersApi.util.updateQueryData('getOrders', args, (draft) => {
           const row = draft.items.find((item) => item.id === order.id);
-          if (row && order.version >= row.version) Object.assign(row, order);
+          if (row && order.version >= row.version) mergeOrderFields(row, order);
         }),
       );
     }

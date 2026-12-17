@@ -42,14 +42,13 @@ async function storeWithPages(argsList: OrderFilters[]) {
 }
 
 const newOrder = (overrides: Parameters<typeof makeOrder>[0] = {}) =>
-  toOrder(
-    makeOrder({
-      customerId: 'c_new',
-      createdAt: '2026-12-16T03:00:00.000Z',
-      status: 'pending',
-      ...overrides,
-    }),
-  );
+  makeOrder({
+    customerId: 'c_new',
+    customerName: 'Lê Thị Mới',
+    createdAt: '2026-12-16T03:00:00.000Z',
+    status: 'pending',
+    ...overrides,
+  });
 
 describe('listener realtime: order:created', () => {
   it('(1) cache trang 1 không lọc → đơn ở đầu, độ dài không quá pageSize, total + 1', async () => {
@@ -108,19 +107,19 @@ describe('listener realtime: order:created', () => {
     expect(store.getState().newOrders.newOrdersPending).toBe(0);
   });
 
-  it('tên khách lấy từ cache theo customerId; không có thì để trống', async () => {
+  it('dòng mới hiện đúng tên khách của đơn', async () => {
     const { store, list } = await storeWithPages([pageOne]);
 
     store.dispatch(
       eventsReceived([
-        orderCreated(newOrder({ id: 'o_known', customerId: firstRow.customerId })),
-        orderCreated(newOrder({ id: 'o_unknown', customerId: 'c_none' })),
+        orderCreated(newOrder({ id: 'o_a', customerId: 'c_a', customerName: 'Trần Văn A' })),
+        orderCreated(newOrder({ id: 'o_b', customerId: 'c_b', customerName: 'Phạm Thị B' })),
       ]),
     );
 
     const items = list(pageOne)?.items ?? [];
-    expect(items.find((row) => row.id === 'o_known')?.customerName).toBe(firstRow.customerName);
-    expect(items.find((row) => row.id === 'o_unknown')?.customerName).toBe('');
+    expect(items.find((row) => row.id === 'o_a')?.customerName).toBe('Trần Văn A');
+    expect(items.find((row) => row.id === 'o_b')?.customerName).toBe('Phạm Thị B');
   });
 });
 

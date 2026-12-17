@@ -5,7 +5,6 @@ import { api } from '@/services/api';
 import { eventsReceived, resyncRequired } from '@/socket/socketActions';
 import type { RootState } from '@/store';
 
-import { customerNameFor } from './customerName';
 import { patchOrderDetail, patchOrdersPage } from './ordersCachePatch';
 
 /** Ghi đè `data`, giữ nguyên trạng thái request và hẹn giờ dọn cache của entry đang có. */
@@ -31,9 +30,7 @@ export function registerRealtimeListeners(startListening: TypedStartListening<Ro
       const pages = [];
       for (const entry of ordersApi.util.selectEntriesForEndpoint(state, 'getOrders')) {
         if (!entry.data) continue;
-        const next = patchOrdersPage(entry.data, entry.originalArgs, events, (order) =>
-          customerNameFor(order, state),
-        );
+        const next = patchOrdersPage(entry.data, entry.originalArgs, events);
         if (next !== entry.data) {
           pages.push({ endpointName: 'getOrders' as const, arg: entry.originalArgs, value: next });
         }

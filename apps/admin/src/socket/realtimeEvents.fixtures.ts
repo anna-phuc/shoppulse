@@ -8,9 +8,10 @@ export function toOrder(item: OrderListItem): Order {
   return order;
 }
 
-export function orderCreated(order: Order): SyncedEvent {
+/** `order:created` mang cả `customerName` như hợp đồng D-108 (`OrderListItem`). */
+export function orderCreated(row: OrderListItem): SyncedEvent {
   seq += 1;
-  return { event: 'order:created', envelope: { seq, ts: order.createdAt, payload: order } };
+  return { event: 'order:created', envelope: { seq, ts: row.createdAt, payload: row } };
 }
 
 export function orderUpdated(order: Order): SyncedEvent {

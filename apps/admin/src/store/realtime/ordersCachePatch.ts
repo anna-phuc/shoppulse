@@ -1,14 +1,9 @@
-import type {
-  Order,
-  OrderDetail,
-  OrderListItem,
-  Paginated,
-  SyncedEvent,
-} from '@shoppulse/shared-types';
+import type { OrderDetail, OrderListItem, Paginated, SyncedEvent } from '@shoppulse/shared-types';
 import { createNextState } from '@reduxjs/toolkit';
 
 import { acceptsNewOrder } from '@/features/orders/newOrderMatch';
 import type { OrderFilters } from '@/features/orders/orderFilters';
+import { mergeOrderFields, orderRowFromCreated } from '@/features/orders/orderRows';
 
 /**
  * Áp một lô sự kiện lên một trang `getOrders`, theo đúng thứ tự trong lô (tạo rồi sửa cùng một
@@ -22,7 +17,6 @@ export function patchOrdersPage(
   page: Paginated<OrderListItem>,
   args: OrderFilters,
   events: readonly SyncedEvent[],
-  customerNameOf: (order: Order) => string,
 ): Paginated<OrderListItem> {
   return createNextState(page, (draft) => {
     for (const item of events) {
@@ -30,13 +24,13 @@ export function patchOrdersPage(
         const order = item.envelope.payload;
         if (!acceptsNewOrder(args, order)) continue;
         if (draft.items.some((row) => row.id === order.id)) continue;
-        draft.items.unshift({ ...order, customerName: customerNameOf(order) });
+        draft.items.unshift(orderRowFromCreated(order));
         if (draft.items.length > args.pageSize) draft.items.length = args.pageSize;
         draft.total += 1;
       } else if (item.event === 'order:updated') {
         const order = item.envelope.payload;
         const row = draft.items.find((candidate) => candidate.id === order.id);
-        if (row && order.version > row.version) Object.assign(row, order);
+        if (row && order.version > row.version) mergeOrderFields(row, order);
       }
     }
   });
@@ -48,7 +42,7 @@ export function patchOrderDetail(detail: OrderDetail, events: readonly SyncedEve
     for (const item of events) {
       if (item.event !== 'order:updated') continue;
       const order = item.envelope.payload;
-      if (order.id === draft.id && order.version > draft.version) Object.assign(draft, order);
+      if (order.id === draft.id && order.version > draft.version) mergeOrderFields(draft, order);
     }
   });
 }

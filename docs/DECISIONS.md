@@ -744,9 +744,10 @@ Bổ sung (T10), không đổi mục 1–5:
   **Có `q` → coi là không khớp** (q tìm cả tên khách mà payload không có tên). Đơn đã có trong trang
   không chèn lại. `order:updated` chỉ nhận `version` lớn hơn (chặt); đơn không còn khớp bộ lọc
   trạng thái giữ nguyên chỗ, làm mờ.
-- **Tên khách:** payload `order:created` là `Order` (không có `customerName`). Tra theo
-  `customerId` trong cache `getOrders`/`getOrder` (`customerNameFor`, chỗ duy nhất); không có → `''`,
-  bảng hiện "—" tới lần tải sau. Thêm tên vào payload là thay đổi hợp đồng sự kiện, để quyết sau.
+- **Tên khách:** dòng mới lấy `customerName` từ chính payload `order:created` (D-108 đổi payload
+  thành `OrderListItem`), qua một hàm duy nhất `orderRowFromCreated`. Không tra tên trong cache.
+  `order:updated` và response/ack cập nhật trạng thái vẫn là `Order`: luôn **gộp** trường của
+  `Order` vào bản cache (`mergeOrderFields`), giữ `customerName` của dòng và `customer` của chi tiết.
 - **Resync invalidate cả type `Order`** (khác T11.md ghi `{ type: 'Order', id: 'LIST' }`), cùng
   `Kpi`, `Product`, `Conversation`, `Message`: Drawer đang mở (`getOrder`) cũng có thể đã lỡ
   `order:updated`.
