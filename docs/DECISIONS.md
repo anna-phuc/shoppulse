@@ -625,6 +625,22 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
   server trong `Alert`; bỏ lời gọi `/auth/logout` sau login sai vai trò. Phân loại `RefreshOutcome`
   (D-045) và mutex (D-104) không đổi.
 
+## D-050 – Lỗi đường truyền của `emitWithAck` dùng mã `UNAVAILABLE` (T09)
+- Bối cảnh: T09 ban đầu ghi hết giờ ack là `INTERNAL`/`ACK_TIMEOUT` và chưa nói lỗi khi gọi lúc
+  chưa kết nối có dạng gì. `INTERNAL` là mã server dùng cho lỗi của chính nó; dùng chung thì UI
+  không phân biệt được "server hỏng" với "mạng chưa thông, thử lại được".
+- Lựa chọn: thêm `'UNAVAILABLE'` vào cuối `ERROR_CODES` (chỉ thêm, không đổi mã cũ). Server không
+  trả mã này; chỉ realtime-client tạo ra:
+  - gọi khi không ở trạng thái `connected` → `{ ok: false, error: { code: 'UNAVAILABLE', message: 'NOT_CONNECTED' } }`,
+    trả ngay, không xếp hàng trong buffer của Socket.IO;
+  - hết `ackTimeoutMs` → `{ ok: false, error: { code: 'UNAVAILABLE', message: 'ACK_TIMEOUT' } }`.
+  Cả hai đều resolve, không reject, để caller xử lý mọi kết quả qua một nhánh `ok`.
+- `onStatusChange` chỉ gọi khi status hoặc attempt đổi, không gọi ngay lúc đăng ký; nơi dùng đọc
+  trạng thái ban đầu qua getter `status`.
+- Hệ quả: `apiErrorBodySchema` nhận thêm `UNAVAILABLE`; không có `switch` vét cạn nào trên
+  `ErrorCode` ở app nên không phải sửa chỗ khác. Hết giờ ack không có nghĩa server chưa xử lý
+  (ack có thể chỉ bị chậm): caller gửi lại phải idempotent (chat dùng `clientId`).
+
 ## D-101 – Service dùng chung cho REST và Socket.IO, publisher được inject
 - Bối cảnh: đổi trạng thái đơn và gửi chat có thể đến từ REST, Socket.IO hoặc simulator.
 - Lựa chọn: logic nghiệp vụ nằm trong service (`orders.service`, `chat.service`) nhận `prisma`
