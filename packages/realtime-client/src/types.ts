@@ -18,6 +18,13 @@ export interface RealtimeClientOptions {
   reconnection?: { delayMs?: number; maxDelayMs?: number; randomization?: number };
   /** Mặc định `LIMITS.ACK_TIMEOUT_MS`. */
   ackTimeoutMs?: number;
+  /**
+   * Kết nối giữ được ít nhất chừng này ms mới được coi là ổn định: khi đó lượt refresh được
+   * cấp lại (D-051).
+   */
+  stableConnectionMs?: number;
+  /** Nhận lỗi do listener của `onStatusChange` ném ra; lỗi không lan ra lời gọi của client. */
+  onListenerError?: (error: unknown) => void;
 }
 
 type ClientEvents = ClientToServerEvents;
