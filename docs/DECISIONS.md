@@ -660,13 +660,15 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
 ## D-051 – Chính sách refresh của realtime-client
 
 1. Một promise refresh dùng chung: mọi yêu cầu refresh trong lúc đang chờ đều dùng lại promise đó.
-2. Bộ đếm lỗi auth liên tiếp: cộng 1 mỗi lần cần refresh (handshake `UNAUTHORIZED` hoặc `io server disconnect`). Chạm 2 → `onAuthFailed()`, `offline`, không refresh nữa.
+2. Bộ đếm lỗi auth liên tiếp: cộng 1 mỗi lần bắt đầu một lượt refresh mới. Chạm 2 → `onAuthFailed()`, `offline`, không refresh nữa.
 3. Đặt bộ đếm về 0 khi:
    * kết nối giữ ổn định ít nhất `stableConnectionMs` (mặc định 5.000 ms, cấu hình được để test);
    * gặp `connect_error` không phải `UNAUTHORIZED` (lỗi mạng chứng tỏ lần trước không phải lỗi auth);
    * người dùng gọi `connect()` khi đang `idle` hoặc `offline`.
 4. Huỷ hẹn giờ "ổn định" khi mất kết nối.
-5. Lời từ chối của một handshake đã đọc token TRƯỚC lần refresh thành công gần nhất là lỗi của token cũ: không refresh thêm, không cộng bộ đếm, chỉ kết nối lại bằng token hiện tại.
+5. Lời từ chối không thuộc lượt mới thì không được cộng bộ đếm:
+   * (a) đến trong lúc đang có lượt refresh chờ → dùng chung promise đó;
+   * (b) của handshake đã đọc token trước lần refresh thành công gần nhất → không refresh thêm, chỉ kết nối lại bằng token hiện tại.
 
 Hệ quả: token hết hạn mỗi 15 phút vẫn refresh bình thường; server ngắt ngay sau khi nhận kết nối thì lần thứ hai dừng lại (không còn bão refresh); rớt mạng xen giữa không làm logout oan.
 

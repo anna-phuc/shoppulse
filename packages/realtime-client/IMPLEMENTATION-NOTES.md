@@ -54,6 +54,10 @@ client kết nối bằng token mới và sang `connected`, dù trước đó đ
 `connect()`. Kết quả refresh không bị bỏ vì "thế hệ" đã đổi (khác 10d, nơi `disconnect()` không
 có `connect()` theo sau).
 
+Server test có thêm: `typings`/`waitForTypings` (`chat:typing`), `setHandshakeError(msg)` (từ
+chối mọi handshake bằng lỗi không phải auth), `setKickOnConnect(true)` (ngắt ngay sau mỗi kết
+nối).
+
 ## Vòng 2b
 
 ### R3 tách thành R3a và R3b
@@ -77,26 +81,38 @@ và ngắt; nếu lời từ chối cũ không cộng bộ đếm thì lần nà
 Helper test mới: `createIoSpy().sockets`, `server.holdHandshakes()`, `nextConnectError(socket)`,
 `drainMicrotasks()`.
 
-### D-051 mục 5: lời từ chối của handshake dùng token cũ
+### D-051 mục 2 và 5: bộ đếm tính theo lượt refresh
 
-> Lời từ chối của một handshake đã đọc token TRƯỚC lần refresh thành công gần nhất là lỗi của
-> token cũ: không refresh thêm, không cộng bộ đếm, chỉ kết nối lại bằng token hiện tại.
+Người dùng đã chốt (sau khi R3a đỏ): bộ đếm lỗi auth đếm **lượt refresh**, không đếm từng lời từ
+chối.
 
-Code hiện tại làm điều này bằng hai số: `refreshEpoch` tăng mỗi lần refresh trả `true`;
-`handshakeEpoch` ghi giá trị `refreshEpoch` lúc hàm `auth` chạy (tức lúc handshake đọc token).
-`connect_error` `UNAUTHORIZED` với `handshakeEpoch < refreshEpoch` → chỉ `socket.connect()`, không
-gọi `requestRefresh()`. R3b đi qua đúng nhánh này.
+> **Mục 2.** Bộ đếm lỗi auth liên tiếp: cộng 1 mỗi lần bắt đầu một lượt refresh mới. Chạm 2 →
+> `onAuthFailed()`, `offline`, không refresh nữa.
+>
+> **Mục 5.** Lời từ chối không thuộc lượt mới thì không được cộng bộ đếm: (a) đến trong lúc đang
+> có lượt refresh chờ → dùng chung promise đó; (b) của handshake đã đọc token trước lần refresh
+> thành công gần nhất → không refresh thêm, chỉ kết nối lại bằng token hiện tại.
+
+Mục 5b đã có trong code: `refreshEpoch` tăng mỗi lần refresh trả `true`; `handshakeEpoch` ghi giá
+trị `refreshEpoch` lúc hàm `auth` chạy (tức lúc handshake đọc token). `connect_error`
+`UNAUTHORIZED` với `handshakeEpoch < refreshEpoch` → chỉ `socket.connect()`, không gọi
+`requestRefresh()`. R3b đi qua nhánh này.
+
+Mục 5a chưa có: `requestRefresh()` cộng bộ đếm (và so với giới hạn) **trước** khi xem có lượt
+refresh nào đang chờ hay không, nên một yêu cầu chỉ dùng lại promise đang chờ vẫn bị tính như lượt
+mới. Theo mục 2 và 5a, chỉ yêu cầu thật sự khởi động `refreshToken()` mới được cộng; yêu cầu dùng
+lại promise đang chờ không cộng, không chạm giới hạn, nhưng vẫn kết nối lại khi promise đó trả
+`true` (hoặc `onAuthFailed` khi trả `false`) như hiện nay.
 
 ### Trạng thái test vòng 2b
 
-| Test | Trạng thái | Lý do                                                                                                                                                                                                                                                                                                                                                    |
-| ---- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| R3b  | Xanh       | Nhánh mục 5 ở trên.                                                                                                                                                                                                                                                                                                                                      |
-| R3a  | **Đỏ**     | Lời từ chối tới khi refresh còn đang chờ: chưa có lần refresh thành công nào (`handshakeEpoch === refreshEpoch`), nên mục 5 như đang viết không áp dụng. `requestRefresh()` dùng chung promise (đúng) nhưng cộng bộ đếm 0 → 1. Kết nối bằng token-2 xong, lần lỗi auth kế tiếp chạm 2 → `onAuthFailed`, `offline`; test hết giờ khi chờ handshake thứ 4. |
+| Test | Trạng thái | Lý do                                                                                                                                                                                                                                                                                                                                                                         |
+| ---- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R3b  | Xanh       | Lời từ chối tới sau khi refresh đã xong → nhánh mục 5b.                                                                                                                                                                                                                                                                                                                       |
+| R3a  | **Đỏ**     | Lời từ chối tới khi refresh còn đang chờ (mục 5a). Code hiện tại dùng chung promise (đúng) nhưng cộng bộ đếm 0 → 1 (`connect()` trước đó vừa đặt về 0). Kết nối bằng token-2 xong, lần lỗi auth kế tiếp chạm 2 → `onAuthFailed`, `offline`; test hết giờ khi chờ handshake thứ 4 (token-3). Theo mục 5a bộ đếm phải vẫn là 0, lần lỗi đó là lượt mới (0 → 1) và được refresh. |
 
-R3a đỏ vì yêu cầu vượt quá chữ của mục 5: handshake ở R3a đọc token cũ trong lúc refresh **đang
-chờ**, không phải trước một refresh đã xong. Cần người dùng chốt cách xử lý trường hợp này (và
-nếu cần thì sửa mục 5) trước khi phiên viết code sửa `src/`. Phiên viết code không tự quyết.
+Phiên viết code làm R3a xanh mà không sửa test; mọi test khác phải giữ xanh, nhất là 4b và R1
+(lần cần refresh thứ hai liên tiếp vẫn là lượt mới nên vẫn chạm 2) và R12.
 
 ### Hàng đợi `onStatusChange`
 
@@ -115,10 +131,6 @@ sau khi mọi listener đã nhận lần đổi trước. Hệ quả:
   lỗi đó lan ra ngoài và hàng đợi bị xoá trong `finally`, để lần báo sau không báo lại status cũ.
 - Duyệt trên bản sao của tập listener: listener tự huỷ đăng ký trong lúc được gọi không làm hỏng
   vòng lặp.
-
-Server test có thêm: `typings`/`waitForTypings` (`chat:typing`), `setHandshakeError(msg)` (từ
-chối mọi handshake bằng lỗi không phải auth), `setKickOnConnect(true)` (ngắt ngay sau mỗi kết
-nối).
 
 ## Thứ tự nên làm
 
