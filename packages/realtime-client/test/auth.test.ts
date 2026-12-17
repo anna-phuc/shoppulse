@@ -1,5 +1,5 @@
 import type { Socket } from 'socket.io-client';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ConnectionStatus } from '../src';
 import {
@@ -10,6 +10,7 @@ import {
   type TestClient,
 } from './helpers/client';
 import { createIoSpy } from './helpers/io-spy';
+import { captureProcessErrors } from './helpers/process-errors';
 import type { TestServer } from './helpers/test-server';
 import {
   type Deferred,
@@ -19,6 +20,7 @@ import {
   recordStatuses,
   sleepReal,
   waitForStatus,
+  withTimeout,
 } from './helpers/wait';
 
 afterEach(cleanup);
@@ -578,5 +580,98 @@ describe('chính sách refresh (D-051)', () => {
     expect(await server.waitForHandshake(2)).toEqual({ token: 'token-moi', accepted: true });
     await waitForStatus(client, 'connected');
     expect(onAuthFailed).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * F2 (review T09): lỗi do code app ném ra (`onAuthFailed`, `refreshToken`) phải tới
+ * `onListenerError`, không lọt ra thành `unhandledRejection` / `uncaughtException`; client vẫn đi
+ * đúng đường dừng. `refreshToken` lỗi (reject hoặc ném đồng bộ) vẫn coi như `false` (D-051).
+ *
+ * `captureProcessErrors()` thay tạm listener của Vitest cho hai sự kiện đó trong lúc test chạy, để
+ * test tự kiểm "không có lỗi lọt ra". Test chờ một trong hai kết cục: `onAuthFailed` được gọi, hoặc
+ * có lỗi lọt ra (khi đó client có thể không bao giờ tới `onAuthFailed`).
+ */
+describe('F2. lỗi của onAuthFailed / refreshToken tới onListenerError', () => {
+  function setup(server: TestServer) {
+    const onListenerError = vi.fn<(error: unknown) => void>();
+    const test = createTestClient(server, { overrides: { onListenerError } });
+    const outcome = deferred<'onAuthFailed' | 'lỗi lọt ra'>();
+    const processErrors = captureProcessErrors(() => {
+      outcome.resolve('lỗi lọt ra');
+    });
+    /** Chờ kết cục, rồi thêm 2 lượt macrotask để `unhandledRejection` (nếu có) kịp phát. */
+    const settled = async (): Promise<void> => {
+      await withTimeout(outcome.promise, 'onAuthFailed hoặc lỗi lọt ra');
+      await drainMicrotasks();
+      await drainMicrotasks();
+    };
+    return { ...test, onListenerError, outcome, processErrors, settled };
+  }
+
+  it('F2a. onAuthFailed ném lỗi → không unhandled rejection; onListenerError nhận đúng lỗi đó; client vẫn dừng (offline)', async () => {
+    const server = await startServer({ tokens: [] });
+    const { client, refreshToken, onAuthFailed, onListenerError, outcome, processErrors, settled } =
+      setup(server);
+    const boom = new Error('onAuthFailed hỏng');
+    refreshToken.mockResolvedValue(false);
+    onAuthFailed.mockImplementation(() => {
+      outcome.resolve('onAuthFailed');
+      throw boom;
+    });
+
+    client.connect();
+    await settled();
+
+    expect(processErrors.errors).toEqual([]);
+    expect(onListenerError).toHaveBeenCalledTimes(1);
+    expect(onListenerError).toHaveBeenCalledWith(boom);
+    expect(onAuthFailed).toHaveBeenCalledTimes(1);
+    expect(client.status).toBe('offline');
+    expect(server.handshakes).toHaveLength(1);
+  });
+
+  it('F2b. refreshToken reject → onListenerError nhận lỗi; coi như false: onAuthFailed 1 lần, offline', async () => {
+    const server = await startServer({ tokens: [] });
+    const { client, refreshToken, onAuthFailed, onListenerError, outcome, processErrors, settled } =
+      setup(server);
+    const boom = new Error('refresh hỏng (reject)');
+    refreshToken.mockRejectedValue(boom);
+    onAuthFailed.mockImplementation(() => {
+      outcome.resolve('onAuthFailed');
+    });
+
+    client.connect();
+    await settled();
+
+    expect(processErrors.errors).toEqual([]);
+    expect(onListenerError).toHaveBeenCalledTimes(1);
+    expect(onListenerError).toHaveBeenCalledWith(boom);
+    expect(onAuthFailed).toHaveBeenCalledTimes(1);
+    expect(client.status).toBe('offline');
+    expect(refreshToken).toHaveBeenCalledTimes(1);
+  });
+
+  it('F2c. refreshToken ném đồng bộ → như F2b: onListenerError nhận lỗi, onAuthFailed 1 lần, offline, không lỗi lọt ra', async () => {
+    const server = await startServer({ tokens: [] });
+    const { client, refreshToken, onAuthFailed, onListenerError, outcome, processErrors, settled } =
+      setup(server);
+    const boom = new Error('refresh hỏng (ném đồng bộ)');
+    refreshToken.mockImplementation(() => {
+      throw boom;
+    });
+    onAuthFailed.mockImplementation(() => {
+      outcome.resolve('onAuthFailed');
+    });
+
+    client.connect();
+    await settled();
+
+    expect(processErrors.errors).toEqual([]);
+    expect(onListenerError).toHaveBeenCalledTimes(1);
+    expect(onListenerError).toHaveBeenCalledWith(boom);
+    expect(onAuthFailed).toHaveBeenCalledTimes(1);
+    expect(client.status).toBe('offline');
+    expect(refreshToken).toHaveBeenCalledTimes(1);
   });
 });
