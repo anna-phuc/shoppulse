@@ -17,9 +17,13 @@ const SORTS: Record<OrdersQuery['sort'], Prisma.OrderOrderByWithRelationInput[]>
   'total:asc': [{ total: 'asc' }, { id: 'asc' }],
 };
 
-/** Điều kiện lọc của `GET /orders`. Ngày `from`/`to` là ngày VN, gồm cả ngày `to` (D-102). */
+/**
+ * Điều kiện lọc của `GET /orders`, các điều kiện nối bằng AND. Ngày `from`/`to` là ngày VN, gồm cả
+ * ngày `to` (D-102). `customerId` chỉ lấy đơn của một khách (D-111).
+ */
 export function buildOrdersWhere(query: OrdersQuery): Prisma.OrderWhereInput {
   const and: Prisma.OrderWhereInput[] = [];
+  if (query.customerId) and.push({ customerId: query.customerId });
   if (query.status) and.push({ status: { in: query.status } });
   if (query.from || query.to) {
     and.push({
