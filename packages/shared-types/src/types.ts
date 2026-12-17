@@ -15,7 +15,10 @@ import type {
   chatReadSchema,
   chatSendSchema,
   chatTypingSchema,
+  audienceSchema,
   loginSchema,
+  logoutSchema,
+  refreshSchema,
   setSimulatorModeSchema,
   simulatorModeSchema,
   syncSinceSchema,
@@ -43,7 +46,10 @@ export type ChatSendPayload = z.input<typeof chatSendSchema>;
 export type ChatTypingPayload = z.input<typeof chatTypingSchema>;
 export type ChatReadPayload = z.input<typeof chatReadSchema>;
 export type SyncSincePayload = z.input<typeof syncSinceSchema>;
+export type Audience = z.infer<typeof audienceSchema>;
 export type LoginRequest = z.input<typeof loginSchema>;
+export type RefreshRequest = z.input<typeof refreshSchema>;
+export type LogoutRequest = z.input<typeof logoutSchema>;
 
 // ---------- Payload server gửi xuống, không cần schema ----------
 

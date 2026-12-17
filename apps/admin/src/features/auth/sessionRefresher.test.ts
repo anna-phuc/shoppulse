@@ -25,7 +25,11 @@ describe('createSessionRefresher – phân loại kết quả (D-045)', () => {
       () => HttpResponse.json({ error: { code: 'UNAUTHORIZED', message: 'x' } }, { status: 401 }),
     ],
     [
-      'phiên khách (cookie dùng chung, D-043)',
+      '401 vì token không thuộc tài khoản admin (D-049)',
+      () => HttpResponse.json({ error: { code: 'UNAUTHORIZED', message: 'x' } }, { status: 401 }),
+    ],
+    [
+      'phòng thủ: 200 nhưng phiên khách (server vi phạm hợp đồng)',
       () => HttpResponse.json({ accessToken: 'k', user: CUSTOMER }),
     ],
   ])('%s → rejected', async (_label, resolver) => {
@@ -46,6 +50,26 @@ describe('createSessionRefresher – phân loại kết quả (D-045)', () => {
     ['lỗi mạng', () => HttpResponse.error()],
   ])('%s → unavailable', async (_label, resolver) => {
     expect(await refreshWith(resolver)).toEqual<RefreshOutcome>({ kind: 'unavailable' });
+  });
+
+  // credentials: 'include' đã có test riêng trong session.test.tsx (MSW ở Node không giữ field này).
+  it('(9) gửi body JSON { audience: "admin" } kèm Content-Type', async () => {
+    let seen: { body: unknown; contentType: string | null } | null = null;
+    server.use(
+      http.post(api('/auth/refresh'), async ({ request }) => {
+        seen = {
+          body: await request.json(),
+          contentType: request.headers.get('content-type'),
+        };
+        return HttpResponse.json({ accessToken: 't', user: ADMIN });
+      }),
+    );
+
+    expect((await createSessionRefresher().refresh()).kind).toBe('admin');
+    expect(seen).toEqual({
+      body: { audience: 'admin' },
+      contentType: 'application/json',
+    });
   });
 
   it('lần unavailable không bị giữ lại: lời gọi sau gửi request mới', async () => {

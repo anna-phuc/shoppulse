@@ -8,17 +8,45 @@
 POST {{baseUrl}}/auth/login
 Content-Type: application/json
 
-{ "email": "admin@shoppulse.dev", "password": "Admin@12345" }
+{ "email": "admin@shoppulse.dev", "password": "Admin@12345", "audience": "admin" }
 
 ### Đăng nhập khách demo
 # @name customerLogin
 POST {{baseUrl}}/auth/login
 Content-Type: application/json
 
-{ "email": "khach@shoppulse.dev", "password": "Khach@12345" }
+{ "email": "khach@shoppulse.dev", "password": "Khach@12345", "audience": "customer" }
 
 @adminToken = {{adminLogin.response.body.accessToken}}
 @customerToken = {{customerLogin.response.body.accessToken}}
+
+# ---------- Phiên theo app (D-049) ----------
+# Admin dùng cookie `sp_refresh_admin`, Customer dùng `sp_refresh`. REST Client nhớ cookie giữa các
+# request, nên sau 2 lệnh đăng nhập ở trên có thể thử: refresh/logout một bên, bên kia vẫn refresh được.
+
+### Khách đăng nhập trang quản trị → 403, không đặt cookie
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{ "email": "khach@shoppulse.dev", "password": "Khach@12345", "audience": "admin" }
+
+### Làm mới phiên Admin (chỉ xoay vòng sp_refresh_admin)
+POST {{baseUrl}}/auth/refresh
+Content-Type: application/json
+
+{ "audience": "admin" }
+
+### Làm mới phiên khách (chỉ xoay vòng sp_refresh)
+POST {{baseUrl}}/auth/refresh
+Content-Type: application/json
+
+{ "audience": "customer" }
+
+### Đăng xuất khách (chỉ xoá sp_refresh; refresh Admin sau đó vẫn 200)
+POST {{baseUrl}}/auth/logout
+Content-Type: application/json
+
+{ "audience": "customer" }
 
 ### Danh sách đơn: lọc trạng thái, tìm tên không dấu ("trinh" khớp "Trịnh"), sort, phân trang
 GET {{baseUrl}}/orders?status=pending,confirmed,delivered&q=trinh&sort=total:desc&page=1&pageSize=20

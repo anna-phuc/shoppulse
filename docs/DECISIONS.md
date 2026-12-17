@@ -47,6 +47,8 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
   ở production; access token chỉ giữ trong bộ nhớ ở frontend.
 - Lý do: JavaScript không đọc được refresh token (giảm rủi ro XSS);
   xoay vòng + thu hồi theo family để phát hiện token bị đánh cắp.
+- Cập nhật T23: tách theo app, Admin dùng `sp_refresh_admin`, Customer giữ `sp_refresh`; các tuỳ
+  chọn cookie không đổi (D-049).
 
 ## D-010 – Phiên bản chính đã cài ở T01 (12/2026)
 - Bối cảnh: khởi tạo monorepo, cần chốt phiên bản để các task sau không đoán theo bản cũ.
@@ -489,7 +491,10 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
 - `PAGE_BACKGROUND` (nền `<html>`) là hằng số; test so với `theme.getDesignToken(...).colorBgLayout`
   để đổi token mà quên cập nhật thì test báo.
 
-## D-043 – Cookie `sp_refresh` dùng chung giữa Admin và Customer (giới hạn đã biết)
+## D-043 – Cookie `sp_refresh` dùng chung giữa Admin và Customer (đã giải quyết ở T23)
+- **Trạng thái: đã giải quyết ở T23 (D-049).** Mỗi app một cookie; đăng nhập sai vai trò bị từ
+  chối trước khi đặt cookie. Cách xử lý tạm của Admin bên dưới đã bỏ (không còn gọi `/auth/logout`
+  sau khi tài khoản khách đăng nhập). Phần dưới giữ lại làm lịch sử.
 - Bối cảnh: cookie refresh đặt trên domain API, `path=/auth` (D-009), nên cả hai app gửi cùng một
   cookie. Đăng nhập Customer rồi mở Admin thì `/auth/refresh` trả phiên khách; đăng nhập Admin rồi
   mở Customer thì ngược lại. Mỗi trình duyệt chỉ có một phiên cho cả hai app.
@@ -522,7 +527,8 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
 - Lựa chọn: `RefreshOutcome` có 3 loại.
   - `admin`: có phiên admin mới.
   - `rejected`: server nói rõ phiên không dùng được cho Admin: **401** (cookie không có, hết hạn,
-    bị thu hồi; server đã xoá cookie) hoặc phiên của khách (D-043). → kết thúc phiên.
+    bị thu hồi; server đã xoá cookie; từ T23 cả trường hợp token không thuộc tài khoản admin,
+    D-049). Kiểm tra `role === 'admin'` phía client giữ lại làm lớp phòng thủ. → kết thúc phiên.
   - `unavailable`: không có câu trả lời dùng được: lỗi mạng/CORS, 5xx, status khác (403 origin,
     429…), body sai hợp đồng hoặc không phải JSON. → chưa biết phiên còn hay không, **không**
     đăng xuất.
@@ -579,6 +585,45 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
 - Mọi lần vá bỏ qua bản có `version` nhỏ hơn bản trong cache, để phản hồi đến muộn không ghi đè
   dữ liệu mới hơn (cùng quy tắc với listener realtime ở T11, D-106).
 - Chờ server trả về rồi mới cập nhật; optimistic update để T12.
+
+## D-049 – Đăng nhập theo audience, cookie refresh tách theo app (T23)
+- Bối cảnh: D-043. Hai app gọi cùng domain API và cùng cookie `sp_refresh`, nên mỗi trình duyệt
+  chỉ có một phiên cho cả hai; đăng nhập tài khoản khách ở Admin còn ghi đè rồi thu hồi phiên
+  Customer.
+- Lựa chọn:
+  - `loginSchema` có `audience: 'admin' | 'customer'` (bắt buộc; `audienceSchema` = `roleSchema`).
+    `POST /auth/refresh` và `/auth/logout` nhận body `{ audience }` (`refreshSchema`,
+    `logoutSchema`); thiếu hoặc sai → 400 `VALIDATION`.
+  - Audience `admin` dùng cookie `sp_refresh_admin`, `customer` dùng `sp_refresh`; cùng tuỳ chọn
+    D-009. Server chỉ đọc, xoay vòng hoặc xoá cookie của audience trong body.
+  - Thứ tự ở `/auth/login`: rate limit (đếm mọi lần gọi, kể cả 403) → validate → email + mật khẩu
+    (401, message chung) → vai trò khớp audience (403 `FORBIDDEN`, message theo app). 403 được ném
+    trước khi tạo refresh token, nên không có `Set-Cookie` và không đụng cookie đang có.
+  - Refresh: vai trò của user trong token phải khớp audience; không khớp → thu hồi cả family, xoá
+    cookie của audience đó, 401. Logout không cần kiểm tra vai trò (chỉ thu hồi).
+  - `/auth/refresh` và `/auth/logout`: kiểm tra Origin (D-018) **trước** validate body.
+- Vì sao từ chối trước khi đặt cookie: cookie đã đặt thì phải gọi thêm logout để gỡ (cách tạm của
+  T07), mà cookie mới đã kịp ghi đè phiên đang có. Từ chối trước thì không có trạng thái nào phải
+  dọn, và không có khoảng thời gian trình duyệt giữ một refresh token sai vai trò.
+- Vì sao kiểm tra mật khẩu trước vai trò: nếu so vai trò trước, ai không có mật khẩu cũng phân biệt
+  được "email này là admin" (403) với "sai thông tin" (401), tức dò được tài khoản và vai trò. Kiểm
+  tra mật khẩu trước thì sai mật khẩu luôn là cùng một 401, dù audience nào. Đánh đổi chấp nhận:
+  403 cho biết mật khẩu đúng, nhưng chỉ người đã có mật khẩu mới thấy điều đó.
+- CORS: body JSON làm trình duyệt gửi preflight. `cors({ credentials: true })` không khai
+  `allowedHeaders` nên lặp lại `Access-Control-Request-Headers`, cho phép `Content-Type`; không
+  sửa `app.ts`. Có test preflight cho hai route. Thêm một lớp chống CSRF: form của trang lạ chỉ
+  gửi được `text/plain`/form-urlencoded mà không qua preflight, `express.json` không parse nên
+  body thiếu audience → 400 trước khi cookie bị đụng tới.
+- Không tách route `/auth/admin/*`: tách route cho phép giới hạn cookie theo `path`, nhưng phải nhân
+  đôi 3 route, sửa bảng REST của SPEC và hợp đồng T17, trong khi cả hai cookie đều httpOnly và cùng
+  server nên lợi ích thêm nhỏ.
+- Access token không đổi (claim `aud` giữ nguyên); `role` trong token đã đủ để phân quyền.
+- Chuyển tiếp khi deploy: Admin chỉ đọc `sp_refresh_admin`, nên admin đang đăng nhập (token nằm
+  trong `sp_refresh` cũ) phải đăng nhập lại một lần. Token admin còn trong `sp_refresh` sẽ bị thu
+  hồi khi Customer refresh với audience `customer`. Chấp nhận cho bản demo.
+- Admin: gửi `audience: 'admin'` ở cả ba route (`features/auth/audience.ts`); 403 hiện message của
+  server trong `Alert`; bỏ lời gọi `/auth/logout` sau login sai vai trò. Phân loại `RefreshOutcome`
+  (D-045) và mutex (D-104) không đổi.
 
 ## D-101 – Service dùng chung cho REST và Socket.IO, publisher được inject
 - Bối cảnh: đổi trạng thái đơn và gửi chat có thể đến từ REST, Socket.IO hoặc simulator.

@@ -61,7 +61,7 @@ describe('error handler', () => {
 
     const res = await request(brokenApp)
       .post('/auth/login')
-      .send({ email: 'admin@shoppulse.dev', password: 'Admin@12345' });
+      .send({ email: 'admin@shoppulse.dev', password: 'Admin@12345', audience: 'admin' });
 
     expect(res.status).toBe(500);
     expect(errorOf(res)).toEqual({
