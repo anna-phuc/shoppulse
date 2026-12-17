@@ -8,7 +8,7 @@ import { useEffect, useEffectEvent, useState } from 'react';
 import { ORDER_STATUS_COLOR, ORDER_STATUS_LABEL } from '@/shared/orderStatus';
 
 import { hasActiveFilters, type OrderFilters } from './orderFilters';
-import type { FilterPatch } from './useOrderFilters';
+import type { FilterUpdate } from './useOrderFilters';
 
 export const SEARCH_DEBOUNCE_MS = 300;
 const DATE_FORMAT = 'YYYY-MM-DD';
@@ -20,7 +20,7 @@ const statusOptions = ORDER_STATUSES.map((status) => ({
 
 type Props = {
   filters: OrderFilters;
-  onChange: (patch: FilterPatch) => void;
+  onChange: (update: FilterUpdate) => void;
   onClear: () => void;
 };
 
@@ -63,8 +63,24 @@ export function OrderFiltersBar({ filters, onChange, onClear }: Props) {
         maxTagCount={2}
         options={statusOptions}
         value={filters.status ?? []}
-        onChange={(values) => {
-          onChange({ status: values.length > 0 ? values : undefined });
+        // Thêm/bớt **một** trạng thái so với URL hiện tại, không dùng mảng `onChange` của Select:
+        // mảng đó tính từ prop `value`, có thể còn cũ một nhịp khi Next chưa cập nhật
+        // `useSearchParams` (chọn nhanh 2 trạng thái sẽ mất trạng thái đầu).
+        onSelect={(value) => {
+          onChange((current) => ({
+            status: current.status?.includes(value)
+              ? current.status
+              : [...(current.status ?? []), value],
+          }));
+        }}
+        onDeselect={(value) => {
+          onChange((current) => {
+            const rest = (current.status ?? []).filter((status) => status !== value);
+            return { status: rest.length > 0 ? rest : undefined };
+          });
+        }}
+        onClear={() => {
+          onChange({ status: undefined });
         }}
         tagRender={({ value, label, closable, onClose }) => (
           <Tag

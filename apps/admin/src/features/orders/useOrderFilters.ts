@@ -1,7 +1,7 @@
 'use client';
 
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 
 import {
   DEFAULT_ORDER_FILTERS,
@@ -11,35 +11,38 @@ import {
 } from './orderFilters';
 
 export type FilterPatch = Partial<Omit<OrderFilters, 'page' | 'pageSize'>>;
-
-/** Lệnh `replace` đã gửi nhưng URL chưa đổi theo: `search` là query mới, `stale` là các query cũ. */
-type PendingReplace = { search: string; stale: readonly string[] };
+/** Bản vá, hoặc hàm tính bản vá từ bộ lọc **đang có trên URL** (vd. thêm/bớt một trạng thái). */
+export type FilterUpdate = FilterPatch | ((current: OrderFilters) => FilterPatch);
 
 /**
- * Bộ lọc màn Orders nằm trên URL (F5, gửi link vẫn giữ). Mọi thay đổi bộ lọc dùng
- * `router.replace`: gõ tìm kiếm hay đổi trang không tạo thêm mục lịch sử.
+ * URL hiện tại của trình duyệt. `history.pushState`/`replaceState` đổi `window.location` ngay,
+ * còn `useSearchParams` của Next cập nhật trong một Transition (trễ một nhịp render), nên handler
+ * đọc từ đây: hai thao tác liên tiếp (chọn 2 trạng thái) cộng dồn, thao tác sau không đè thao tác trước.
+ */
+function locationNow(): { filters: OrderFilters; orderId: string | null } {
+  const params = new URLSearchParams(window.location.search);
+  return { filters: parseOrderFilters(params), orderId: params.get('order') };
+}
+
+/**
+ * Bộ lọc màn Orders nằm trên URL (F5, gửi link vẫn giữ).
  *
- * Drawer `?order=<id>`: mở trong app bằng `push` (Back đóng Drawer). Đóng bằng nút X:
- * - nếu Drawer được mở bằng `push` và URL nền vẫn đúng như lúc mở → `router.back()`, để sau đó
- *   bấm Back không quay lại URL có `?order=`;
- * - còn lại (vào thẳng bằng link có `?order=`, F5) → `replace` bỏ `?order=`.
- *
- * `router.replace` của Next là điều hướng bất đồng bộ (chờ RSC của trang): trong lúc chờ,
- * `useSearchParams` vẫn trả URL cũ. Hook nhớ URL vừa yêu cầu và dùng nó cho tới khi URL thật bắt
- * kịp, để hai thao tác liên tiếp (chọn 2 trạng thái) cộng dồn thay vì thao tác sau đè thao tác trước.
+ * Đổi URL bằng History API của trình duyệt, Next đồng bộ `usePathname`/`useSearchParams` theo
+ * (docs Next 16 "Linking and Navigating" › Native History API). Khác `router.replace`, không có
+ * điều hướng của Next nên không gọi server lấy RSC: màn này lấy dữ liệu ở client, RSC không đổi.
+ * - Bộ lọc, trang, sắp xếp: `replaceState`. Gõ tìm kiếm hay đổi trang không thêm mục lịch sử.
+ * - Mở Drawer `?order=<id>`: `pushState`, để Back của trình duyệt đóng Drawer.
+ * - Đóng Drawer bằng X: mở trong app bằng `pushState` và URL nền vẫn như lúc mở → `router.back()`
+ *   (sau đó Back không quay lại URL có `?order=`); còn lại (vào thẳng bằng link, F5) →
+ *   `replaceState` bỏ `?order=`.
  */
 export function useOrderFilters() {
   const router = useRouter();
   const pathname = usePathname();
-  const urlSearch = useSearchParams().toString();
-  const [pending, setPending] = useState<PendingReplace | null>(null);
-  // URL đã bắt kịp, hoặc đã sang nơi khác (Back, link): URL thắng, bỏ giá trị đang chờ.
-  if (pending && !pending.stale.includes(urlSearch)) setPending(null);
-  const search = pending && pending.stale.includes(urlSearch) ? pending.search : urlSearch;
-  const params = useMemo(() => new URLSearchParams(search), [search]);
-  const filters = useMemo(() => parseOrderFilters(params), [params]);
-  const openOrderId = params.get('order');
-  /** URL nền (không có `?order=`) tại lúc Drawer được mở bằng `push`; `null` nếu không phải. */
+  const searchParams = useSearchParams();
+  const filters = useMemo(() => parseOrderFilters(searchParams), [searchParams]);
+  const openOrderId = searchParams.get('order');
+  /** URL nền (không có `?order=`) tại lúc Drawer được mở bằng `pushState`; `null` nếu không phải. */
   const pushedFrom = useRef<string | null>(null);
 
   const urlFor = useCallback(
@@ -52,69 +55,64 @@ export function useOrderFilters() {
     [pathname],
   );
 
-  const replace = useCallback(
+  const replaceUrl = useCallback(
     (next: OrderFilters, orderId: string | null) => {
-      const url = urlFor(next, orderId);
-      const nextSearch = url.includes('?') ? url.slice(url.indexOf('?') + 1) : '';
-      // Các URL "chưa bắt kịp": URL hiện tại và mọi URL đã yêu cầu mà chưa tới.
-      const stale =
-        pending && pending.stale.includes(urlSearch)
-          ? [...pending.stale, pending.search]
-          : [urlSearch];
-      setPending({ search: nextSearch, stale: stale.filter((value) => value !== nextSearch) });
-      router.replace(url, { scroll: false });
+      window.history.replaceState(null, '', urlFor(next, orderId));
     },
-    [pending, router, setPending, urlFor, urlSearch],
+    [urlFor],
   );
 
-  /** Đổi bộ lọc hoặc sắp xếp → về trang 1. */
+  /** Đổi bộ lọc hoặc sắp xếp → về trang 1. Giữ Drawer đang mở. */
   const setFilters = useCallback(
-    (patch: FilterPatch) => {
-      replace({ ...filters, ...patch, page: 1 }, openOrderId);
+    (update: FilterUpdate) => {
+      const { filters: current, orderId } = locationNow();
+      const patch = typeof update === 'function' ? update(current) : update;
+      replaceUrl({ ...current, ...patch, page: 1 }, orderId);
     },
-    [filters, openOrderId, replace],
+    [replaceUrl],
   );
 
   /** Đổi trang; đổi cỡ trang thì về trang 1. */
   const setPage = useCallback(
     (page: number, pageSize: number) => {
-      replace(
-        { ...filters, pageSize, page: pageSize === filters.pageSize ? page : 1 },
-        openOrderId,
-      );
+      const { filters: current, orderId } = locationNow();
+      replaceUrl({ ...current, pageSize, page: pageSize === current.pageSize ? page : 1 }, orderId);
     },
-    [filters, openOrderId, replace],
+    [replaceUrl],
   );
 
   /** Bỏ trạng thái, tìm kiếm, khoảng ngày; giữ sắp xếp và cỡ trang. */
   const clearFilters = useCallback(() => {
-    replace(
-      { ...DEFAULT_ORDER_FILTERS, sort: filters.sort, pageSize: filters.pageSize },
-      openOrderId,
+    const { filters: current, orderId } = locationNow();
+    replaceUrl(
+      { ...DEFAULT_ORDER_FILTERS, sort: current.sort, pageSize: current.pageSize },
+      orderId,
     );
-  }, [filters.pageSize, filters.sort, openOrderId, replace]);
+  }, [replaceUrl]);
 
   const openOrder = useCallback(
     (id: string) => {
-      if (id === openOrderId) return;
-      if (openOrderId) {
+      const { filters: current, orderId } = locationNow();
+      if (id === orderId) return;
+      if (orderId) {
         // Đang mở đơn khác: đổi tại chỗ, giữ nguyên số mục lịch sử.
-        replace(filters, id);
+        replaceUrl(current, id);
         return;
       }
-      pushedFrom.current = urlFor(filters, null);
-      router.push(urlFor(filters, id), { scroll: false });
+      pushedFrom.current = urlFor(current, null);
+      window.history.pushState(null, '', urlFor(current, id));
     },
-    [filters, openOrderId, replace, router, urlFor],
+    [replaceUrl, urlFor],
   );
 
   const closeOrder = useCallback(() => {
-    const base = urlFor(filters, null);
+    const { filters: current } = locationNow();
+    const base = urlFor(current, null);
     const openedInApp = pushedFrom.current === base;
     pushedFrom.current = null;
     if (openedInApp) router.back();
-    else router.replace(base, { scroll: false });
-  }, [filters, router, urlFor]);
+    else window.history.replaceState(null, '', base);
+  }, [router, urlFor]);
 
   return { filters, openOrderId, setFilters, setPage, clearFilters, openOrder, closeOrder };
 }

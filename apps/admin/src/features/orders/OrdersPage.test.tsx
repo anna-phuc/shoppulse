@@ -6,7 +6,14 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { disableRtlFakeTimers, enableRtlFakeTimers } from '@/test/fakeTimers';
 import { deferred } from '@/test/msw';
-import { historyState, navigation, setLocation, startHistory } from '@/test/navigation';
+import {
+  historyState,
+  navigation,
+  pauseUrlSync,
+  resumeUrlSync,
+  setLocation,
+  startHistory,
+} from '@/test/navigation';
 import { authenticated, renderWithStore } from '@/test/render';
 
 import { SEARCH_DEBOUNCE_MS } from './OrderFiltersBar';
@@ -62,35 +69,37 @@ describe('Orders: bộ lọc trên URL', () => {
     await user.click(screen.getByRole('combobox', { name: 'Lọc theo trạng thái' }));
     await user.click(await screen.findByTitle('Đang giao'));
 
-    expect(navigation.router.replace).toHaveBeenLastCalledWith(
+    expect(navigation.history.replaceState).toHaveBeenLastCalledWith(
       '/admin/orders?status=shipping&q=nguyen',
-      { scroll: false },
     );
-    expect(navigation.router.push).not.toHaveBeenCalled();
+    expect(navigation.history.pushState).not.toHaveBeenCalled();
     await waitFor(() => {
       expect(calls.list.at(-1)?.searchParams.get('status')).toBe('shipping');
     });
     expect(calls.list.at(-1)?.searchParams.get('page')).toBeNull();
   });
 
-  it('chọn 2 trạng thái liên tiếp khi URL chưa kịp đổi (Next đang tải RSC) → cộng dồn, không đè', async () => {
+  it('chọn 2 trạng thái liên tiếp khi useSearchParams chưa kịp đổi → cộng dồn, không đè', async () => {
     const calls = mockOrdersApi({ list: () => page([makeOrder()]) });
     const user = userEvent.setup();
-    // Chế độ mặc định của mock: router.replace chỉ ghi lời gọi, URL đứng yên như lúc Next chưa xong.
     setLocation('/admin/orders', '?q=nguyen');
     renderWithStore(<OrdersPage />, { auth: authenticated() });
     await waitFor(() => {
       expect(calls.list).toHaveLength(1);
     });
+    // Next cập nhật useSearchParams trong một Transition: giữ hook ở URL cũ suốt hai lần chọn.
+    pauseUrlSync();
 
     await user.click(screen.getByRole('combobox', { name: 'Lọc theo trạng thái' }));
     await user.click(await screen.findByTitle('Chờ xác nhận'));
     await user.click(screen.getByTitle('Đã xác nhận'));
 
-    expect(navigation.router.replace).toHaveBeenLastCalledWith(
+    expect(navigation.history.replaceState).toHaveBeenLastCalledWith(
       '/admin/orders?status=pending%2Cconfirmed&q=nguyen',
-      { scroll: false },
     );
+    act(() => {
+      resumeUrlSync();
+    });
     await waitFor(() => {
       expect(calls.list.at(-1)?.searchParams.get('status')).toBe('pending,confirmed');
     });
@@ -137,16 +146,14 @@ describe('Orders: bộ lọc trên URL', () => {
     act(() => {
       vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS - 1);
     });
-    expect(navigation.router.replace).not.toHaveBeenCalled();
+    expect(navigation.history.replaceState).not.toHaveBeenCalled();
 
     act(() => {
       vi.advanceTimersByTime(1);
     });
-    expect(navigation.router.replace).toHaveBeenCalledTimes(1);
-    expect(navigation.router.replace).toHaveBeenCalledWith('/admin/orders?q=nguye', {
-      scroll: false,
-    });
-    expect(navigation.router.push).not.toHaveBeenCalled();
+    expect(navigation.history.replaceState).toHaveBeenCalledTimes(1);
+    expect(navigation.history.replaceState).toHaveBeenCalledWith('/admin/orders?q=nguye');
+    expect(navigation.history.pushState).not.toHaveBeenCalled();
 
     disableRtlFakeTimers();
     await waitFor(() => {
@@ -247,7 +254,7 @@ describe('Orders: bảng giữ dữ liệu cũ khi tải', () => {
     expect(screen.queryByText('SP0001')).toBeNull();
 
     await user.click(screen.getAllByRole('button', { name: 'Xoá lọc' }).at(-1) as HTMLElement);
-    expect(navigation.router.replace).toHaveBeenLastCalledWith('/admin/orders', { scroll: false });
+    expect(navigation.history.replaceState).toHaveBeenLastCalledWith('/admin/orders');
   });
 });
 
@@ -259,14 +266,14 @@ describe('Orders: Drawer chi tiết', () => {
     renderPage('/admin/orders?status=pending');
 
     await user.click(await screen.findByText('SP0009'));
-    expect(navigation.router.push).toHaveBeenCalledWith('/admin/orders?status=pending&order=o_9', {
-      scroll: false,
-    });
+    expect(navigation.history.pushState).toHaveBeenCalledWith(
+      '/admin/orders?status=pending&order=o_9',
+    );
     expect(await within(drawer()).findByText('an@example.com')).toBeTruthy();
 
     await user.click(drawerCloseButton());
     expect(navigation.router.back).toHaveBeenCalledTimes(1);
-    expect(navigation.router.replace).not.toHaveBeenCalled();
+    expect(navigation.history.replaceState).not.toHaveBeenCalled();
     expect(historyState().current).toBe('/admin/orders?status=pending');
 
     // Back của trình duyệt: về trang trước danh sách, không mở lại Drawer.
@@ -288,9 +295,7 @@ describe('Orders: Drawer chi tiết', () => {
 
     await user.click(drawerCloseButton());
     expect(navigation.router.back).not.toHaveBeenCalled();
-    expect(navigation.router.replace).toHaveBeenCalledWith('/admin/orders?q=nguyen', {
-      scroll: false,
-    });
+    expect(navigation.history.replaceState).toHaveBeenCalledWith('/admin/orders?q=nguyen');
     expect(historyState().entries).toEqual(['/admin/orders?q=nguyen']);
   });
 
@@ -488,7 +493,7 @@ describe('Orders: xác nhận hàng loạt', () => {
     for (const code of ['SPA', 'SPB', 'SPC', 'SPD']) {
       await user.click(within(rowOf(code)).getByRole('checkbox'));
     }
-    expect(navigation.router.push).not.toHaveBeenCalled();
+    expect(navigation.history.pushState).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Xác nhận 3 đơn' }));
 
     expect(await screen.findByText('Đã xác nhận 2 đơn, 1 đơn lỗi')).toBeTruthy();
