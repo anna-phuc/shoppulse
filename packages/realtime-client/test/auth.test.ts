@@ -195,3 +195,173 @@ describe('server ngắt với lý do "io server disconnect" (token hết hạn, 
     expect(onAuthFailed).not.toHaveBeenCalled();
   });
 });
+
+/** Refresh trả `true` và lần lượt đặt các token trong `tokens` làm token mới. */
+function refreshInto(
+  tokens: string[],
+  setToken: (token: string | null) => void,
+): () => Promise<boolean> {
+  const queue = [...tokens];
+  return () => {
+    const next = queue.shift();
+    if (next === undefined) return Promise.resolve(false);
+    setToken(next);
+    return Promise.resolve(true);
+  };
+}
+
+/** Đủ lớn để không kết nối nào trong test được coi là ổn định (D-051). */
+const NEVER_STABLE_MS = 60_000;
+
+describe('chính sách refresh (D-051)', () => {
+  it('R1. bão refresh: server ngắt ngay sau mỗi handshake → refreshToken tối đa 1 lần, onAuthFailed 1 lần, offline', async () => {
+    const server = await startServer({ tokens: ['token-1', 'token-2', 'token-3'] });
+    server.setKickOnConnect(true);
+    const { client, refreshToken, onAuthFailed, setToken } = createTestClient(server, {
+      overrides: { stableConnectionMs: NEVER_STABLE_MS },
+    });
+    refreshToken.mockImplementation(refreshInto(['token-2', 'token-3'], setToken));
+
+    client.connect();
+    await waitForStatus(client, 'offline');
+    const handshakesAtOffline = server.handshakes.length;
+    // Khoảng lặng: không được refresh hay handshake thêm sau khi đã offline.
+    await sleepReal(QUIET_WINDOW_MS);
+
+    expect(refreshToken.mock.calls.length).toBeLessThanOrEqual(1);
+    expect(onAuthFailed).toHaveBeenCalledTimes(1);
+    expect(client.status).toBe('offline');
+    expect(server.handshakes).toHaveLength(handshakesAtOffline);
+  });
+
+  it('R2. kết nối ổn định quá stableConnectionMs rồi bị ngắt → được refresh lại', async () => {
+    const STABLE_MS = 50;
+    const server = await startServer({ tokens: ['token-1', 'token-2', 'token-3'] });
+    const { client, refreshToken, onAuthFailed, setToken } = createTestClient(server, {
+      overrides: { stableConnectionMs: STABLE_MS },
+    });
+    refreshToken.mockImplementation(refreshInto(['token-2', 'token-3'], setToken));
+    client.connect();
+    await waitForStatus(client, 'connected');
+
+    server.revoke('token-1');
+    server.kickAll();
+    await server.waitForConnections(2);
+    await waitForStatus(client, 'connected');
+    expect(refreshToken).toHaveBeenCalledTimes(1);
+
+    // Thời gian cố định là kịch bản: giữ kết nối lâu hơn stableConnectionMs để nó ổn định.
+    await sleepReal(STABLE_MS * 3);
+    server.revoke('token-2');
+    server.kickAll();
+
+    expect(await server.waitForHandshake(3)).toEqual({ token: 'token-3', accepted: true });
+    await waitForStatus(client, 'connected');
+    expect(refreshToken).toHaveBeenCalledTimes(2);
+    expect(onAuthFailed).not.toHaveBeenCalled();
+  });
+
+  it('R3. hai yêu cầu refresh chồng nhau (X7) → refreshToken chỉ chạy 1 lần', async () => {
+    const server = await startServer({ tokens: ['token-1', 'token-2'] });
+    const { client, refreshToken, onAuthFailed, setToken } = createTestClient(server);
+    const refreshCalled = deferred<undefined>();
+    const refreshResult = deferred<boolean>();
+    refreshToken.mockImplementation(() => {
+      refreshCalled.resolve(undefined);
+      return refreshResult.promise;
+    });
+    client.connect();
+    await waitForStatus(client, 'connected');
+
+    // Yêu cầu 1: server ngắt vì token hết hạn → refresh bắt đầu và đang chờ.
+    server.revoke('token-1');
+    server.kickAll();
+    await refreshCalled.promise;
+    // Yêu cầu 2: người dùng ngắt rồi kết nối lại khi refresh chưa xong; handshake bằng token
+    // cũ bị từ chối → client lại cần refresh.
+    client.disconnect();
+    client.connect();
+    expect(await server.waitForHandshake(2)).toEqual({ token: 'token-1', accepted: false });
+
+    setToken('token-2');
+    refreshResult.resolve(true);
+
+    expect(await server.waitForHandshake(3)).toEqual({ token: 'token-2', accepted: true });
+    await waitForStatus(client, 'connected');
+    expect(refreshToken).toHaveBeenCalledTimes(1);
+    expect(onAuthFailed).not.toHaveBeenCalled();
+  });
+
+  it('R4. X10: refresh xong → server tắt → token bị thu hồi → server bật, UNAUTHORIZED → refresh lại, không onAuthFailed', async () => {
+    const server = await startServer({ tokens: ['token-1', 'token-2', 'token-3'] });
+    const { client, refreshToken, onAuthFailed, setToken } = createTestClient(server, {
+      overrides: { stableConnectionMs: NEVER_STABLE_MS },
+    });
+    refreshToken.mockImplementation(refreshInto(['token-2', 'token-3'], setToken));
+    client.connect();
+    await waitForStatus(client, 'connected');
+
+    server.revoke('token-1');
+    server.kickAll();
+    expect(await server.waitForHandshake(2)).toEqual({ token: 'token-2', accepted: true });
+    await waitForStatus(client, 'connected');
+    expect(refreshToken).toHaveBeenCalledTimes(1);
+
+    // Lỗi mạng (không phải lỗi auth) chen giữa.
+    await server.stop();
+    await waitForStatus(client, 'reconnecting');
+    server.revoke('token-2');
+    await server.restart();
+
+    expect(await server.waitForHandshake(3)).toEqual({ token: 'token-2', accepted: false });
+    expect(await server.waitForHandshake(4)).toEqual({ token: 'token-3', accepted: true });
+    await waitForStatus(client, 'connected');
+    expect(refreshToken).toHaveBeenCalledTimes(2);
+    expect(onAuthFailed).not.toHaveBeenCalled();
+  });
+
+  it('R12. connect() trong lúc refresh đang chờ → không có handshake thừa; handshake sau refresh mang token mới', async () => {
+    const server = await startServer({ tokens: ['token-2'] });
+    const { client, refreshToken, setToken } = createTestClient(server);
+    const refreshCalled = deferred<undefined>();
+    const refreshResult = deferred<boolean>();
+    refreshToken.mockImplementation(() => {
+      refreshCalled.resolve(undefined);
+      return refreshResult.promise;
+    });
+
+    client.connect();
+    await refreshCalled.promise;
+    client.connect();
+    client.connect();
+    // Khoảng lặng: handshake thừa (nếu có) phải xuất hiện trong khoảng này.
+    await sleepReal(QUIET_WINDOW_MS);
+    expect(server.handshakes).toEqual([{ token: 'token-1', accepted: false }]);
+
+    setToken('token-2');
+    refreshResult.resolve(true);
+
+    expect(await server.waitForHandshake(2)).toEqual({ token: 'token-2', accepted: true });
+    await waitForStatus(client, 'connected');
+    expect(server.handshakes).toHaveLength(2);
+    expect(refreshToken).toHaveBeenCalledTimes(1);
+  });
+
+  it('R13. sau onAuthFailed, đăng nhập lại (token mới) rồi connect() → connected', async () => {
+    const server = await startServer({ tokens: [] });
+    const { client, refreshToken, onAuthFailed, setToken } = createTestClient(server);
+    refreshToken.mockResolvedValue(false);
+    client.connect();
+    await waitForStatus(client, 'offline');
+    expect(onAuthFailed).toHaveBeenCalledTimes(1);
+
+    // App đăng nhập lại: có token mới hợp lệ.
+    server.accept('token-moi');
+    setToken('token-moi');
+    client.connect();
+
+    expect(await server.waitForHandshake(2)).toEqual({ token: 'token-moi', accepted: true });
+    await waitForStatus(client, 'connected');
+    expect(onAuthFailed).toHaveBeenCalledTimes(1);
+  });
+});
