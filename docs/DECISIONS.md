@@ -536,6 +536,50 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
 - Khác T07.md: `AuthState` thêm trường `restoreUnavailable` ngoài `{ user, accessToken, status }`;
   giữ `status` đúng 3 giá trị để các task sau không phải xử lý thêm trạng thái.
 
+## D-046 – Orders: URL đổi bằng History API (`replaceState` cho bộ lọc, `pushState` cho Drawer)
+- Bộ lọc, trang, sắp xếp nằm trên URL và đổi bằng `window.history.replaceState`: gõ tìm kiếm
+  (debounce 300 ms) hay chuyển trang không thêm mục lịch sử; Back rời màn Orders chứ không lùi qua
+  từng ký tự. Đổi bộ lọc/sắp xếp → về trang 1.
+- Mở Drawer `?order=<id>` bằng `window.history.pushState`, để Back của trình duyệt đóng Drawer.
+  Đang mở đơn này mà chọn đơn khác → `replaceState` (không chồng thêm mục).
+- Nút X: Drawer được mở trong app bằng `pushState` và URL nền vẫn như lúc mở → `router.back()` (sau
+  đó bấm Back không quay lại URL có `?order=`). Vào thẳng bằng link/F5, hoặc đã đổi bộ lọc trong lúc
+  mở → `replaceState` bỏ `?order=` (`back()` lúc đó sẽ rời trang hoặc về URL lọc cũ).
+- Vì sao không dùng `router.replace`/`router.push`: trang là dynamic, mỗi lệnh là một điều hướng của
+  Next, gọi server lấy RSC rồi `useSearchParams` mới đổi. Màn này lấy dữ liệu ở client nên RSC
+  không đổi; request đó chỉ tốn công và tạo khoảng trễ. Thử tay bản đầu thấy chọn nhanh 2 trạng thái
+  chỉ còn trạng thái sau, vì lần bấm thứ hai tính từ URL cũ.
+- Next 16 tích hợp History API vào router (docs đi kèm bản cài, "Linking and Navigating" › Native
+  History API): `usePathname`/`useSearchParams` cập nhật theo, không gọi RSC. Docs cũng ghi
+  `window.location` đổi ngay, còn hai hook cập nhật trong một Transition. Vì vậy:
+  - handler (`useOrderFilters`) tính URL mới từ `window.location`, không từ giá trị lúc render;
+  - ô trạng thái dùng `onSelect`/`onDeselect` (thêm/bớt một trạng thái so với URL) thay vì mảng
+    `onChange` của Select, vì mảng đó tính từ prop `value` có thể còn cũ một nhịp;
+  - không cần nhớ "URL vừa yêu cầu" như bản dùng `router.replace`.
+- URL sai (sửa tay, link cũ) không bao giờ làm hỏng trang: parse **từng field** bằng
+  `ordersQuerySchema.shape[field]`, field nào sai chỉ field đó về mặc định; `from > to` bỏ cả hai.
+  Server vẫn trả VALIDATION cho query sai (D-014); fallback là việc của frontend.
+
+## D-047 – Orders: giữ dữ liệu cũ khi tải bằng `data` của RTK Query
+- Bảng dùng `data` (kết quả thành công gần nhất, giữ nguyên khi args đổi) với
+  `loading={isFetching}`, không dùng `currentData` (về `undefined` khi args đổi). Chuyển trang/đổi
+  bộ lọc: các dòng cũ + spinner cho tới khi có kết quả mới; bảng không nháy trống, không nhảy
+  chiều cao.
+- Trạng thái rỗng ("Không có đơn nào khớp bộ lọc" + "Xoá lọc") chỉ hiện khi **không** `isFetching`
+  và kết quả rỗng. Drawer thì ngược lại, dùng `currentData`, để đổi đơn không hiện tạm đơn trước.
+
+## D-048 – Orders: cập nhật một đơn không tải lại cả bảng
+- Đổi trạng thái thành công: ghi đơn server trả về vào cache chi tiết (`updateQueryData`, giữ
+  `customer` vì PATCH chỉ trả `Order`) và vá dòng đó trong **mọi** trang `getOrders` đang cache
+  (`selectCachedArgsForQuery`), rồi invalidate `{ type: 'Order', id: 'LIST' }` vì đơn có thể
+  không còn khớp bộ lọc. Bulk làm tương tự cho các kết quả `ok`.
+- 409: `message.warning`, gọi lại riêng `GET /orders/:id` (`forceRefetch`) rồi vá dòng của đơn
+  đó trong các trang danh sách. **Không** invalidate tag: invalidate `Order` sẽ tải lại mọi bảng
+  đang mở; dữ liệu chỉ sai ở đúng một đơn.
+- Mọi lần vá bỏ qua bản có `version` nhỏ hơn bản trong cache, để phản hồi đến muộn không ghi đè
+  dữ liệu mới hơn (cùng quy tắc với listener realtime ở T11, D-106).
+- Chờ server trả về rồi mới cập nhật; optimistic update để T12.
+
 ## D-101 – Service dùng chung cho REST và Socket.IO, publisher được inject
 - Bối cảnh: đổi trạng thái đơn và gửi chat có thể đến từ REST, Socket.IO hoặc simulator.
 - Lựa chọn: logic nghiệp vụ nằm trong service (`orders.service`, `chat.service`) nhận `prisma`
