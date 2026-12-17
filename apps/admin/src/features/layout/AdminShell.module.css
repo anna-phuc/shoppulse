@@ -4,6 +4,7 @@
  * 768 px là `md` của AntD (token screenMD); media query không đọc được token nên ghi số.
  * Selector `aside.sider`, `span.badge`… thêm tên thẻ để thắng style CSS-in-JS của AntD bất kể thứ
  * tự chèn <style>.
+ * Không viết cứng màu: màu đến từ token AntD qua biến `--shell-*` AdminShell đặt inline trên `.shell`.
  */
 
 .shell {
@@ -42,8 +43,17 @@ div.backdrop {
     padding-bottom: 0;
   }
 
+  /* Phủ lên nội dung: nền bề mặt nổi (colorBgElevated), bóng theo token boxShadowSecondary; viền
+     colorBorderSecondary là inline style của Sider (mọi breakpoint). */
   aside.siderOpen {
     display: block;
+    background: var(--shell-overlay-bg);
+    box-shadow: var(--shell-overlay-shadow);
+  }
+
+  /* Menu có nền riêng (colorBgContainer); để trong suốt cho nền của Sider phủ hiện ra. */
+  aside.siderOpen :global(.ant-menu) {
+    background-color: transparent;
   }
 
   /* Nút thu gọn của T07 ghi tuỳ chọn đã lưu; ở mobile đóng Sider bằng lớp nền hoặc chọn mục. */
@@ -56,28 +66,49 @@ div.backdrop {
     position: fixed;
     inset: 0;
     z-index: 100;
-    background: var(--ant-color-bg-mask, rgba(0, 0, 0, 0.45));
+    background: var(--shell-mask);
   }
 
   /*
-   * Huy hiệu kết nối chỉ còn chấm màu (màu theo trạng thái như Tag). Chữ chỉ ẩn về mặt thị giác (font-size 0), vẫn nằm trong cây
-   * trợ năng, nên trình đọc màn hình vẫn đọc trạng thái. Nút "Thử lại" giữ nguyên.
+   * Huy hiệu kết nối chỉ còn chấm màu. Tag (chứa chữ trạng thái) ẩn bằng mẫu visually-hidden chuẩn:
+   * vẫn nằm trong vùng `aria-live` và cây trợ năng. Không dùng `font-size: 0` vì một số trình đọc màn
+   * hình bỏ qua chữ cỡ 0. Nút "Thử lại" giữ nguyên.
    */
   span.badge :global(.ant-tag) {
-    box-sizing: border-box;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  /* Chấm màu vẽ bằng ::before của vùng aria-live (ConnectionBadge đặt `data-status`), màu theo trạng
+     thái như Tag, lấy từ token qua biến `--shell-status-*`. `idle` không có Tag nên không có chấm. */
+  span.badge [data-status='connected'] {
+    --shell-badge-dot: var(--shell-status-success);
+  }
+
+  span.badge [data-status='connecting'],
+  span.badge [data-status='reconnecting'] {
+    --shell-badge-dot: var(--shell-status-warning);
+  }
+
+  span.badge [data-status='offline'] {
+    --shell-badge-dot: var(--shell-status-error);
+  }
+
+  span.badge [data-status]:not([data-status='idle'])::before {
+    content: '';
+    display: inline-block;
     width: 10px;
     height: 10px;
-    min-width: 10px;
-    padding: 0;
-    margin: 0;
-    overflow: hidden;
-    font-size: 0;
-    line-height: 0;
     vertical-align: middle;
     border-radius: 50%;
-    /* Tô kín bằng màu chữ của trạng thái. Không dùng background: luật màu của AntD
-       (.ant-tag.ant-tag-success:not(…).ant-tag-filled) mạnh hơn, còn box-shadow thì AntD không đặt. */
-    box-shadow: inset 0 0 0 5px currentcolor;
+    background: var(--shell-badge-dot);
   }
 
   /* Menu tài khoản chỉ còn icon; nút vẫn có aria-label "Tài khoản", email hiện trong dropdown. */

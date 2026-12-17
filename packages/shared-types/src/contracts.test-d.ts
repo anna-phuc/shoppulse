@@ -1,7 +1,7 @@
 import { describe, expectTypeOf, it } from 'vitest';
 import type { z } from 'zod';
 
-import type { LoginResponse, OrderListItem, OrdersQuery } from './api';
+import type { LoginResponse, OrderListItem, OrdersQuery, OrdersQueryInput } from './api';
 import { ROOMS } from './constants';
 import type { AckCallback, AckResult, ApiErrorBody } from './errors';
 import type {
@@ -115,6 +115,15 @@ describe('OrdersQuery', () => {
     expectTypeOf<OrdersQuery['sort']>().toEqualTypeOf<
       'createdAt:desc' | 'createdAt:asc' | 'total:desc' | 'total:asc'
     >();
+  });
+
+  it('customerId tuỳ chọn, là string (D-111)', () => {
+    expectTypeOf<OrdersQuery['customerId']>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<OrdersQueryInput['customerId']>().toEqualTypeOf<string | undefined>();
+    // Key tuỳ chọn: code cũ dựng OrdersQuery không có customerId vẫn hợp lệ.
+    expectTypeOf<Pick<OrdersQuery, 'customerId'>>().toEqualTypeOf<{
+      customerId?: string | undefined;
+    }>();
   });
 });
 

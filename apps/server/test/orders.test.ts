@@ -157,6 +157,57 @@ describe('GET /orders', () => {
     expect(page.items).toEqual([]);
   });
 
+  it('`customerId` chỉ trả đơn của khách đó (D-111)', async () => {
+    const [top] = await db.prisma.order.groupBy({
+      by: ['customerId'],
+      _count: { _all: true },
+      orderBy: [{ _count: { customerId: 'desc' } }, { customerId: 'asc' }],
+      take: 1,
+    });
+    if (!top) throw new Error('seed không có đơn');
+    expect(top._count._all).toBeGreaterThan(1);
+
+    const page = await listOrders(`customerId=${encodeURIComponent(top.customerId)}&pageSize=100`);
+
+    expect(page.total).toBe(top._count._all);
+    expect(page.items).toHaveLength(top._count._all);
+    expect(page.items.every((o) => o.customerId === top.customerId)).toBe(true);
+  });
+
+  it('`customerId` kết hợp với `status` (AND)', async () => {
+    // Khách có đơn ở ít nhất 2 trạng thái, để cả hai bộ lọc đều loại bớt đơn.
+    const groups = await db.prisma.order.groupBy({
+      by: ['customerId', 'status'],
+      _count: { _all: true },
+      orderBy: [{ customerId: 'asc' }, { status: 'asc' }],
+    });
+    const target = groups.find(
+      (g) => groups.filter((other) => other.customerId === g.customerId).length > 1,
+    );
+    if (!target) throw new Error('seed không có khách nào có đơn ở 2 trạng thái');
+    const [ofCustomer, ofStatus] = await Promise.all([
+      db.prisma.order.count({ where: { customerId: target.customerId } }),
+      db.prisma.order.count({ where: { status: target.status } }),
+    ]);
+
+    const page = await listOrders(
+      `customerId=${encodeURIComponent(target.customerId)}&status=${target.status}&pageSize=100`,
+    );
+
+    expect(page.total).toBe(target._count._all);
+    expect(page.total).toBeLessThan(ofCustomer);
+    expect(page.total).toBeLessThan(ofStatus);
+    expect(
+      page.items.every((o) => o.customerId === target.customerId && o.status === target.status),
+    ).toBe(true);
+  });
+
+  it('`customerId` không tồn tại → danh sách rỗng, không lỗi', async () => {
+    const page = await listOrders('customerId=khach-khong-ton-tai');
+
+    expect(page).toMatchObject({ items: [], total: 0, page: 1 });
+  });
+
   it.each(ORDER_SORTS)('sort=%s sắp đúng thứ tự trên toàn bộ kết quả', async (sort) => {
     const first = await listOrders(`sort=${sort}&pageSize=100&page=1`);
     const second = await listOrders(`sort=${sort}&pageSize=100&page=2`);
@@ -202,6 +253,7 @@ describe('GET /orders', () => {
     'status=refunded',
     'sort=name:asc',
     'from=2026-12-02&to=2026-12-01',
+    `customerId=${'c'.repeat(129)}`,
   ])('%s → 400 VALIDATION', async (query) => {
     const res = await asAdmin(`/orders?${query}`);
 
@@ -215,6 +267,15 @@ describe('GET /orders', () => {
 describe('phân quyền orders', () => {
   it('khách gọi /orders → 403', async () => {
     const res = await request(app).get('/orders').set('Authorization', `Bearer ${customerToken}`);
+
+    expect(res.status).toBe(403);
+    expect(errorOf(res).code).toBe('FORBIDDEN');
+  });
+
+  it('khách lọc theo chính customerId của mình vẫn 403 (route chỉ cho admin)', async () => {
+    const res = await request(app)
+      .get(`/orders?customerId=${encodeURIComponent(demoCustomerId)}`)
+      .set('Authorization', `Bearer ${customerToken}`);
 
     expect(res.status).toBe(403);
     expect(errorOf(res).code).toBe('FORBIDDEN');

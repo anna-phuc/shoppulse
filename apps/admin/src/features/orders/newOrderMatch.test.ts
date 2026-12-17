@@ -17,6 +17,7 @@ describe('acceptsNewOrder', () => {
     ['sort khác', { sort: 'total:desc' as const }],
     ['lọc trạng thái khác', { status: ['shipping' as const] }],
     ['có ô tìm (không biết tên khách)', { q: 'SP' }],
+    ['lọc theo khách khác', { customerId: 'c_2' }],
     ['khoảng ngày trước ngày tạo (giờ VN)', { to: '2026-12-14' }],
     ['khoảng ngày sau ngày tạo (giờ VN)', { from: '2026-12-16' }],
   ])('%s → không nhận', (_label, patch) => {
@@ -31,6 +32,14 @@ describe('acceptsNewOrder', () => {
       ),
     ).toBe(true);
   });
+
+  it('lọc theo đúng khách của đơn → nhận (D-111)', () => {
+    expect(order.customerId).toBe('c_1');
+    expect(acceptsNewOrder({ ...DEFAULT_ORDER_FILTERS, customerId: 'c_1' }, order)).toBe(true);
+    expect(
+      acceptsNewOrder({ ...DEFAULT_ORDER_FILTERS, customerId: 'c_1', status: ['shipping'] }, order),
+    ).toBe(false);
+  });
 });
 
 describe('vnDateOf / isNewestView', () => {
@@ -43,5 +52,6 @@ describe('vnDateOf / isNewestView', () => {
     expect(isNewestView({ ...DEFAULT_ORDER_FILTERS, pageSize: 50 })).toBe(true);
     expect(isNewestView({ ...DEFAULT_ORDER_FILTERS, status: ['pending'] })).toBe(false);
     expect(isNewestView({ ...DEFAULT_ORDER_FILTERS, sort: 'createdAt:asc' })).toBe(false);
+    expect(isNewestView({ ...DEFAULT_ORDER_FILTERS, customerId: 'c_1' })).toBe(false);
   });
 });

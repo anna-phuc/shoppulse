@@ -156,6 +156,8 @@ export function OrdersTable({
       columns={columns}
       dataSource={data?.items ?? []}
       loading={isFetching}
+      // Bảng rộng hơn màn hình hẹp (375 px): chỉ khung bảng cuộn ngang, trang không tràn.
+      scroll={{ x: 'max-content' }}
       locale={{ emptyText }}
       onChange={handleChange}
       rowSelection={{

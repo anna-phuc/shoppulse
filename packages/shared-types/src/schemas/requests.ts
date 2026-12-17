@@ -116,6 +116,8 @@ export const ordersQuerySchema = z
       .max(100)
       .optional()
       .transform((value) => (value === '' ? undefined : value)),
+    /** Chỉ đơn của một khách (D-111). Rỗng hoặc toàn khoảng trắng → không lọc. */
+    customerId: z.string().optional().transform(blankToUndefined).pipe(idSchema.optional()),
     from: queryIsoDate,
     to: queryIsoDate,
     sort: z
