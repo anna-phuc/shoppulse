@@ -82,7 +82,7 @@ describe('createOrder', () => {
     expect(row.profit).toBe(orderProfit(order.items));
   });
 
-  it('phát order:created tới admins và đúng khách sở hữu đơn (D-035)', async () => {
+  it('phát order:created tới admins và đúng khách sở hữu đơn, payload kèm customerName (D-035, D-108)', async () => {
     const customer = await someCustomer(1);
     const product = await productWith(30, 5, 2);
 
@@ -95,7 +95,7 @@ describe('createOrder', () => {
       {
         event: 'order:created',
         rooms: [ROOMS.admins, ROOMS.customer(customer.id)],
-        payload: order,
+        payload: { ...order, customerName: customer.name },
       },
     ]);
   });

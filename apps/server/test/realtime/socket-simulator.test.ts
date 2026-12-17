@@ -17,6 +17,7 @@ const db = createTestDb('socket-simulator');
 let h: RealtimeHarness;
 let adminToken = '';
 let demoCustomerId = '';
+let demoCustomerName = '';
 let admin: TestClient;
 let otherAdmin: TestClient;
 let customer: TestClient;
@@ -24,9 +25,11 @@ let otherCustomer: TestClient;
 
 beforeAll(async () => {
   adminToken = await tokenFor(db.prisma, DEMO_ACCOUNTS.admin.email);
-  demoCustomerId = (
-    await db.prisma.customer.findUniqueOrThrow({ where: { email: DEMO_ACCOUNTS.customer.email } })
-  ).id;
+  const demoCustomer = await db.prisma.customer.findUniqueOrThrow({
+    where: { email: DEMO_ACCOUNTS.customer.email },
+  });
+  demoCustomerId = demoCustomer.id;
+  demoCustomerName = demoCustomer.name;
   const otherCustomerId = (
     await db.prisma.customer.findFirstOrThrow({ where: { id: { not: demoCustomerId } } })
   ).id;
@@ -42,8 +45,8 @@ afterAll(async () => {
   await db.cleanup();
 });
 
-describe('order:created (D-035)', () => {
-  it('tới admins và đúng khách sở hữu đơn; khách khác không nhận; sync:since của khách có sự kiện này', async () => {
+describe('order:created (D-035, D-108)', () => {
+  it('tới admins và đúng khách sở hữu đơn kèm customerName; khách khác không nhận; sync:since của khách có sự kiện này', async () => {
     const product = await db.prisma.product.findFirstOrThrow({ where: { stock: { gte: 5 } } });
     const lastSeqBefore = customer.lastSeq();
 
@@ -52,11 +55,13 @@ describe('order:created (D-035)', () => {
       items: [{ productId: product.id, qty: 1 }],
     });
 
+    // Payload là OrderListItem: đơn kèm tên khách đọc từ DB (D-108).
+    const expected = { ...order, customerName: demoCustomerName };
     expect((await waitFor(admin, 'order:created', (o) => o.id === order.id)).payload).toEqual(
-      order,
+      expected,
     );
     expect((await waitFor(customer, 'order:created', (o) => o.id === order.id)).payload).toEqual(
-      order,
+      expected,
     );
     await barrier(otherCustomer);
     expect(otherCustomer.payloads('order:created')).toEqual([]);
@@ -66,7 +71,24 @@ describe('order:created (D-035)', () => {
     const events = sync.ok && 'events' in sync.data ? sync.data.events : [];
     expect(
       events.filter((e) => e.event === 'order:created').map((e) => e.envelope.payload),
-    ).toEqual([order]);
+    ).toEqual([expected]);
+  });
+
+  it('sync:since của admin cũng trả order:created kèm customerName (D-108)', async () => {
+    const product = await db.prisma.product.findFirstOrThrow({ where: { stock: { gte: 5 } } });
+    const since = h.eventLog.currentSeq;
+
+    const { order } = await h.services.orders.createOrder({
+      customerId: demoCustomerId,
+      items: [{ productId: product.id, qty: 1 }],
+    });
+
+    const sync = await syncAck(otherAdmin, { lastSeq: since });
+    expect(sync.ok).toBe(true);
+    const events = sync.ok && 'events' in sync.data ? sync.data.events : [];
+    expect(
+      events.filter((e) => e.event === 'order:created').map((e) => e.envelope.payload),
+    ).toEqual([{ ...order, customerName: demoCustomerName }]);
   });
 });
 

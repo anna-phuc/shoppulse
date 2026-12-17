@@ -1,7 +1,7 @@
 import { describe, expectTypeOf, it } from 'vitest';
 import type { z } from 'zod';
 
-import type { LoginResponse, OrdersQuery } from './api';
+import type { LoginResponse, OrderListItem, OrdersQuery } from './api';
 import { ROOMS } from './constants';
 import type { AckCallback, AckResult, ApiErrorBody } from './errors';
 import type {
@@ -19,6 +19,14 @@ type EnvelopeOf<K extends keyof ServerToClientEvents> = Parameters<ServerToClien
 type AckOf<K extends keyof ClientToServerEvents> = Parameters<ClientToServerEvents[K]>[1];
 
 describe('ServerToClientEvents', () => {
+  it('payload của order:created là OrderListItem: Order kèm customerName (D-108)', () => {
+    expectTypeOf<EnvelopeOf<'order:created'>>().toEqualTypeOf<ServerEnvelope<OrderListItem>>();
+    expectTypeOf<EnvelopeOf<'order:created'>['payload']>().toEqualTypeOf<OrderListItem>();
+    expectTypeOf<EnvelopeOf<'order:created'>['payload']['customerName']>().toEqualTypeOf<string>();
+    // Vẫn dùng được ở chỗ nhận Order (Admin/Customer không phải đổi).
+    expectTypeOf<EnvelopeOf<'order:created'>['payload']>().toExtend<Order>();
+  });
+
   it('payload của order:updated là Order', () => {
     expectTypeOf<EnvelopeOf<'order:updated'>>().toEqualTypeOf<ServerEnvelope<Order>>();
     expectTypeOf<EnvelopeOf<'order:updated'>['payload']>().toEqualTypeOf<Order>();
@@ -73,6 +81,9 @@ describe('SyncedEvent', () => {
     const handle = (synced: SyncedEvent) => {
       if (synced.event === 'chat:message') {
         expectTypeOf(synced.envelope.payload).toEqualTypeOf<Message>();
+      }
+      if (synced.event === 'order:created') {
+        expectTypeOf(synced.envelope.payload).toEqualTypeOf<OrderListItem>();
       }
     };
     expectTypeOf(handle).parameter(0).toHaveProperty('event');

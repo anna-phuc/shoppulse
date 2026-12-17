@@ -132,7 +132,8 @@ export function createOrdersService({
    * (thiếu hàng thì bỏ sản phẩm đó), snapshot name/price/cost, `profit = orderProfit(items)`
    * (D-026), `code` kế tiếp, `pending`, `version 1`. Không còn sản phẩm nào → 409, rollback.
    * Chỉ sau khi commit mới phát `order:created` (admins + khách, D-035) và `inventory:low`
-   * cho sản phẩm vừa rơi xuống dưới ngưỡng.
+   * cho sản phẩm vừa rơi xuống dưới ngưỡng. Payload `order:created` là `OrderListItem`: tên khách
+   * lấy từ bản ghi khách đã đọc trong chính transaction, không query thêm (D-108).
    */
   async function createOrder(input: CreateOrderInput): Promise<CreateOrderResult> {
     const lines = mergeLines(input.items);
@@ -143,7 +144,10 @@ export function createOrdersService({
       try {
         const result = await createOrderOnce(input.customerId, lines);
         const order = toOrder(result.row);
-        publisher.publish('order:created', [ROOMS.admins, ROOMS.customer(order.customerId)], order);
+        publisher.publish('order:created', [ROOMS.admins, ROOMS.customer(order.customerId)], {
+          ...order,
+          customerName: result.customer.name,
+        });
         for (const low of result.crossedLow) {
           publisher.publish('inventory:low', [ROOMS.admins], low);
         }
@@ -159,7 +163,7 @@ export function createOrdersService({
     return prisma.$transaction(async (tx) => {
       const customer = await tx.customer.findUnique({
         where: { id: customerId },
-        select: { id: true },
+        select: { id: true, name: true },
       });
       if (!customer) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy khách hàng');
 
@@ -214,7 +218,7 @@ export function createOrdersService({
         },
         include: { items: { orderBy: { id: 'asc' } } },
       });
-      return { row, skippedProductIds, crossedLow };
+      return { row, customer, skippedProductIds, crossedLow };
     });
   }
 
