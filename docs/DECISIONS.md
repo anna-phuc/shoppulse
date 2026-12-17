@@ -837,3 +837,17 @@ Bổ sung (T10), không đổi mục 1–5:
 - Lý do: mọi consumer của một Context re-render khi value đổi; tách theo tần suất thay
   đổi để mỗi component chỉ re-render vì dữ liệu nó thật sự dùng. App lớn hơn → chuyển
   dữ liệu server sang TanStack Query/RTK Query thay vì nhồi thêm vào Context.
+
+## D-108 – `order:created` gửi `OrderListItem` (kèm `customerName`), `order:updated` giữ `Order`
+- Bối cảnh: bảng Orders của Admin hiện tên khách (`GET /orders` trả `OrderListItem`). Đơn mới
+  chưa có trong cache nên client không có tên khách để dựng dòng mới; tra tên trong cache thì
+  thường hụt (khách chưa có đơn nào ở trang đang mở) và phải thêm một request REST.
+- Lựa chọn: payload `order:created` là `OrderListItem` (`Order` + `customerName`). Server lấy
+  tên từ bản ghi khách **đã đọc trong transaction** của `createOrderOnce` (không thêm query),
+  vẫn phát sau khi commit (D-037), tới `admins` và `customer:{id}` (D-035); `sync:since` trả
+  lại đúng payload đó.
+- `order:updated` và ack của `order:updateStatus` giữ `Order`: đơn đã có trong cache, client
+  **gộp** các trường của `Order` vào item cũ (không thay cả object) để giữ `customerName` của
+  dòng và `customer` của cache chi tiết.
+- Lý do: một trường thêm, không đổi kiểu cũ (`OrderListItem` mở rộng `Order`), nên Customer
+  không phải sửa gì; Admin chèn dòng mới bằng đúng payload, không cần request thêm.
