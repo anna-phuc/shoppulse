@@ -3,11 +3,10 @@
  * - Hai nguồn ngẫu nhiên có seed cố định: `content` (tên, giá, sản phẩm trong đơn, tin nhắn)
  *   và `time` (thời điểm đặt đơn). Cùng `now` → cùng dữ liệu.
  * - Mọi status/role ghi xuống DB đều đi qua schema Zod của shared-types (D-008).
- * - Chạy: `pnpm db:seed` (xoá dữ liệu cũ trong các bảng rồi tạo lại).
+ * - Chạy: `pnpm db:seed` (CLI ở `scripts/seed.ts`: xoá dữ liệu cũ trong các bảng rồi tạo lại).
+ * - File này chỉ export, không chạy gì lúc import: production bundle `seed()` vào
+ *   `dist/seed-if-empty.js` mà không được kéo theo phần CLI xoá dữ liệu (D-115).
  */
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
 import { Faker, base, en, vi } from '@faker-js/faker';
 import {
   canTransition,
@@ -17,10 +16,7 @@ import {
   type Role,
 } from '@shoppulse/shared-types';
 
-import { databaseUrlSchema } from '../src/config/env.js';
-import { serverRootFrom } from '../src/config/paths.js';
-import { createPrismaClient, type PrismaClient } from '../src/db/client.js';
-import { DEFAULT_DATABASE_URL, resolveSqliteUrl } from '../src/db/sqlite-url.js';
+import type { PrismaClient } from '../src/db/client.js';
 import { normalizeSearch } from '../src/lib/search.js';
 import { hashPassword } from '../src/modules/auth/password.js';
 import { orderProfit } from '../src/modules/orders/order-profit.js';
@@ -623,27 +619,4 @@ export async function seed(
     lowStockProducts: products.filter((p) => p.stock < p.lowStockThreshold).length,
     conversations: conversations.length,
   };
-}
-
-// ---------- Chạy trực tiếp: `tsx prisma/seed.ts` ----------
-
-async function main(): Promise<void> {
-  if (process.env.NODE_ENV === 'production') {
-    throw new Error('Không chạy seed khi NODE_ENV=production (seed xoá dữ liệu hiện có).');
-  }
-  const url = databaseUrlSchema.parse(process.env.DATABASE_URL ?? DEFAULT_DATABASE_URL);
-  const prisma = createPrismaClient(resolveSqliteUrl(url, serverRootFrom(import.meta.dirname)));
-  const started = performance.now();
-  try {
-    const summary = await seed(prisma);
-    const ms = Math.round(performance.now() - started);
-    console.log(`Seed xong trong ${ms}ms:`, summary);
-  } finally {
-    await prisma.$disconnect();
-  }
-}
-
-const entry = process.argv[1];
-if (entry !== undefined && path.resolve(entry) === fileURLToPath(import.meta.url)) {
-  await main();
 }

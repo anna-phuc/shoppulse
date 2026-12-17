@@ -11,7 +11,10 @@ export const REFRESH_COOKIES = {
 } as const satisfies Record<Audience, string>;
 
 /**
- * Production: frontend (Vercel) và server khác domain (D-009) → `Secure` + `SameSite=None`.
+ * Production: frontend (Vercel) và server khác site (D-009) → `Secure` + `SameSite=None` +
+ * `Partitioned` (CHIPS, D-114): cookie nằm trong ngăn theo site của app, nên Chrome Ẩn danh và
+ * trình duyệt chặn cookie bên thứ ba vẫn giữ được phiên qua F5. Xoá cookie cũng phải kèm
+ * `Partitioned`, nếu không trình duyệt tìm trong ngăn không phân vùng và bỏ qua.
  * Dev: cùng localhost → `SameSite=Lax`, không cần HTTPS.
  */
 function baseOptions(isProduction: boolean): CookieOptions {
@@ -20,6 +23,7 @@ function baseOptions(isProduction: boolean): CookieOptions {
     path: '/auth',
     secure: isProduction,
     sameSite: isProduction ? 'none' : 'lax',
+    partitioned: isProduction,
   };
 }
 

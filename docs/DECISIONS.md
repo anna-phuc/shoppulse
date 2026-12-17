@@ -49,6 +49,8 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
   xoay vòng + thu hồi theo family để phát hiện token bị đánh cắp.
 - Cập nhật T23: tách theo app, Admin dùng `sp_refresh_admin`, Customer giữ `sp_refresh`; các tuỳ
   chọn cookie không đổi (D-049).
+- Cập nhật T22A: production thêm `Partitioned` (CHIPS) để Chrome Ẩn danh và Safari ≥ 26.2 giữ được
+  phiên qua F5 (D-114).
 
 ## D-010 – Phiên bản chính đã cài ở T01 (12/2026)
 - Bối cảnh: khởi tạo monorepo, cần chốt phiên bản để các task sau không đoán theo bản cũ.
@@ -1229,6 +1231,92 @@ Bổ sung (T10), không đổi mục 1–5:
   - Không component nào render khác đi lúc hydrate dựa trên giá trị chỉ có ở trình duyệt nằm trong
     state ban đầu. Ví dụ `api.config.online` của RTK Query khởi tạo bằng `navigator.onLine` (server
     luôn `true`): nếu sau này có component render theo giá trị đó thì phải đọc sau khi mount.
+
+## D-113 – Server demo chạy trên Railway (Dockerfile, volume `/data`) (T22A)
+- Bối cảnh: T22A cần một nền tảng giữ được WebSocket, chạy được better-sqlite3 (module native) trên
+  Node 26, và không làm người dùng bị đăng xuất khi server ngủ. Giá và gói đọc từ docs ngày
+  2026-12-18; có thể đổi.
+- Lựa chọn: **Railway** (Free: không cần thẻ, $5 usage mỗi tháng, volume 0,5 GB). Build bằng
+  `apps/server/Dockerfile` (`railway.json` ở gốc, healthcheck `/health`). SQLite ở volume `/data`
+  (`DATABASE_URL=file:/data/shoppulse.db`). `ALLOWED_ORIGINS` chỉ có domain Admin; Customer thêm ở T22.
+- Lý do loại các phương án khác:
+  - **Render Free**: file hệ thống mất khi "redeploys, restarts, or spins down" và gói Free không có
+    persistent disk. Mỗi lần ngủ dậy DB được seed lại, refresh token cũ không còn → `/auth/refresh`
+    trả 401 → đăng xuất. Tiêu chí "không đăng xuất oan khi server ngủ" và "F5 không bị đăng xuất" vì
+    vậy không đạt được, dù client phân loại lỗi đúng (D-045).
+  - **Fly.io**: về kỹ thuật hợp nhất (volume bền, proxy giữ request khi máy khởi động), nhưng gói
+    Free không thẻ chỉ có $1 credit; muốn có $5/tháng phải thêm thẻ. Không có auto-deploy từ GitHub
+    sẵn. Là phương án B nếu sau này chấp nhận thêm thẻ.
+- Hệ quả:
+  - Railway Free ngủ sau 5–10 phút không có traffic ra; request đầu khi thức dậy có thể 502. Admin tự
+    thử lại lúc khôi phục phiên (D-116). Còn tab mở thì ping Socket.IO giữ server thức.
+  - DB bền nên dữ liệu seed "7 ngày gần nhất" cũ dần và simulator `normal` thêm khoảng 15 nghìn
+    đơn/ngày khi server thức. Không bật cron ping. Dọn dữ liệu cũ để T22 hoặc task riêng.
+  - Số hop proxy của Railway không có tài liệu chính thức → `TRUST_PROXY_HOPS` (D-114).
+
+## D-114 – Cookie refresh có `Partitioned` (CHIPS) và `trust proxy` theo số hop ở production (T22A)
+- **Cookie (bổ sung D-009, D-049):**
+  - Bối cảnh: Admin ở `*.vercel.app`, API ở `*.up.railway.app`, hai site khác nhau, nên
+    `sp_refresh_admin` là cookie bên thứ ba. Chrome Ẩn danh chặn cookie bên thứ ba theo mặc định
+    (Chrome Help), Safari (ITP) và Brave cũng chặn → đăng nhập được nhưng **F5 bị đăng xuất**.
+  - Lựa chọn: production thêm `Partitioned` (`partitioned: isProduction` trong `cookies.ts`) cho cả lúc
+    đặt **và lúc xoá**: cookie phân vùng chỉ bị ghi đè/xoá bởi Set-Cookie cũng có `Partitioned`.
+    Dev/test giữ nguyên (`Lax`, không `Secure`, không `Partitioned`).
+  - Lý do: CHIPS vẫn chạy khi cookie bên thứ ba bị chặn (web.dev); Google giữ CHIPS khi khai tử phần
+    lớn Privacy Sandbox (17/10/2025); MDN ghi Baseline từ 12/2025; Safari hỗ trợ từ 26.2. Không phải
+    sửa Admin.
+  - Loại: proxy `/api` qua Next rewrites (cookie thành first-party nhưng server chỉ thấy IP của
+    Vercel, rate limit dồn mọi người vào một bucket; WebSocket vẫn phải đi thẳng) – giữ làm dự phòng
+    nếu CHIPS hỏng trên production. Domain riêng: ngoài phạm vi.
+  - Hạn chế: Safari < 26.2 vẫn bị đăng xuất khi F5 (ghi trong README).
+- **trust proxy:**
+  - Bối cảnh: rate limit login (5 lần/phút) lấy key là `req.ip`; sau proxy của nền tảng, `req.ip` là IP
+    của proxy, nên mọi người chung một bucket.
+  - Lựa chọn: biến `TRUST_PROXY_HOPS` (số nguyên 0–3, mặc định 1), **chỉ** áp dụng khi
+    `NODE_ENV=production` (`app.set('trust proxy', n)`). Ngoài production không tin `X-Forwarded-For`.
+  - Vì sao không dùng `true`: Express khi đó lấy IP trái nhất của `X-Forwarded-For`, mà phần đó client
+    tự ghi được, nên ai cũng lách được giới hạn. Với số hop, key là IP do proxy cuối cùng ghi vào.
+  - Vì sao là biến môi trường: diễn đàn Railway trả lời trái nhau về việc edge ghi đè hay nối thêm
+    `X-Forwarded-For` (có người đo được thêm một tầng CDN). Kiểm thật sau deploy (header `RateLimit`
+    từ hai mạng khác nhau, thử `X-Forwarded-For` giả); sai thì đổi số trên dashboard, không sửa code.
+  - Test (`test/production.test.ts`): cùng IP → lần 6 bị 429; IP khác → 401; IP giả chèn bên trái →
+    vẫn 429; 2 hop → đếm theo IP client; ngoài production đổi header không lách được.
+
+## D-115 – Image server: build nhiều stage, chạy bằng user `node`, seed chỉ khi DB trống (T22A)
+- Dockerfile (`apps/server/Dockerfile`, context là gốc repo):
+  - Stage build có `python3 make g++` cho better-sqlite3 (D-016). Cài pnpm 12.29.0 bằng npm vì
+    Node ≥ 25 không còn kèm corepack. `pnpm install --frozen-lockfile --filter @shoppulse/server...`
+    → `tsup` → `pnpm deploy --prod --ignore-scripts /out` → `pnpm rebuild better-sqlite3
+    @prisma/engines` trong `/out`.
+  - Vì sao `--ignore-scripts` rồi `rebuild`: không có cờ này thì postinstall `prisma generate` của
+    server chạy trong `/out` và lỗi (tsconfig kế thừa `@shoppulse/config`, là devDependency). Client
+    Prisma đã được bundle vào `dist`, nên bước generate là thừa. Nhưng `--ignore-scripts` bỏ luôn
+    script của dependency, nên phải `rebuild` hai gói cần binary.
+  - Stage build kiểm ngay: nạp được better-sqlite3 và có `schema-engine-*`.
+  - Runtime chỉ chép theo allowlist: `node_modules` production, `dist`, `prisma/schema.prisma`,
+    `prisma/migrations`, `prisma.config.ts`, `src/db/sqlite-url.ts` (prisma.config import file này).
+  - `.dockerignore` là danh sách cho phép: `*` rồi mở manifest, lockfile, `apps/server/**`,
+    `packages/**`; cuối cùng loại lại `**/.env*`, `**/*.db*`, `node_modules`, `dist`, `generated`.
+- `prisma` (CLI) chuyển sang `dependencies` để `migrate deploy` có trong image. Không thêm gói mới.
+- Entry (`docker-entrypoint.sh`, `set -eu`):
+  - Container bắt đầu bằng root chỉ để `chown node:node /data` (volume thường thuộc root), rồi
+    `setpriv` chạy lại script dưới user `node`.
+  - Sau đó: `prisma migrate deploy` → `node dist/seed-if-empty.js` → `exec node dist/index.js`.
+    `exec` để node là PID 1, nhận SIGTERM và tắt êm.
+  - Bước nào lỗi thì container thoát với mã khác 0. Không dùng `RAILWAY_RUN_UID=0`, vì cách đó chạy
+    cả app bằng root.
+- Seed:
+  - `seedIfEmpty` (`src/db/seed-if-empty.ts`) chỉ seed khi cả bốn bảng `user`, `customer`, `product`,
+    `order` đều trống; còn bản ghi nào là bỏ qua. Lý do: seed xoá sạch các bảng, kể cả refresh token,
+    nên seed đè sẽ đăng xuất mọi người. `seed()` chạy trong một transaction nên không có trạng thái
+    nửa chừng.
+  - Phần CLI (`main()` + điều kiện "chạy trực tiếp") chuyển từ `prisma/seed.ts` sang `scripts/seed.ts`.
+    `prisma/seed.ts` chỉ còn export. Nếu không tách, khi tsup inline module này vào
+    `dist/seed-if-empty.js`, `argv[1]` trùng với `import.meta.url` và `main()` (xoá rồi seed lại) sẽ
+    chạy. `pnpm db:seed` và `migrations.seed` trỏ sang file mới, vẫn từ chối `NODE_ENV=production`.
+- Thử local (T22A): lần đầu `seeded`; restart cùng volume → `skipped` và refresh token tạo trước
+  restart vẫn dùng được (200); thiếu `JWT_SECRET` → thoát mã 1; `/health` 200, PID 1 chạy uid 1000
+  (`node`); image không có `.env` hay `.db`.
 
 ## D-116 – Admin tự thử lại có giới hạn khi khôi phục phiên lúc khởi động (bổ sung D-045)
 - Bối cảnh: server demo chạy trên Railway Free, ngủ khi rảnh; request đầu tiên lúc nó thức dậy trả
