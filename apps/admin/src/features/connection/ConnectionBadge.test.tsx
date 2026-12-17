@@ -62,4 +62,15 @@ describe('ConnectionBadge', () => {
     expect(tagClass('Đang kết nối…')).toMatch(/warning/);
     expect(screen.queryByRole('button', { name: 'Thử lại' })).toBeNull();
   });
+
+  it('(T16) reconnecting với attempt 0 (giả lập mất mạng) → "Đang kết nối lại…", không có "(lần 0)"', () => {
+    const { setStatus, region } = renderBadge();
+    setStatus('reconnecting', 0);
+    expect(tagClass('Đang kết nối lại…')).toMatch(/warning/);
+    expect(region()?.textContent).toBe('Đang kết nối lại…');
+    expect(region()?.textContent).not.toContain('lần');
+
+    setStatus('reconnecting', 1);
+    expect(region()?.textContent).toBe('Đang kết nối lại (lần 1)…');
+  });
 });
