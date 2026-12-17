@@ -13,7 +13,12 @@ import { chatReducer } from '@/features/inbox/chatSlice';
 import { registerInboxListeners } from '@/features/inbox/inboxListeners';
 import { registerInventoryListeners } from '@/features/inventory/inventoryListeners';
 import { registerKpiListeners } from '@/features/kpi/kpiListeners';
+import { createWebAudioChime, type ChimePlayer } from '@/features/notifications/chime';
+import { registerNotificationListeners } from '@/features/notifications/notificationListeners';
+import { notificationsReducer } from '@/features/notifications/notificationsSlice';
 import { newOrdersReducer } from '@/features/orders/newOrdersSlice';
+import { settingsReducer } from '@/features/settings/settingsSlice';
+import { registerSimulatorListeners } from '@/features/settings/simulatorListeners';
 import { initialUiState, uiReducer, type UiState } from '@/features/ui/uiSlice';
 import { api } from '@/services/api';
 import type { RealtimeExtra } from '@/socket/realtimeClient';
@@ -29,6 +34,8 @@ const rootReducer = combineReducers({
   connection: connectionReducer,
   newOrders: newOrdersReducer,
   chat: chatReducer,
+  notifications: notificationsReducer,
+  settings: settingsReducer,
 });
 
 export type RootState = ReturnType<typeof rootReducer>;
@@ -42,6 +49,8 @@ export type MakeStoreOptions = {
   auth?: RootState['auth'];
   /** Tuỳ chọn của `socketMiddleware` (test truyền client giả). */
   realtime?: Omit<SocketMiddlewareOptions, 'session'>;
+  /** Âm báo đơn mới; mặc định Web Audio (tạo `AudioContext` lười, an toàn khi SSR). Test truyền bản giả. */
+  chime?: ChimePlayer;
 };
 
 /** Tạo store mới; StoreProvider gọi một lần cho mỗi phiên trình duyệt / mỗi request SSR. */
@@ -67,6 +76,10 @@ export function makeStore(options: MakeStoreOptions = {}) {
   registerKpiListeners(startListening);
   registerInventoryListeners(startListening);
   registerInboxListeners(startListening);
+  registerSimulatorListeners(startListening);
+  registerNotificationListeners(startListening, {
+    chime: options.chime ?? createWebAudioChime(),
+  });
   return store;
 }
 
