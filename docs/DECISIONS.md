@@ -386,7 +386,7 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
 - Khách kết nối trong lúc chờ nhận trạng thái đã công bố (vẫn online), để mọi khách cùng thấy
   một trạng thái. Thời gian phát hiện admin offline tối đa xem D-029.
 
-## D-035 – `order:created` tới `admins` và khách sở hữu đơn (khác SPEC)
+## D-035 – `order:created` tới `admins` và khách sở hữu đơn
 - SPEC ghi `order:created` chỉ tới `admins`. Simulator tạo đơn thay khách, nên nếu khách không
   nhận `order:created` mà sau đó nhận `order:updated`, Portal sẽ báo thay đổi cho một đơn không
   có trong danh sách.
@@ -822,6 +822,8 @@ Bổ sung (T10), không đổi mục 1–5:
 - Rủi ro còn lại: refetch (resync, đổi trang) hạ cánh trong lúc chờ thay data và mất bản optimistic
   của đơn đó tới khi ack về; người khác đổi lên đúng v+1 trong lúc chờ thì sự kiện của họ bị bỏ,
   nhưng ack của mình chắc chắn là `CONFLICT` kèm bản hiện tại nên không mất dữ liệu.
+- Rủi ro đã biết: Drawer mở khi bulk đang chờ thì không có cờ `saving` (entry `getOrder` tải sau
+  khi bulk bắt đầu); server chặn bằng CONFLICT, cảnh báo hiện là "người khác cập nhật".
 
 ## D-055 – Admin T13: Overview (recharts, KPI theo tick, feed từ cache `getOrders`, panel sắp hết)
 - **Biểu đồ: recharts 3.11.3** (pin chính xác), không dùng `@ant-design/charts` 2.6.7. So sánh lúc
@@ -1033,4 +1035,25 @@ Bổ sung (T10), không đổi mục 1–5:
   nhận focus): một prop không đổi theo media query được nếu không đọc breakpoint bằng JS.
 - Giới hạn: jsdom không tính layout/media query nên test kiểm hợp đồng CSS qua CSSOM (fixed,
   z-index, ẩn/hiện, gutter) cộng hành vi state; bố cục thật được thử trong trình duyệt ở 375 và
-  1440 px. Bảng Orders chưa có `scroll.x` nên ở 375 px vẫn tràn ngang (việc riêng của Orders).
+  1440 px. Bảng Orders có `scroll={{ x: 'max-content' }}` (PR `fix/admin-ui-before-demo`): ở 375 px
+  chỉ khung bảng cuộn ngang, trang không tràn.
+- Lớp phủ mobile đóng bằng Escape (trả focus về nút mở menu), khoá cuộn `body` khi mở (đóng thì trả
+  lại `overflow` cũ); không bẫy focus đầy đủ (Tab vẫn ra được nội dung phía sau). Từ `md` không có
+  tác dụng. Màu nền mờ/bóng của lớp phủ và chấm trạng thái lấy từ token (`colorBgMask`,
+  `boxShadowSecondary`, `colorSuccess`/`Warning`/`Error`) qua biến `--shell-*` đặt inline trên
+  khung; chữ trạng thái kết nối ẩn bằng mẫu visually-hidden chuẩn thay cho `font-size: 0`.
+
+## D-110 – Refresh đồng thời giữa nhiều tab
+- Bối cảnh: `refresh()` của server (D-009) coi request thứ hai dùng **cùng** refresh token là dùng
+  lại token đã thu hồi và thu hồi cả family. Mutex D-104 chỉ có tác dụng trong một tab (mỗi store
+  một refresher), nên 2 tab cùng refresh một lúc (cùng mở trang, cùng hết hạn access token) thì một
+  tab thắng, tab kia gửi token cũ → cả family bị thu hồi → cả hai tab bị đăng xuất.
+- Hướng sửa (T22): dùng Web Locks API (`navigator.locks.request`) để refresh lần lượt giữa các tab
+  cùng origin; tab vào sau đọc lại cookie mới (lock nhả sau khi cookie đã được đặt) thay vì gửi
+  token cũ. **Không** nới lỏng kiểm tra dùng lại trên server (đó là cơ chế phát hiện token bị đánh
+  cắp). Áp cho cả Admin và Customer, kèm test.
+- Quan sát khi thử thật: cookie không tách theo cổng, nên nhiều server local khác cổng
+  (`localhost:3000`, `localhost:3016`, `localhost:4016`…) dùng chung cookie theo host `localhost`
+  (`sp_admin_theme`, `sp_refresh_admin` cùng tên ở mọi instance). Hai agent/instance thử thật cùng
+  lúc sẽ ghi đè cookie của nhau, gây đăng xuất hoặc đổi theme không rõ lý do; khi thử thật chỉ chạy
+  một instance tại một thời điểm.
