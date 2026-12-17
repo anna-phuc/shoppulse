@@ -17,6 +17,12 @@ type AckFailure = Extract<AckResult<never>, { ok: false }>;
 /** Backoff mặc định: 1 s, nhân đôi mỗi lần, tối đa 30 s, jitter ±50 % (SPEC "Rớt mạng"). */
 const DEFAULT_RECONNECTION = { delayMs: 1000, maxDelayMs: 30_000, randomization: 0.5 } as const;
 
+/** Kết nối giữ được chừng này ms thì coi là ổn định, bộ đếm lỗi auth về 0 (D-051). */
+const DEFAULT_STABLE_CONNECTION_MS = 5000;
+
+/** Số lần cần refresh liên tiếp thì bỏ cuộc: lần thứ 2 nghĩa là refresh không giúp được (D-051). */
+const MAX_CONSECUTIVE_AUTH_FAILURES = 2;
+
 /** Lỗi đường truyền do chính client tạo ra; server không bao giờ trả mã này (D-050). */
 function unavailable(message: 'NOT_CONNECTED' | 'ACK_TIMEOUT'): AckFailure {
   return { ok: false, error: { code: 'UNAVAILABLE', message } };
@@ -36,23 +42,43 @@ export class RealtimeClient {
   private readonly opts: RealtimeClientOptions;
   private readonly socket: Socket;
   private readonly ackTimeoutMs: number;
+  private readonly stableConnectionMs: number;
   private readonly statusListeners = new Set<StatusListener>();
   private currentStatus: ConnectionStatus = 'idle';
   private currentAttempt = 0;
   /**
-   * Đã dùng lượt refresh kể từ lần kết nối thành công gần nhất chưa. Refresh xong mà handshake
-   * vẫn `UNAUTHORIZED` ("lỗi lần 2 liên tiếp") thì bỏ cuộc thay vì refresh mãi (4b).
+   * Bộ đếm lỗi auth liên tiếp (D-051 mục 2): +1 mỗi lần cần refresh (handshake `UNAUTHORIZED`
+   * hoặc `io server disconnect`). Chạm MAX_CONSECUTIVE_AUTH_FAILURES → onAuthFailed(), `offline`.
+   * Về 0 trong đúng 3 trường hợp (D-051 mục 3):
+   *   1. kết nối giữ ổn định ít nhất `stableConnectionMs` (hẹn giờ `stableTimer`);
+   *   2. gặp `connect_error` không phải `UNAUTHORIZED` (lỗi mạng: lần trước không phải lỗi auth);
+   *   3. người dùng gọi connect() khi đang `idle` hoặc `offline`.
+   * KHÔNG về 0 chỉ vì `connect` thành công: server có thể nhận kết nối rồi ngắt ngay, đặt lại ở
+   * đó sẽ thành vòng refresh vô hạn ("bão refresh", R1).
    */
-  private refreshUsed = false;
+  private consecutiveAuthFailures = 0;
+  /** Hẹn giờ "kết nối ổn định"; huỷ khi mất kết nối và khi disconnect() (D-051 mục 4). */
+  private stableTimer: ReturnType<typeof setTimeout> | null = null;
   /**
-   * Tăng mỗi lần disconnect() thủ công. Việc bất đồng bộ (refreshToken) ghi lại giá trị lúc bắt
-   * đầu; xong mà giá trị đã khác nghĩa là người dùng đã ngắt trong lúc chờ → bỏ kết quả (10d).
+   * Promise refresh đang chờ (D-051 mục 1). Mọi yêu cầu refresh trong lúc chờ dùng lại promise
+   * này, nên `refreshToken()` không bao giờ chạy chồng nhau (R3), không cần trông vào mutex của
+   * app (D-104).
+   */
+  private refreshInFlight: Promise<boolean> | null = null;
+  /** Số lần refresh thành công (trả `true`) từ khi tạo client. */
+  private refreshEpoch = 0;
+  /** `refreshEpoch` lúc handshake gần nhất đọc token (trong hàm `auth`). */
+  private handshakeEpoch = 0;
+  /**
+   * Tăng mỗi lần client dừng hẳn (disconnect() hoặc failAuth()). Mỗi yêu cầu refresh ghi lại giá
+   * trị lúc yêu cầu; refresh xong mà giá trị đã khác thì yêu cầu đó lỗi thời → bỏ qua (10d).
    */
   private stopGeneration = 0;
 
   constructor(opts: RealtimeClientOptions, ioFactory: typeof io = io) {
     this.opts = opts;
     this.ackTimeoutMs = opts.ackTimeoutMs ?? LIMITS.ACK_TIMEOUT_MS;
+    this.stableConnectionMs = opts.stableConnectionMs ?? DEFAULT_STABLE_CONNECTION_MS;
     // `??` từng trường (không spread) để `{ delayMs: undefined }` vẫn dùng giá trị mặc định.
     const reconnection = opts.reconnection;
     this.socket = ioFactory(opts.url, {
@@ -68,6 +94,7 @@ export class RealtimeClient {
       // `auth` là HÀM: Socket.IO gọi nó ở MỖI handshake, nên lần kết nối lại nào cũng gửi token
       // mới nhất. Nếu truyền object, token bị chụp cố định lúc tạo socket.
       auth: (cb) => {
+        this.handshakeEpoch = this.refreshEpoch;
         cb({ token: this.opts.getToken() });
       },
     });
@@ -92,7 +119,9 @@ export class RealtimeClient {
     ) {
       return;
     }
-    this.refreshUsed = false;
+    // Tới đây chỉ khi đang `idle`/`offline`: người dùng chủ động thử lại → bộ đếm về 0 (D-051
+    // mục 3, ý 3), ví dụ đăng nhập lại sau onAuthFailed (R13).
+    this.consecutiveAuthFailures = 0;
     this.setStatus('connecting');
     this.socket.connect();
   }
@@ -100,6 +129,7 @@ export class RealtimeClient {
   disconnect(): void {
     // Vô hiệu hoá mọi refresh đang chờ: khi nó xong sẽ thấy thế hệ đã đổi và không kết nối lại.
     this.stopGeneration += 1;
+    this.clearStableTimer();
     // Đặt `idle` TRƯỚC khi ngắt: sự kiện `disconnect` bắn đồng bộ trong `socket.disconnect()`,
     // handler thấy `idle` sẽ biết đây là ngắt thủ công và bỏ qua.
     this.setStatus('idle');
@@ -179,8 +209,7 @@ export class RealtimeClient {
 
   private listenToSocket(): void {
     this.socket.on('connect', () => {
-      // Kết nối thành công: chuỗi lỗi auth liên tiếp kết thúc, lần lỗi sau lại được refresh.
-      this.refreshUsed = false;
+      this.startStableTimer();
       this.setStatus('connected');
     });
     this.socket.on('connect_error', (err) => {
@@ -201,6 +230,9 @@ export class RealtimeClient {
    * `socket.active` cho biết Socket.IO có tự kết nối lại hay không.
    */
   private handleDisconnect(reason: Socket.DisconnectReason): void {
+    // Mất kết nối trước khi kịp ổn định: không được đặt bộ đếm về 0 (D-051 mục 4).
+    this.clearStableTimer();
+
     // `io client disconnect` do chính disconnect() gây ra: đã `idle`, không làm gì thêm.
     if (this.isStoppedByUser()) return;
 
@@ -209,7 +241,7 @@ export class RealtimeClient {
     // để handshake kế tiếp mang token mới thay vì thử lại bằng token cũ (test 10).
     if (reason === 'io server disconnect') {
       this.setStatus('reconnecting');
-      void this.refreshThenReconnect();
+      this.requestRefresh();
       return;
     }
 
@@ -234,15 +266,22 @@ export class RealtimeClient {
     if (this.isStoppedByUser()) return;
 
     if (err.message === 'UNAUTHORIZED') {
-      // Token hết hạn/không hợp lệ. Chỉ refresh MỘT lần; đã refresh mà vẫn bị từ chối thì
-      // refresh nữa cũng vô ích → báo app đăng xuất.
-      if (this.refreshUsed) {
-        this.failAuth();
+      // Handshake này gửi đi TRƯỚC khi một lần refresh thành công kết thúc, tức là nó mang token
+      // cũ. Refresh mà nó cần đã xong rồi: chỉ kết nối lại bằng token mới, không refresh thêm và
+      // không tính là lỗi auth mới. Đây là phần còn lại của "dùng chung promise" (D-051 mục 1):
+      // gói `connect_error` có thể tới ngay SAU khi promise dùng chung vừa resolve (R3).
+      if (this.handshakeEpoch < this.refreshEpoch) {
+        this.socket.connect();
         return;
       }
-      void this.refreshThenReconnect();
+      this.requestRefresh();
       return;
     }
+
+    // Không phải lỗi auth → lần lỗi auth trước (nếu có) không liên quan tới lần sau: bộ đếm về 0
+    // (D-051 mục 3, ý 2). Nhờ vậy rớt mạng lâu rồi token mới cũng hết hạn vẫn được refresh, không
+    // bị logout oan (R4).
+    this.consecutiveAuthFailures = 0;
 
     // Lỗi mạng: Manager tự thử lại, `reconnect_attempt` sẽ cập nhật status/attempt.
     if (this.socket.active) return;
@@ -252,34 +291,77 @@ export class RealtimeClient {
   }
 
   /**
-   * Refresh token rồi kết nối lại; `auth` là hàm nên handshake mới tự đọc token mới.
-   * Không reject: refresh ném lỗi được coi như trả `false`.
+   * Cần refresh token (handshake `UNAUTHORIZED` hoặc `io server disconnect`). Refresh xong thì
+   * kết nối lại; `auth` là hàm nên handshake mới tự đọc token mới.
    */
-  private async refreshThenReconnect(): Promise<void> {
-    this.refreshUsed = true;
-    const generation = this.stopGeneration;
-    let refreshed: boolean;
-    try {
-      refreshed = await this.opts.refreshToken();
-    } catch {
-      refreshed = false;
-    }
-
-    // Race (10d): disconnect() được gọi trong lúc refresh đang chờ. Người dùng đã muốn dừng, nên
-    // dù refresh trả `true` cũng không được kết nối lại hay báo lỗi auth; giữ nguyên `idle`.
-    if (generation !== this.stopGeneration) return;
-
-    if (refreshed) {
-      this.socket.connect();
-    } else {
+  private requestRefresh(): void {
+    this.consecutiveAuthFailures += 1;
+    // Lần cần refresh thứ 2 liên tiếp: lần refresh trước không giúp được, refresh nữa cũng vô ích
+    // (4b, R1) → báo app đăng xuất.
+    if (this.consecutiveAuthFailures >= MAX_CONSECUTIVE_AUTH_FAILURES) {
       this.failAuth();
+      return;
     }
+
+    const generation = this.stopGeneration;
+    void this.sharedRefresh().then((refreshed) => {
+      // Yêu cầu này đã lỗi thời: client đã dừng (disconnect()/failAuth()) sau khi yêu cầu.
+      //  - 10d: disconnect() trong lúc chờ, không có connect() theo sau → giữ `idle`, dù refresh
+      //    trả `true` cũng không kết nối lại, không báo lỗi auth.
+      //  - R3: disconnect() rồi connect() trong lúc chờ. Yêu cầu CŨ bị bỏ ở đây, nhưng lần
+      //    connect() mới bị `UNAUTHORIZED` đã gửi yêu cầu MỚI (thế hệ mới) dùng chung promise
+      //    này; yêu cầu mới không lỗi thời nên chính nó kết nối lại bằng token mới.
+      if (generation !== this.stopGeneration) return;
+      if (refreshed) {
+        this.socket.connect();
+      } else {
+        this.failAuth();
+      }
+    });
+  }
+
+  /**
+   * Promise refresh dùng chung (D-051 mục 1): đang có refresh chờ thì trả lại chính promise đó.
+   * Không reject: `refreshToken()` ném lỗi được coi như trả `false`.
+   */
+  private sharedRefresh(): Promise<boolean> {
+    if (this.refreshInFlight === null) {
+      this.refreshInFlight = this.opts
+        .refreshToken()
+        .catch(() => false)
+        .then((refreshed) => {
+          if (refreshed) this.refreshEpoch += 1;
+          return refreshed;
+        })
+        .finally(() => {
+          // Chạy trước các `.then` gắn sau, nên lúc đó refresh kế tiếp đã có thể bắt đầu.
+          this.refreshInFlight = null;
+        });
+    }
+    return this.refreshInFlight;
   }
 
   /** Refresh thất bại: dừng hẳn (`offline`) rồi để app đăng xuất. */
   private failAuth(): void {
+    // Client đã dừng: refresh nào còn đang chờ cũng không được kéo nó kết nối lại.
+    this.stopGeneration += 1;
     this.setStatus('offline');
     this.opts.onAuthFailed();
+  }
+
+  /** Bắt đầu đếm "kết nối ổn định"; hết giờ mà vẫn nối thì bộ đếm lỗi auth về 0 (D-051 mục 3, ý 1). */
+  private startStableTimer(): void {
+    this.clearStableTimer();
+    this.stableTimer = setTimeout(() => {
+      this.stableTimer = null;
+      this.consecutiveAuthFailures = 0;
+    }, this.stableConnectionMs);
+  }
+
+  private clearStableTimer(): void {
+    if (this.stableTimer === null) return;
+    clearTimeout(this.stableTimer);
+    this.stableTimer = null;
   }
 
   /** `idle` chỉ có trước connect() đầu tiên hoặc sau disconnect() thủ công. */
