@@ -83,12 +83,7 @@ export function OrdersTable({
         </Typography.Link>
       ),
     },
-    {
-      title: 'Khách',
-      dataIndex: 'customerName',
-      // Đơn vừa tới qua realtime có thể chưa có tên khách (payload không kèm tên, D-053).
-      render: (name: string) => name || '—',
-    },
+    { title: 'Khách', dataIndex: 'customerName' },
     {
       title: 'Số lượng',
       key: 'quantity',

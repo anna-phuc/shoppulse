@@ -1,18 +1,12 @@
-import type { Order, OrderListItem, ServerEventPayloads } from '@shoppulse/shared-types';
+import type { Order, OrderListItem } from '@shoppulse/shared-types';
 
 /**
  * Payload `order:created` → dòng của bảng Orders. Chỗ **duy nhất** tạo dòng từ sự kiện đơn mới.
- *
- * Tên khách lấy từ chính payload (D-108 đổi payload thành `OrderListItem`). Trước khi hợp đồng đó
- * vào nhánh này, kiểu payload còn là `Order` nên đọc `customerName` qua `in`; server cũ không gửi
- * tên → `''` (bảng hiện "—"). Khi kiểu đã là `OrderListItem`, hàm chỉ còn trả lại payload.
+ * Payload đã là `OrderListItem`, kèm tên khách (D-108): đơn mới chưa có trong cache nào nên client
+ * không tự có tên. Sao chép để dòng trong cache không dùng chung object với action.
  */
-export function orderRowFromCreated(payload: ServerEventPayloads['order:created']): OrderListItem {
-  const customerName =
-    'customerName' in payload && typeof payload.customerName === 'string'
-      ? payload.customerName
-      : '';
-  return { ...payload, customerName };
+export function orderRowFromCreated(payload: OrderListItem): OrderListItem {
+  return { ...payload };
 }
 
 /**
