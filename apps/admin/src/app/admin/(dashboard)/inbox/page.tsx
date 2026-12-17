@@ -1,5 +1,12 @@
-import { PageTitle } from '@/shared/PageTitle';
+import { Suspense } from 'react';
 
-export default function InboxPage() {
-  return <PageTitle>Hộp thư</PageTitle>;
+import { InboxPage } from '@/features/inbox/InboxPage';
+import { FullScreenSpinner } from '@/shared/FullScreenSpinner';
+
+export default function InboxRoute() {
+  return (
+    <Suspense fallback={<FullScreenSpinner />}>
+      <InboxPage />
+    </Suspense>
+  );
 }
