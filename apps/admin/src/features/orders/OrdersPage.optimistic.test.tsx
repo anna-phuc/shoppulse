@@ -97,6 +97,12 @@ const rowOf = (code: string) => {
 
 const drawer = () => screen.getByRole('dialog');
 
+function drawerCloseButton() {
+  const button = document.querySelector<HTMLButtonElement>('.ant-drawer-close');
+  if (!button) throw new Error('Không thấy nút đóng Drawer');
+  return button;
+}
+
 async function clickInDrawer(name: string, user = userEvent.setup()) {
   await user.click(await within(await screen.findByRole('dialog')).findByRole('button', { name }));
 }
@@ -308,6 +314,31 @@ describe('Orders: đổi trạng thái optimistic qua socket', () => {
 
     expect(client.emitted).toHaveLength(1);
     expect(screen.queryByRole('button', { name: 'Huỷ đơn' })).toBeNull();
+    acks.reply(confirmedAck(order));
+    await waitFor(() => {
+      expect(next.hasAttribute('disabled')).toBe(false);
+    });
+  });
+  it('đóng Drawer rồi mở lại khi đơn còn chờ → nút vẫn disable (theo cờ saving của cache), bấm không gửi', async () => {
+    const order = makeOrder({ id: 'o_8', code: 'SP0008', status: 'pending', version: 1 });
+    const { client } = setup({ rows: [order], url: '/admin/orders?order=o_8' });
+    const acks = holdAcks(client);
+    const user = userEvent.setup();
+
+    await clickInDrawer('Xác nhận', user);
+    await user.click(drawerCloseButton());
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    // Mở lại: OrderActions mới, mutation của nó chưa chạy gì (isLoading = false).
+    await user.click(screen.getByText('SP0008'));
+    const next = await within(await screen.findByRole('dialog')).findByRole('button', {
+      name: 'Đóng gói',
+    });
+    expect(next.hasAttribute('disabled')).toBe(true);
+    await user.click(next);
+    expect(client.emitted).toHaveLength(1);
+
     acks.reply(confirmedAck(order));
     await waitFor(() => {
       expect(next.hasAttribute('disabled')).toBe(false);
