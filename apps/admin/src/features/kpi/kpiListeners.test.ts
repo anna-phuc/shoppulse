@@ -1,5 +1,5 @@
 import { addListener } from '@reduxjs/toolkit';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { eventsReceived } from '@/socket/socketActions';
 import { makeStore } from '@/store';
@@ -10,11 +10,24 @@ import { NOW_HOUR_MS, kpiSeries, kpiTick, kpiToday, mockKpiApi } from './kpi.fix
 import { SERIES_HOURS } from './kpiCachePatch';
 import { HOUR_MS, formatVnHour } from './kpiTime';
 
+/** Huỷ subscription của store cũ sau mỗi test, để refetch còn bay không chạm handler của test sau. */
+const cleanups: (() => void)[] = [];
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0)) cleanup();
+});
+
 /** Store thật + MSW; giữ subscription của 2 query như màn Overview đang mở. */
 async function overviewStore(calls = mockKpiApi({})) {
   const store = makeStore({ auth: authenticated() });
-  await store.dispatch(kpiApi.endpoints.getKpiToday.initiate());
-  await store.dispatch(kpiApi.endpoints.getKpiSeries.initiate(KPI_SERIES_RANGE));
+  const todayQuery = store.dispatch(kpiApi.endpoints.getKpiToday.initiate());
+  const seriesQuery = store.dispatch(kpiApi.endpoints.getKpiSeries.initiate(KPI_SERIES_RANGE));
+  cleanups.push(() => {
+    todayQuery.unsubscribe();
+    seriesQuery.unsubscribe();
+    store.dispatch(kpiApi.util.resetApiState());
+  });
+  await todayQuery;
+  await seriesQuery;
   const today = () => kpiApi.endpoints.getKpiToday.select()(store.getState());
   const series = () => kpiApi.endpoints.getKpiSeries.select(KPI_SERIES_RANGE)(store.getState());
   return { store, calls, today, series };
