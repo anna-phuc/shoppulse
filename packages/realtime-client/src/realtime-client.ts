@@ -169,10 +169,12 @@ export class RealtimeClient {
   }
 
   /**
-   * Sự kiện không ack (`chat:typing`, `chat:read`). Giữ hành vi mặc định của Socket.IO: lúc mất
-   * kết nối thì buffer rồi gửi bù khi nối lại. Task chỉ cấm xếp hàng với `emitWithAck` (D-050).
+   * Sự kiện không ack (`chat:typing`, `chat:read`). Không kết nối thì BỎ tin (D-050): nếu để
+   * Socket.IO buffer, tin cũ sẽ được gửi bù sau khi nối lại, kể cả khi nối lại bằng token của
+   * người dùng khác (đăng xuất rồi người khác đăng nhập, X5).
    */
   emit<E extends NoAckEvents>(event: E, payload: EmitPayload<E>): void {
+    if (!this.socket.connected) return;
     const name: string = event;
     this.socket.emit(name, payload);
   }
