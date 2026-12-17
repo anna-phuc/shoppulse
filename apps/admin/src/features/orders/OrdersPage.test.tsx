@@ -588,7 +588,12 @@ describe('Orders: xác nhận hàng loạt', () => {
           {
             id: 'o_b',
             ok: false,
-            error: { code: 'CONFLICT', message: 'Đơn đã được cập nhật bởi người khác' },
+            error: {
+              code: 'CONFLICT',
+              message: 'Đơn đã được cập nhật bởi người khác',
+              // Như server thật (D-023): CONFLICT luôn kèm đơn hiện tại.
+              details: { current: { ...detailOf(b), customer: undefined, version: 4 } },
+            },
           },
           {
             id: 'o_c',
