@@ -153,8 +153,10 @@ export class RealtimeClient {
     // Tới đây chỉ khi đang `idle`/`offline`: người dùng chủ động thử lại → bộ đếm về 0 (D-051
     // mục 3, ý 3), ví dụ đăng nhập lại sau onAuthFailed (R13).
     this.consecutiveAuthFailures = 0;
-    this.setStatus('connecting');
+    // Mở handshake TRƯỚC, báo `connecting` SAU (R15): listener gọi disconnect() khi thấy
+    // `connecting` thì đóng đúng socket vừa mở, không còn bước nào chạy sau đó mở lại.
     this.socket.connect();
+    this.setStatus('connecting');
   }
 
   disconnect(): void {
