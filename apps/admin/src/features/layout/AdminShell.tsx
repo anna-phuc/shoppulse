@@ -85,6 +85,9 @@ export function AdminShell({ children }: { children: ReactNode }) {
     minHeight: '100vh',
     '--shell-mask': token.colorBgMask,
     '--shell-overlay-shadow': token.boxShadowSecondary,
+    // Sider phủ lên là bề mặt nổi: ở theme tối colorBgElevated sáng hơn nền nội dung nên tách khỏi
+    // trang; ở theme sáng nó trùng colorBgContainer (nền Sider sẵn có) nên không đổi gì.
+    '--shell-overlay-bg': token.colorBgElevated,
     // Chấm trạng thái của huy hiệu kết nối dưới md (cùng màu ngữ nghĩa với Tag).
     '--shell-status-success': token.colorSuccess,
     '--shell-status-warning': token.colorWarning,

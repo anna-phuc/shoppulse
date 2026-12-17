@@ -43,11 +43,17 @@ div.backdrop {
     padding-bottom: 0;
   }
 
-  /* Phủ lên nội dung: bóng theo token boxShadowSecondary; viền colorBorderSecondary là inline style
-     của Sider (mọi breakpoint). */
+  /* Phủ lên nội dung: nền bề mặt nổi (colorBgElevated), bóng theo token boxShadowSecondary; viền
+     colorBorderSecondary là inline style của Sider (mọi breakpoint). */
   aside.siderOpen {
     display: block;
+    background: var(--shell-overlay-bg);
     box-shadow: var(--shell-overlay-shadow);
+  }
+
+  /* Menu có nền riêng (colorBgContainer); để trong suốt cho nền của Sider phủ hiện ra. */
+  aside.siderOpen :global(.ant-menu) {
+    background-color: transparent;
   }
 
   /* Nút thu gọn của T07 ghi tuỳ chọn đã lưu; ở mobile đóng Sider bằng lớp nền hoặc chọn mục. */

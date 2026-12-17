@@ -440,6 +440,14 @@ describe('AdminShell.module.css', () => {
     expect(open?.style.boxShadow).toBe('var(--shell-overlay-shadow)');
   });
 
+  it('Sider phủ lên dùng nền bề mặt nổi `--shell-overlay-bg`, Menu bên trong trong suốt', () => {
+    const rules = mobileRules(loadSheet());
+    const [open] = rulesIn(rules, 'aside.siderOpen');
+    const [menu] = rulesIn(rules, 'aside.siderOpen .ant-menu');
+    expect(open?.style.background).toBe('var(--shell-overlay-bg)');
+    expect(menu?.style.backgroundColor).toBe('transparent');
+  });
+
   it('không viết cứng màu (hex, rgb/rgba, hsl/hsla) ngoài comment', () => {
     const css = readFileSync(cssPath, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
     expect(css).not.toMatch(/#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?)\(/i);
@@ -503,6 +511,7 @@ describe('AdminShell.module.css', () => {
       expect(shell).not.toBeNull();
       const normalize = (value: string) => value.replace(/\s+/g, ' ').trim();
       expect(shell?.style.getPropertyValue('--shell-mask')).toBe(token.colorBgMask);
+      expect(shell?.style.getPropertyValue('--shell-overlay-bg')).toBe(token.colorBgElevated);
       expect(normalize(shell?.style.getPropertyValue('--shell-overlay-shadow') ?? '')).toBe(
         normalize(token.boxShadowSecondary),
       );
