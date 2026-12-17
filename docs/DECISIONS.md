@@ -660,6 +660,7 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
    * gặp `connect_error` không phải `UNAUTHORIZED` (lỗi mạng chứng tỏ lần trước không phải lỗi auth);
    * người dùng gọi `connect()` khi đang `idle` hoặc `offline`.
 4. Huỷ hẹn giờ "ổn định" khi mất kết nối.
+5. Lời từ chối của một handshake đã đọc token TRƯỚC lần refresh thành công gần nhất là lỗi của token cũ: không refresh thêm, không cộng bộ đếm, chỉ kết nối lại bằng token hiện tại.
 
 Hệ quả: token hết hạn mỗi 15 phút vẫn refresh bình thường; server ngắt ngay sau khi nhận kết nối thì lần thứ hai dừng lại (không còn bão refresh); rớt mạng xen giữa không làm logout oan.
 
