@@ -1,7 +1,8 @@
 import type { ChatTypingPayload } from '@shoppulse/shared-types';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { cleanup, createTestClient, startServer } from './helpers/client';
+import { cleanup, createTestClient, startServer, type TestClient } from './helpers/client';
+import { createIoSpy, expirePing } from './helpers/io-spy';
 import { waitForStatus } from './helpers/wait';
 
 afterEach(cleanup);
@@ -76,5 +77,52 @@ describe('R5. emit() không ack', () => {
 
     await server.waitForTypings(1);
     expect(server.typings).toEqual([typing('moc')]);
+  });
+});
+
+/**
+ * Ping quá hạn nhưng socket chưa báo ngắt (máy vừa thức dậy, `expirePing`): `socket.connected` vẫn
+ * `true` nên client không bỏ tin, Socket.IO đưa tin vào `sendBuffer` (D-050, giới hạn đã biết).
+ * Sau đó client dừng theo cách `stop` mô tả, người dùng khác đăng nhập (token-B) và connect().
+ * Mọi đường dừng đều phải xoá `sendBuffer`, nếu không Socket.IO gửi bù tin cũ ngay khi nối lại,
+ * dưới token-B (X5). Tin mốc gửi sau khi nối lại: tin cũ nếu còn trong buffer sẽ tới trước nó.
+ */
+async function expectBufferedMessageDroppedAfterStop(
+  stop: (ctx: TestClient) => Promise<void> | void,
+): Promise<void> {
+  const server = await startServer({ tokens: ['token-1'] });
+  const spy = createIoSpy();
+  const ctx = createTestClient(server, { ioFactory: spy.factory });
+  const socket = spy.sockets[0];
+  if (!socket) throw new Error('client chưa tạo socket');
+  ctx.client.connect();
+  await waitForStatus(ctx.client, 'connected');
+  // Token-1 hết hiệu lực: lần kết nối lại sau ping timeout (nếu có) bị UNAUTHORIZED.
+  server.revoke('token-1');
+
+  expirePing(socket);
+  ctx.client.emit('chat:typing', typing('cua-token-1'));
+  // Tiền đề của kịch bản: tin nằm trong buffer, chưa tới server.
+  expect(socket.sendBuffer).toHaveLength(1);
+
+  await stop(ctx);
+  server.accept('token-B');
+  ctx.setToken('token-B');
+  ctx.client.connect();
+  await waitForStatus(ctx.client, 'connected');
+  expect(server.handshakes.at(-1)).toEqual({ token: 'token-B', accepted: true });
+  ctx.client.emit('chat:typing', typing('moc'));
+
+  await server.waitForTypings(1);
+  expect(server.typings.map((t) => t.conversationId)).toEqual(['moc']);
+}
+
+describe('tin trong sendBuffer khi ping quá hạn (D-050)', () => {
+  it('R17. → ping timeout → UNAUTHORIZED → refresh false → onAuthFailed → connect() bằng token khác → server không nhận tin cũ', async () => {
+    await expectBufferedMessageDroppedAfterStop(async ({ client, refreshToken, onAuthFailed }) => {
+      await waitForStatus(client, 'offline');
+      expect(refreshToken).toHaveBeenCalledTimes(1);
+      expect(onAuthFailed).toHaveBeenCalledTimes(1);
+    });
   });
 });

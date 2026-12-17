@@ -172,6 +172,26 @@ describe('listener của onStatusChange', () => {
     expect(reconnectRequested).toBe(true);
     expect(server.handshakes).toHaveLength(2);
   });
+
+  it('R15. listener gọi disconnect() khi thấy connecting → idle, server không nhận handshake nào', async () => {
+    const server = await startServer({ tokens: ['token-1'] });
+    const { client } = createTestClient(server);
+    let stopRequested = false;
+    client.onStatusChange((status) => {
+      if (status === 'connecting' && !stopRequested) {
+        stopRequested = true;
+        client.disconnect();
+      }
+    });
+
+    client.connect();
+    // Khoảng lặng: handshake (nếu client vẫn mở socket sau disconnect()) phải tới trong khoảng này.
+    await sleepReal(QUIET_WINDOW_MS);
+
+    expect(stopRequested).toBe(true);
+    expect(client.status).toBe('idle');
+    expect(server.handshakes).toHaveLength(0);
+  });
 });
 
 describe('R8. chuỗi status khi disconnect()', () => {

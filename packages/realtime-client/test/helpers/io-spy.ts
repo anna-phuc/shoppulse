@@ -25,3 +25,24 @@ export function createIoSpy(): { factory: typeof io; calls: IoCall[]; sockets: S
   }
   return { factory, calls, sockets };
 }
+
+/**
+ * Giả lập máy vừa thức dậy: ping của engine đã quá hạn nhưng timer ping timeout chưa kịp chạy, nên
+ * `socket.connected` vẫn `true`. Lần `emit` kế tiếp, Socket.IO 4.8.4 (`_hasPingExpired()` của
+ * engine.io-client 6.6.9) thấy quá hạn → đưa tin vào `socket.sendBuffer` thay vì gửi, rồi đóng
+ * engine với lý do `ping timeout` ở tick sau (D-050, giới hạn đã biết).
+ *
+ * `_pingTimeoutTime` là trường nội bộ: nếu bản sau đổi tên, hàm ném lỗi thay vì để test xanh oan.
+ */
+export function expirePing(socket: Socket): void {
+  const engine: unknown = socket.io.engine;
+  if (
+    typeof engine !== 'object' ||
+    engine === null ||
+    !('_pingTimeoutTime' in engine) ||
+    typeof engine._pingTimeoutTime !== 'number'
+  ) {
+    throw new Error('engine.io-client không còn trường _pingTimeoutTime: xem lại expirePing()');
+  }
+  engine._pingTimeoutTime = 1;
+}

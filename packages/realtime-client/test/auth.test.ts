@@ -211,6 +211,42 @@ describe('server ngắt với lý do "io server disconnect" (token hết hạn, 
     expect(refreshToken).toHaveBeenCalledTimes(1);
     expect(onAuthFailed).not.toHaveBeenCalled();
   });
+
+  /*
+   * R16: khác 10d ở chỗ disconnect() chạy NGAY TRONG lúc client báo `reconnecting`, trước khi
+   * client kịp yêu cầu refresh. Yêu cầu refresh tới sau đó không được kéo client đã dừng kết nối
+   * lại (refresh `true`) hay báo lỗi auth (refresh `false`).
+   */
+  for (const refreshed of [true, false]) {
+    it(`R16. listener gọi disconnect() khi thấy reconnecting, refresh trả ${String(refreshed)} → idle, không kết nối lại, không onAuthFailed`, async () => {
+      const server = await startServer({ tokens: ['token-1', 'token-2'] });
+      const { client, refreshToken, onAuthFailed, setToken } = createTestClient(server);
+      refreshToken.mockImplementation(() => {
+        if (refreshed) setToken('token-2');
+        return Promise.resolve(refreshed);
+      });
+      client.connect();
+      await waitForStatus(client, 'connected');
+      let stopRequested = false;
+      client.onStatusChange((status) => {
+        if (status === 'reconnecting' && !stopRequested) {
+          stopRequested = true;
+          client.disconnect();
+        }
+      });
+
+      server.revoke('token-1');
+      server.kickAll();
+      await server.waitForDisconnects(1);
+      // Khoảng lặng: refresh (nếu có) đã xong; handshake lại hay offline phải xảy ra trong khoảng này.
+      await sleepReal(QUIET_WINDOW_MS);
+
+      expect(stopRequested).toBe(true);
+      expect(client.status).toBe('idle');
+      expect(server.handshakes).toHaveLength(1);
+      expect(onAuthFailed).not.toHaveBeenCalled();
+    });
+  }
 });
 
 /** Refresh trả `true` và lần lượt đặt các token trong `tokens` làm token mới. */
