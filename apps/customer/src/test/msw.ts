@@ -5,9 +5,19 @@ import { setupServer } from 'msw/node';
 import { API_URL } from '@/lib/config';
 import type { CustomerUser } from '@/lib/auth/session';
 
-/** Server MSW dùng chung; mỗi test tự `server.use(...)` handler của mình. */
-export const server = setupServer();
 export const api = (path: string) => `${API_URL}${path}`;
+
+/**
+ * Handler mặc định (giữ lại qua `resetHandlers()`): trang `/orders` là trang mặc định của `TestRoutes`, nên
+ * test chỉ kiểm phiên (T17) vẫn có câu trả lời cho `GET /me/orders`. Test đơn hàng (T18) ghi đè bằng
+ * `server.use(...)`.
+ */
+const defaultHandlers = [
+  http.get(api('/me/orders'), () => HttpResponse.json({ items: [], truncated: false })),
+];
+
+/** Server MSW dùng chung; mỗi test tự `server.use(...)` handler của mình. */
+export const server = setupServer(...defaultHandlers);
 
 export const CUSTOMER: CustomerUser = {
   id: 'u_khach',

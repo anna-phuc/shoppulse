@@ -7,7 +7,12 @@ import type {
   RealtimeClientOptions,
   ServerEventHandler,
 } from '@shoppulse/realtime-client';
-import type { AckResult, ServerEventName } from '@shoppulse/shared-types';
+import type {
+  AckResult,
+  ServerEnvelope,
+  ServerEventName,
+  ServerEventPayloads,
+} from '@shoppulse/shared-types';
 
 import type { RealtimeClientLike } from '@/lib/realtime/createRealtimeClient';
 
@@ -78,6 +83,14 @@ export class FakeRealtimeClient implements RealtimeClientLike {
 
   emitStatus(status: ConnectionStatus, attempt = 0): void {
     for (const { cb } of [...this.statusListeners]) cb(status, attempt);
+  }
+
+  /**
+   * Phát một sự kiện server → client tới mọi handler đã đăng ký cho `event`, theo thứ tự đăng ký. Không
+   * lọc version, không bỏ trùng `seq` (việc đó của app/realtime-client).
+   */
+  emitEvent<E extends ServerEventName>(event: E, envelope: ServerEnvelope<ServerEventPayloads[E]>): void {
+    for (const { cb } of [...(this.handlers.get(event) ?? [])]) cb(envelope);
   }
 
   emitResync(): void {
