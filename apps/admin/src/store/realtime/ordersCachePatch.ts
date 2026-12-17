@@ -43,10 +43,7 @@ export function patchOrdersPage(
 }
 
 /** Vá cache chi tiết của một đơn (giữ `customer`); chỉ nhận bản có `version` mới hơn. */
-export function patchOrderDetail(
-  detail: OrderDetail,
-  events: readonly SyncedEvent[],
-): OrderDetail {
+export function patchOrderDetail(detail: OrderDetail, events: readonly SyncedEvent[]): OrderDetail {
   return createNextState(detail, (draft) => {
     for (const item of events) {
       if (item.event !== 'order:updated') continue;

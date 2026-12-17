@@ -47,7 +47,9 @@ export function registerRealtimeListeners(startListening: TypedStartListening<Ro
         }
       }
       if (pages.length === 0 && details.length === 0) return;
-      listenerApi.dispatch(ordersApi.util.upsertQueryEntries([...pages, ...details], UPSERT_OPTIONS));
+      listenerApi.dispatch(
+        ordersApi.util.upsertQueryEntries([...pages, ...details], UPSERT_OPTIONS),
+      );
     },
   });
 

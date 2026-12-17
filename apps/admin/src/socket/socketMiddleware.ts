@@ -78,8 +78,7 @@ export function createSocketMiddleware(options: SocketMiddlewareOptions): {
   let client: RealtimeClientLike | null = null;
 
   const port: RealtimePort = {
-    emitWithAck: (request) =>
-      client ? send(client, request) : Promise.resolve(NOT_CONNECTED),
+    emitWithAck: (request) => (client ? send(client, request) : Promise.resolve(NOT_CONNECTED)),
   };
 
   const middleware: Middleware<object, RootState, AppDispatchLike> = (api) => {
