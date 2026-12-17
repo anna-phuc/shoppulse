@@ -341,7 +341,7 @@ function recordActions(store: ReturnType<typeof makeStore>) {
     addListener({
       predicate: () => true,
       effect: (action) => {
-        seen.push(action as { type: string; payload?: unknown });
+        seen.push(action);
       },
     }),
   );
