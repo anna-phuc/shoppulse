@@ -115,7 +115,9 @@ client.disconnect();
 ```
 
 `client.status` is `idle | connecting | connected | reconnecting | offline`; `client.lastSeq` is the
-highest `seq` delivered so far (`0` at the start of a session).
+highest `seq` accepted into the batcher so far (`0` at the start of a session). It moves when an
+event enters the batcher, before the window flushes it to handlers, and never while the event is
+held during a sync.
 
 ## Network and lifecycle
 
@@ -125,14 +127,22 @@ highest `seq` delivered so far (`0` at the start of a session).
 - `online` only reconnects if the client went `offline` because of the browser or a refresh
   `'unavailable'`. It does nothing after `disconnect()` or after `onAuthFailed()`; `offline` while
   `idle` changes nothing.
+- `online` sets status `connecting` until the handshake is accepted. While the browser is still
+  offline, a refresh that returns `true` does not reconnect; the next `online` does.
+- The tab-visible sync only runs while `connected` and when no `sync:since` is already pending;
+  otherwise the next reconnect (or the pending sync) covers it.
 - `simulateOffline(ms)` drops the connection (status `reconnecting`) and reconnects after `ms`.
-  `disconnect()` during that time cancels the reconnect.
+  `disconnect()` during that time cancels the reconnect. A browser `offline` during that time also
+  cancels it; `online` then reconnects.
 - Stopping (`disconnect()`, or a refresh that returns `false`) resets `lastSeq` to `0` and drops the
   pending batch and any held events, so the next session (possibly another user) never receives
-  leftovers and its first connection does not send `sync:since`.
+  leftovers and its first connection does not send `sync:since`. A callback that calls
+  `disconnect()` during a flush also ends that flush: the rest of the batch is not delivered.
 - A callback that throws (`on`, `onBatch`, `onResyncRequired`, `onStatusChange`) is reported to
   `onListenerError`; the other callbacks, the rest of the batch and later batches still run.
-- The module never touches `window` at import time, so it can be imported during SSR.
+- The module never touches `window` at import time, so it can be imported during SSR. The
+  `window` (`offline`/`online`) and `document` (`visibilitychange`) listeners are added by
+  `connect()` only when running in a browser and removed on every stop path.
 
 ## Throttle window, not debounce
 
