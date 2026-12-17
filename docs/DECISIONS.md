@@ -651,6 +651,18 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
   - Lỗi handshake không phải `UNAUTHORIZED` (server từ chối vì lý do khác) → status `offline`,
     client không tự thử lại; app gọi `connect()` để thử lại.
 
+## D-051 – Chính sách refresh của realtime-client
+
+1. Một promise refresh dùng chung: mọi yêu cầu refresh trong lúc đang chờ đều dùng lại promise đó.
+2. Bộ đếm lỗi auth liên tiếp: cộng 1 mỗi lần cần refresh (handshake `UNAUTHORIZED` hoặc `io server disconnect`). Chạm 2 → `onAuthFailed()`, `offline`, không refresh nữa.
+3. Đặt bộ đếm về 0 khi:
+   * kết nối giữ ổn định ít nhất `stableConnectionMs` (mặc định 5.000 ms, cấu hình được để test);
+   * gặp `connect_error` không phải `UNAUTHORIZED` (lỗi mạng chứng tỏ lần trước không phải lỗi auth);
+   * người dùng gọi `connect()` khi đang `idle` hoặc `offline`.
+4. Huỷ hẹn giờ "ổn định" khi mất kết nối.
+
+Hệ quả: token hết hạn mỗi 15 phút vẫn refresh bình thường; server ngắt ngay sau khi nhận kết nối thì lần thứ hai dừng lại (không còn bão refresh); rớt mạng xen giữa không làm logout oan.
+
 ## D-101 – Service dùng chung cho REST và Socket.IO, publisher được inject
 - Bối cảnh: đổi trạng thái đơn và gửi chat có thể đến từ REST, Socket.IO hoặc simulator.
 - Lựa chọn: logic nghiệp vụ nằm trong service (`orders.service`, `chat.service`) nhận `prisma`
