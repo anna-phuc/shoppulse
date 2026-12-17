@@ -9,6 +9,8 @@ import {
 import { authReducer } from '@/features/auth/authSlice';
 import { createSessionRefresher, type ThunkExtra } from '@/features/auth/sessionRefresher';
 import { connectionReducer } from '@/features/connection/connectionSlice';
+import { chatReducer } from '@/features/inbox/chatSlice';
+import { registerInboxListeners } from '@/features/inbox/inboxListeners';
 import { registerInventoryListeners } from '@/features/inventory/inventoryListeners';
 import { registerKpiListeners } from '@/features/kpi/kpiListeners';
 import { newOrdersReducer } from '@/features/orders/newOrdersSlice';
@@ -26,6 +28,7 @@ const rootReducer = combineReducers({
   ui: uiReducer,
   connection: connectionReducer,
   newOrders: newOrdersReducer,
+  chat: chatReducer,
 });
 
 export type RootState = ReturnType<typeof rootReducer>;
@@ -63,6 +66,7 @@ export function makeStore(options: MakeStoreOptions = {}) {
   registerRealtimeListeners(startListening);
   registerKpiListeners(startListening);
   registerInventoryListeners(startListening);
+  registerInboxListeners(startListening);
   return store;
 }
 
