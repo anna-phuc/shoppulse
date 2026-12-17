@@ -26,6 +26,7 @@ export const authenticated = (accessToken = 'old'): AuthState => ({
   accessToken,
   status: 'authenticated',
   restoreUnavailable: false,
+  restoreWaking: false,
 });
 
 export const anonymous: AuthState = {
@@ -33,6 +34,7 @@ export const anonymous: AuthState = {
   accessToken: null,
   status: 'anonymous',
   restoreUnavailable: false,
+  restoreWaking: false,
 };
 
 /** Render trong Provider + ThemeProvider như app thật (không có SessionBootstrap). */
