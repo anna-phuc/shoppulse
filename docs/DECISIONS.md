@@ -662,6 +662,8 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
     dùng khác và gọi `connect()`; tin nằm trong buffer lúc ping quá hạn (giới hạn ở trên) không
     được gửi bù dưới token mới (R17, N20). Xoá **trước** khi báo status và gọi `onAuthFailed()`,
     vì app có thể gọi `connect()` ngay trong các callback đó.
+  - `disconnect()` ngắt socket trước rồi mới xoá `sendBuffer`; `emitWithAck` có tin còn nằm trong
+    buffer lúc ngắt sẽ trả `ACK_TIMEOUT` khi hết giờ chờ, không trả ngay.
 
 ## D-051 – Chính sách refresh của realtime-client
 
