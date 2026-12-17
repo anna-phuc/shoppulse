@@ -939,6 +939,71 @@ Bổ sung (T10), không đổi mục 1–5:
   `addListener`), tối đa một thông báo mỗi lô, cùng `key` nên lô sau thay lô trước (burst không
   chồng thông báo); nhiều sản phẩm trong một lô → "N sản phẩm vừa xuống dưới ngưỡng".
 
+## D-057 – Admin T15: Inbox chat (infinite query, outbox ngoài cache, đã đọc theo trang hiện)
+- **Lịch sử tin = `build.infiniteQuery` với "trang sau" là tin CŨ hơn:** `getMessages(conversationId)`,
+  `initialPageParam: null`, `getNextPageParam = hasMore ? items[0].id : undefined`, `pages[0]` là
+  trang mới nhất, không `maxPages`. Lý do: khi refetch (invalidate, resync D-053) RTK 2.16 tải lại
+  từ `pageParams[0]` rồi đi tiếp bằng `getNextPageParam` trên dữ liệu mới, nên trang đầu phải là
+  trang mới nhất; nếu tin cũ là "previous page" thì sau refetch chỉ còn trang cũ nhất. Tin realtime
+  chèn có thứ tự vào `pages[0]`, khớp `id` rồi `clientId` (không bao giờ tạo bản trùng).
+- **Request đang bay ghi đè cả `data`:** `fetchNextPage`/refetch ghi `InfiniteData` chụp lúc bắt đầu,
+  nên tin chèn trong lúc chờ sẽ mất. Listener toàn cục giữ lại sự kiện chat của entry đang `pending`
+  và áp lại khi request đó hạ cánh (fulfilled/rejected); `insertMessage`/`markRead` lặp lại an toàn.
+  Không dùng invalidate như bản kế hoạch: invalidate gây thêm một lần tải, tin chớp mất rồi hiện lại
+  và làm lệch phần bù cuộn. `getConversations` thì ngược lại: hội thoại lạ hoặc danh sách đang tải
+  lần đầu → invalidate `Conversation/LIST` (`unreadByAdmin += 1` không lặp lại an toàn được).
+- **Outbox nằm trong `chatSlice`, không trong cache** (khác chữ của task: "tin optimistic trong
+  cache"): tin đang gửi/lỗi là state của client, không phải dữ liệu server; refetch hay resync ghi
+  đè cache không làm mất tin chưa gửi; `buildThread` ghép tin thật + outbox lúc render. `clientId`
+  là UUID v4 (`crypto.randomUUID`, ngoài secure context thì dựng từ `getRandomValues`). Ack `ok` →
+  `chat/messageAcked` (listener ghi tin vào cache như `chat:message`) rồi bỏ mục outbox;
+  `chat:message` cùng `clientId` cũng xoá mục outbox (extraReducer), nên thứ tự ack/sự kiện nào cũng
+  ra đúng một tin. Lỗi (server từ chối, `NOT_CONNECTED`, `ACK_TIMEOUT`) → `failed` chỉ khi mục còn
+  (sự kiện tới trước rồi ack hết giờ thì giữ tin đã gửi). Không tự gửi lại; "Gửi lại" dùng **cùng**
+  `clientId` (server trả tin đã có, D-020); "Xoá" bỏ mục lỗi.
+- **`socket/emit`** (thêm vào `socket/`, không đổi `RealtimePort` hay realtime-client): action cho sự
+  kiện không ack (`chat:typing`, `chat:read`); chưa có client hoặc chưa kết nối thì bỏ, không ném
+  (D-050).
+- **Hai lớp listener:** listener store toàn cục (`inboxListeners`) chỉ vá cache (`getConversations`,
+  `getMessages`), tối đa một `upsertQueryEntries` mỗi lô (D-056) cộng tối đa một `invalidateTags`.
+  Việc chỉ có nghĩa khi Inbox đang mở nằm trong `useInboxRealtime` (`addListener` theo vòng đời trang
+  như `useInventoryLowNotice`): gửi `chat:read`, hẹn giờ "Khách đang gõ…" (`TYPING_TIMEOUT_MS`, mỗi
+  `true` khởi động lại, tin của khách tắt ngay), `activeConversationId`. `activeConversationId`
+  khác `null` **chỉ khi trang Inbox đang mở** (T16 dùng để không báo tin của hội thoại đang xem).
+- **Đã đọc theo trang hiện:** `chatSlice.pageVisible` do `useInboxRealtime` đặt theo
+  `visibilitychange` (listener không đọc `document`). Tin của khách tăng `unreadByAdmin` khi hội
+  thoại không đang mở **hoặc** trang đang ẩn. Hội thoại đang mở + trang hiện + `unreadByAdmin > 0` →
+  một `chat:read` và đặt 0 ngay trong cache; tab ẩn thì chờ tới lúc hiện lại.
+- **Typing đi:** `true` tối đa mỗi 2 giây khi đang gõ (throttle cạnh đầu), `false` sau 3 giây không
+  gõ, khi gửi, khi xoá hết, khi đổi hội thoại hoặc rời trang.
+- **Nháp** theo hội thoại trong `chatSlice.drafts` (ghi mỗi lần gõ, rỗng thì xoá key); kiểm bằng
+  chính `chatSendSchema` (trim rồi 1–1000), bộ đếm hiện từ 900 ký tự và tính sau trim; không dùng
+  `maxLength` (cắt ngầm khi dán). Enter gửi, Shift+Enter xuống dòng, Enter khi `isComposing` (Telex/VNI
+  đang ghép chữ) không gửi.
+- **Cuộn:** vùng tin có `overflow-anchor: none`, tự bù `scrollTop += scrollHeight mới − cũ` khi tin
+  cũ chèn lên đầu (trong `useLayoutEffect`, trước khi vẽ), tải trang cũ khi cách đỉnh < 120 px; bám
+  đáy khi đang ở đáy (sai số 48 px) hoặc tin của chính admin; không ở đáy → nút "Có tin mới". Chỉ báo
+  "Đang tải tin cũ hơn…" là lớp phủ ngoài vùng cuộn để hiện/ẩn không đẩy tin.
+- **URL:** `?customer=<customerId>` (link "Chat với khách" của Drawer đơn, mỗi khách một hội thoại
+  D-020). Theo D-046: chọn khi chưa mở → `pushState`; đổi hội thoại → `replaceState`; nút quay lại
+  (dưới 992 px) → `router.back()` nếu đã `pushState` từ đúng URL nền, ngược lại `replaceState` bỏ
+  tham số. Khách chưa có hội thoại → Empty "Khách này chưa có hội thoại nào" (không tạo hội thoại).
+- **Breakpoint riêng của Inbox:** dưới 992 px một vùng (danh sách ↔ chat theo `data-pane`, có nút
+  quay lại); từ 992 px danh sách 320 px + chat; từ 1280 px thêm cột tóm tắt 280 px. Media query
+  `max-width: 991.98px` / `1279.98px`, khác 768 px của khung (D-109) vì ba cột cần chỗ hơn khung.
+- **Cột tóm tắt:** `useGetOrdersQuery({ ...DEFAULT_ORDER_FILTERS, customerId, pageSize: 10 })`
+  (bộ lọc thật D-111), lấy đơn đầu tiên, không lọc phía client; listener đơn của T11 tự chèn
+  `order:created` của đúng khách (`acceptsNewOrder` so `customerId`) và cập nhật `order:updated`.
+  Cột ẩn bằng CSS dưới 1280 px nhưng query vẫn chạy (một request nhỏ mỗi khách, cache chung).
+- **Khác:** chữ cái avatar là chữ đầu của **từ cuối** trong tên (tên riêng tiếng Việt); không
+  `next/dynamic` (trang nhẹ, antd đã có trong bundle chung).
+- **Đã biết, chấp nhận:**
+  - `upsertQueryEntries` được RTK gộp thông báo (autoBatch), UI đổi ở frame sau; test chờ bằng
+    `waitFor`.
+  - Ack `ok` tới khi lịch sử đang tải lại: mục outbox bỏ ngay, tin thật hiện khi request hạ cánh
+    (được phát lại), có thể chớp một nhịp.
+  - Không phân trang danh sách hội thoại (server trả hết), không ảo hoá danh sách tin.
+
 ## D-101 – Service dùng chung cho REST và Socket.IO, publisher được inject
 - Bối cảnh: đổi trạng thái đơn và gửi chat có thể đến từ REST, Socket.IO hoặc simulator.
 - Lựa chọn: logic nghiệp vụ nằm trong service (`orders.service`, `chat.service`) nhận `prisma`
