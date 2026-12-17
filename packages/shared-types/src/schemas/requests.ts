@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import { ORDER_STATUSES, orderStatusSchema } from '../order-status';
 import { orderGroupSchema } from '../order-groups';
-import { idSchema, messageTextSchema } from './entities';
+import { idSchema, messageTextSchema, roleSchema } from './entities';
 
 // ---------- Socket.IO: client → server ----------
 
@@ -37,11 +37,24 @@ export const syncSinceSchema = z.object({
 
 // ---------- REST ----------
 
+/**
+ * App gửi request auth, gọi theo vai trò mà app đó chấp nhận: Admin → `admin`, Customer →
+ * `customer` (D-049). Server từ chối đăng nhập sai vai trò và chọn cookie refresh theo giá trị này.
+ */
+export const audienceSchema = roleSchema;
+
 export const loginSchema = z.object({
   email: z.string().trim().toLowerCase().pipe(z.email()),
   /** Không áp chính sách độ mạnh khi đăng nhập; chỉ chặn rỗng và quá dài. */
   password: z.string().min(1).max(128),
+  audience: audienceSchema,
 });
+
+/** Body của `POST /auth/refresh`: chỉ đọc và xoay vòng cookie refresh của audience này. */
+export const refreshSchema = z.object({ audience: audienceSchema });
+
+/** Body của `POST /auth/logout`: chỉ thu hồi và xoá cookie refresh của audience này. */
+export const logoutSchema = z.object({ audience: audienceSchema });
 
 export const ORDER_SORTS = ['createdAt:desc', 'createdAt:asc', 'total:desc', 'total:asc'] as const;
 

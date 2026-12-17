@@ -6,7 +6,9 @@ import {
   chatSendSchema,
   chatTypingSchema,
   loginSchema,
+  logoutSchema,
   ordersQuerySchema,
+  refreshSchema,
   setSimulatorModeSchema,
   syncSinceSchema,
   updateOrderStatusBodySchema,
@@ -120,19 +122,49 @@ describe('syncSinceSchema', () => {
 
 describe('loginSchema', () => {
   it('nhận thông tin hợp lệ, chuẩn hoá email', () => {
-    expect(loginSchema.parse({ email: '  Admin@ShopPulse.dev ', password: 'secret' })).toEqual({
+    expect(
+      loginSchema.parse({ email: '  Admin@ShopPulse.dev ', password: 'secret', audience: 'admin' }),
+    ).toEqual({
       email: 'admin@shoppulse.dev',
       password: 'secret',
+      audience: 'admin',
     });
   });
 
+  it('nhận audience customer', () => {
+    expect(
+      loginSchema.parse({ email: 'a@b.vn', password: 'x', audience: 'customer' }).audience,
+    ).toBe('customer');
+  });
+
+  // Mỗi trường hợp chỉ sai đúng một field, để biết chắc field đó bị từ chối.
   it.each([
-    ['thiếu password', { email: 'a@b.vn' }],
-    ['email sai định dạng', { email: 'khong-phai-email', password: 'x' }],
-    ['password rỗng', { email: 'a@b.vn', password: '' }],
-    ['password quá dài', { email: 'a@b.vn', password: 'x'.repeat(129) }],
+    ['thiếu password', { email: 'a@b.vn', audience: 'admin' }],
+    ['email sai định dạng', { email: 'khong-phai-email', password: 'x', audience: 'admin' }],
+    ['password rỗng', { email: 'a@b.vn', password: '', audience: 'admin' }],
+    ['password quá dài', { email: 'a@b.vn', password: 'x'.repeat(129), audience: 'admin' }],
+    ['thiếu audience', { email: 'a@b.vn', password: 'x' }],
+    ['audience lạ', { email: 'a@b.vn', password: 'x', audience: 'staff' }],
   ])('từ chối: %s', (_label, input) => {
     expect(loginSchema.safeParse(input).success).toBe(false);
+  });
+});
+
+describe.each([
+  ['refreshSchema', refreshSchema],
+  ['logoutSchema', logoutSchema],
+])('%s', (_name, schema) => {
+  it.each(['admin', 'customer'] as const)('nhận audience %s', (audience) => {
+    expect(schema.parse({ audience })).toEqual({ audience });
+  });
+
+  it.each([
+    ['body rỗng', {}],
+    ['audience lạ', { audience: 'staff' }],
+    ['audience viết hoa', { audience: 'Admin' }],
+    ['không phải object', 'admin'],
+  ])('từ chối: %s', (_label, input) => {
+    expect(schema.safeParse(input).success).toBe(false);
   });
 });
 
