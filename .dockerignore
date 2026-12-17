@@ -1,0 +1,19 @@
+# Danh sách cho phép (T22A): mặc định loại hết, chỉ mở những gì image server cần.
+*
+
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!apps/server/**
+!packages/**
+
+# Loại lại thứ không bao giờ được vào build context, dù nằm trong thư mục đã mở.
+**/.env*
+**/*.db
+**/*.db-*
+**/node_modules
+**/dist
+**/generated
+**/.turbo
+**/coverage
+apps/server/test/.tmp
