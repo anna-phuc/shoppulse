@@ -13,3 +13,12 @@ export function realtimeUrl(): string {
 export function demoToolsEnabled(): boolean {
   return process.env.NEXT_PUBLIC_DEMO_TOOLS === 'true';
 }
+
+/**
+ * Công cụ demo dùng được không: cờ `NEXT_PUBLIC_DEMO_TOOLS` **hoặc** không phải production. Cùng
+ * điều kiện mà realtime-client dùng để bật `simulateOffline()` (D-052), nên UI không hiện một nút
+ * mà client sẽ từ chối. Dùng cho card "Công cụ demo" và "Hiệu năng" của Settings (D-058).
+ */
+export function demoToolsAvailable(): boolean {
+  return demoToolsEnabled() || process.env.NODE_ENV !== 'production';
+}
