@@ -47,6 +47,20 @@ describe('parseOrderFilters', () => {
     expect(parse(query)).toMatchObject({ from, to });
   });
 
+  it('giữ customerId; rỗng hoặc quá dài → bỏ, field khác giữ nguyên (D-111)', () => {
+    expect(parse('customerId=c_1&status=pending')).toEqual({
+      ...DEFAULT_ORDER_FILTERS,
+      customerId: 'c_1',
+      status: ['pending'],
+    });
+    expect(parse('customerId=').customerId).toBeUndefined();
+    expect(parse('customerId=%20%20').customerId).toBeUndefined();
+    expect(parse(`customerId=${'c'.repeat(129)}&q=an`)).toEqual({
+      ...DEFAULT_ORDER_FILTERS,
+      q: 'an',
+    });
+  });
+
   it('q quá dài hoặc toàn khoảng trắng → bỏ', () => {
     expect(parse(`q=${'a'.repeat(101)}`).q).toBeUndefined();
     expect(parse('q=%20%20').q).toBeUndefined();
@@ -73,6 +87,15 @@ describe('orderFiltersToParams', () => {
     expect(orderFiltersToParams(DEFAULT_ORDER_FILTERS).toString()).toBe('');
   });
 
+  it('gửi customerId và đi tròn qua parse (D-111)', () => {
+    const filters = { ...DEFAULT_ORDER_FILTERS, customerId: 'c_1', status: ['pending' as const] };
+    const params = orderFiltersToParams(filters);
+
+    expect(params.get('customerId')).toBe('c_1');
+    expect(params.toString()).toBe('status=pending&customerId=c_1');
+    expect(parseOrderFilters(params)).toEqual(filters);
+  });
+
   it('hasActiveFilters không tính trang, cỡ trang, sắp xếp', () => {
     expect(
       hasActiveFilters({ ...DEFAULT_ORDER_FILTERS, page: 3, pageSize: 50, sort: 'total:asc' }),
@@ -80,5 +103,6 @@ describe('orderFiltersToParams', () => {
     expect(hasActiveFilters({ ...DEFAULT_ORDER_FILTERS, q: 'a' })).toBe(true);
     expect(hasActiveFilters({ ...DEFAULT_ORDER_FILTERS, status: ['pending'] })).toBe(true);
     expect(hasActiveFilters({ ...DEFAULT_ORDER_FILTERS, from: '2026-12-01' })).toBe(true);
+    expect(hasActiveFilters({ ...DEFAULT_ORDER_FILTERS, customerId: 'c_1' })).toBe(true);
   });
 });
