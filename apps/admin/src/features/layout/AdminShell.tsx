@@ -4,7 +4,7 @@ import { MenuOutlined } from '@ant-design/icons';
 import { Button, Flex, Layout, Menu, theme } from 'antd';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 
 import { ConnectionBadge } from '@/features/connection/ConnectionBadge';
 import { NotificationBell } from '@/features/notifications/NotificationBell';
@@ -19,6 +19,9 @@ import { ThemeToggle } from './ThemeToggle';
 const SIDER_ID = 'admin-sider';
 /** `md` của AntD; khớp media query trong AdminShell.module.css. */
 export const WIDE_VIEWPORT_QUERY = '(min-width: 768px)';
+
+/** Inline style kèm custom property `--shell-*` cho AdminShell.module.css đọc (màu lấy từ token). */
+type ShellStyle = CSSProperties & Record<`--shell-${string}`, string>;
 
 /**
  * Khung chung của các trang dashboard: Sider + Header + nội dung (D-109).
@@ -76,8 +79,16 @@ export function AdminShell({ children }: { children: ReactNode }) {
     setMobileOpen(false);
   };
 
+  // Media query không đọc được token AntD, nên màu của lớp phủ đi qua biến CSS lấy từ token của
+  // theme hiện tại: không viết cứng màu, đổi theme sáng/tối thì đổi theo.
+  const shellStyle: ShellStyle = {
+    minHeight: '100vh',
+    '--shell-mask': token.colorBgMask,
+    '--shell-overlay-shadow': token.boxShadowSecondary,
+  };
+
   return (
-    <Layout className={styles.shell} style={{ minHeight: '100vh' }}>
+    <Layout className={styles.shell} style={shellStyle}>
       <Layout.Sider
         id={SIDER_ID}
         className={mobileOpen ? `${styles.sider} ${styles.siderOpen}` : styles.sider}

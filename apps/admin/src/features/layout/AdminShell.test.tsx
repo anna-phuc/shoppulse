@@ -1,5 +1,6 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { theme } from 'antd';
 import { http, HttpResponse } from 'msw';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -9,6 +10,7 @@ import { UI_PREFS_KEY, writeUiPrefs } from '@/features/ui/uiPersistence';
 import { api, server } from '@/test/msw';
 import { setLocation } from '@/test/navigation';
 import { authenticated, renderWithStore } from '@/test/render';
+import { THEMES, type ThemeMode } from '@/theme/tokens';
 
 import { AdminShell } from './AdminShell';
 import styles from './AdminShell.module.css';
@@ -406,6 +408,19 @@ describe('AdminShell.module.css', () => {
     expect(Number(backdrop?.style.zIndex)).toBeGreaterThan(0);
   });
 
+  it('lớp phủ lấy màu từ biến token: nền mờ `--shell-mask`, Sider mở có bóng `--shell-overlay-shadow`', () => {
+    const rules = mobileRules(loadSheet());
+    const [open] = rulesIn(rules, 'aside.siderOpen');
+    const [backdrop] = rulesIn(rules, 'div.backdrop');
+    expect(backdrop?.style.background).toBe('var(--shell-mask)');
+    expect(open?.style.boxShadow).toBe('var(--shell-overlay-shadow)');
+  });
+
+  it('không viết cứng màu (hex, rgb/rgba, hsl/hsla) ngoài comment', () => {
+    const css = readFileSync(cssPath, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(css).not.toMatch(/#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?)\(/i);
+  });
+
   it('từ md: nút mở menu và lớp nền bị ẩn', () => {
     const [hidden] = rulesIn(loadSheet().cssRules, 'button.menuButton, div.backdrop');
     expect(hidden?.style.display).toBe('none');
@@ -418,6 +433,28 @@ describe('AdminShell.module.css', () => {
     expect(desktop?.style.getPropertyValue('--shell-gutter').trim()).toBe('24px');
     expect(narrow?.style.getPropertyValue('--shell-gutter').trim()).toBe('12px');
   });
+
+  it.each<ThemeMode>(['light', 'dark'])(
+    'theme %s: biến `--shell-*` trên khung bằng token colorBgMask/boxShadowSecondary, viền Sider colorBorderSecondary',
+    (mode) => {
+      const token = theme.getDesignToken(THEMES[mode]);
+      const { container } = renderWithStore(<AdminShell>x</AdminShell>, {
+        auth: authenticated(),
+        ui: { theme: mode },
+      });
+      const shell = container.querySelector<HTMLElement>(`.${moduleClass('shell')}`);
+      expect(shell).not.toBeNull();
+      const normalize = (value: string) => value.replace(/\s+/g, ' ').trim();
+      expect(shell?.style.getPropertyValue('--shell-mask')).toBe(token.colorBgMask);
+      expect(normalize(shell?.style.getPropertyValue('--shell-overlay-shadow') ?? '')).toBe(
+        normalize(token.boxShadowSecondary),
+      );
+      // jsdom đổi màu hex sang rgb() khi đọc lại; so với chính token đã qua cùng phép đổi.
+      const probe = document.createElement('div');
+      probe.style.borderInlineEnd = `1px solid ${token.colorBorderSecondary}`;
+      expect(siderOf(container).style.borderInlineEnd).toBe(probe.style.borderInlineEnd);
+    },
+  );
 
   it('Sider mang class `sider` của module (luật mobile ở trên áp vào nó)', () => {
     mockViewport(375);
