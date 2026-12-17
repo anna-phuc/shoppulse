@@ -1,6 +1,50 @@
 'use client';
 
-/** Huy hiệu kết nối realtime (Live / Đang kết nối lại / Mất kết nối) – T11 điền. */
+import { Button, Space, Tag } from 'antd';
+
+import { socketConnect } from '@/socket/socketActions';
+import { useAppDispatch, useAppSelector } from '@/store/hooks';
+
+import { selectConnection } from './connectionSlice';
+
+/**
+ * Huy hiệu kết nối realtime: xanh "Live", vàng "Đang kết nối lại (lần N)…", đỏ "Mất kết nối" +
+ * "Thử lại". `aria-live="polite"`: trình đọc màn hình báo khi trạng thái đổi, không cắt lời.
+ */
 export function ConnectionBadge() {
-  return null;
+  const { status, attempt } = useAppSelector(selectConnection);
+  const dispatch = useAppDispatch();
+
+  const content = (() => {
+    switch (status) {
+      case 'connected':
+        return <Tag color="success">Live</Tag>;
+      case 'reconnecting':
+        return <Tag color="warning">{`Đang kết nối lại (lần ${String(attempt)})…`}</Tag>;
+      case 'connecting':
+        return <Tag color="warning">Đang kết nối…</Tag>;
+      case 'offline':
+        return (
+          <Space size={4}>
+            <Tag color="error">Mất kết nối</Tag>
+            <Button
+              size="small"
+              onClick={() => {
+                dispatch(socketConnect());
+              }}
+            >
+              Thử lại
+            </Button>
+          </Space>
+        );
+      case 'idle':
+        return null;
+    }
+  })();
+
+  return (
+    <span aria-live="polite" data-status={status}>
+      {content}
+    </span>
+  );
 }
