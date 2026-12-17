@@ -178,6 +178,77 @@ describe('listener realtime: order:updated', () => {
   });
 });
 
+describe('listener realtime: bảng lọc theo khách (D-111)', () => {
+  const byCustomer: OrderFilters = { ...DEFAULT_ORDER_FILTERS, customerId: 'c_1', pageSize: 10 };
+
+  /** Trang 1 của khách `c_1`: 10 đơn (mọi `rows` đều của `c_1`), tổng 12. */
+  async function storeWithCustomerPage() {
+    const factory = createFakeClientFactory();
+    const calls = mockOrdersApi({
+      list: () => page(rows.slice(0, 10), { total: 12, pageSize: 10 }),
+    });
+    const store = makeStore({
+      auth: authenticated(),
+      realtime: { createClient: factory.createClient },
+    });
+    await store.dispatch(ordersApi.endpoints.getOrders.initiate(byCustomer));
+    const list = () => ordersApi.endpoints.getOrders.select(byCustomer)(store.getState()).data;
+    return { store, calls, list };
+  }
+
+  it('request gửi customerId; mọi dòng của trang là của c_1', async () => {
+    const { calls, list } = await storeWithCustomerPage();
+
+    expect(calls.list[0]?.searchParams.get('customerId')).toBe('c_1');
+    expect(list()?.items.every((row) => row.customerId === 'c_1')).toBe(true);
+  });
+
+  it('đơn mới của c_1 → chèn đầu trang, giữ pageSize, total + 1', async () => {
+    const { store, list } = await storeWithCustomerPage();
+
+    store.dispatch(
+      eventsReceived([
+        orderCreated(newOrder({ id: 'o_c1', customerId: 'c_1', customerName: 'An' })),
+      ]),
+    );
+
+    expect(list()?.items[0]).toMatchObject({ id: 'o_c1', customerId: 'c_1' });
+    expect(list()?.items).toHaveLength(10);
+    expect(list()?.total).toBe(13);
+  });
+
+  it('đơn mới của c_2 → không chèn, cache giữ nguyên; banner đếm khi đang xem bảng này', async () => {
+    const { store, list } = await storeWithCustomerPage();
+    const before = list();
+
+    store.dispatch(ordersViewChanged(byCustomer));
+    store.dispatch(
+      eventsReceived([
+        orderCreated(newOrder({ id: 'o_c2', customerId: 'c_2', customerName: 'B' })),
+      ]),
+    );
+
+    expect(list()).toBe(before);
+    expect(list()?.items.some((row) => row.id === 'o_c2')).toBe(false);
+    expect(store.getState().newOrders.newOrdersPending).toBe(1);
+  });
+
+  it('order:updated của đơn c_1 → vẫn được vá', async () => {
+    const { store, list } = await storeWithCustomerPage();
+    const target = toOrder({ ...firstRow, version: firstRow.version + 1, status: 'packing' });
+
+    store.dispatch(eventsReceived([orderUpdated(target)]));
+
+    expect(list()?.items[0]).toMatchObject({
+      id: firstRow.id,
+      customerId: 'c_1',
+      status: 'packing',
+      version: firstRow.version + 1,
+      customerName: firstRow.customerName,
+    });
+  });
+});
+
 describe('listener realtime: gom mỗi lô', () => {
   it('(4) lô 50 sự kiện → store báo subscriber ≤ 2 lần', async () => {
     const { store, list, detail } = await storeWithPages([pageOne, pendingOnly]);
