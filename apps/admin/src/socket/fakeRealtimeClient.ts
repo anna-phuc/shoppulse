@@ -2,6 +2,7 @@ import type {
   AckData,
   AckEvents,
   ConnectionStatus,
+  EmitPayload,
   RealtimeClientOptions,
 } from '@shoppulse/realtime-client';
 import type { AckResult, SyncedEvent } from '@shoppulse/shared-types';
@@ -53,8 +54,21 @@ export class FakeRealtimeClient implements RealtimeClientLike {
     return () => this.resyncListeners.delete(entry);
   }
 
-  emitWithAck<E extends AckEvents>(): Promise<AckResult<AckData<E>>> {
-    return Promise.resolve({ ok: false, error: { code: 'UNAVAILABLE', message: 'NOT_CONNECTED' } });
+  /** Ack trả về cho từng sự kiện; không đặt → `UNAVAILABLE`/`NOT_CONNECTED`. */
+  readonly ackReplies: { [E in AckEvents]?: AckResult<AckData<E>> } = {};
+  readonly emitted: { event: AckEvents; payload: unknown }[] = [];
+
+  emitWithAck<E extends AckEvents>(
+    event: E,
+    payload: EmitPayload<E>,
+  ): Promise<AckResult<AckData<E>>> {
+    this.emitted.push({ event, payload });
+    return Promise.resolve(
+      this.ackReplies[event] ?? {
+        ok: false,
+        error: { code: 'UNAVAILABLE', message: 'NOT_CONNECTED' },
+      },
+    );
   }
 
   setBatchWindow(): void {}
