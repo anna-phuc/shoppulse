@@ -1,4 +1,9 @@
-import { LIMITS, type AckResult, type ServerToClientEvents } from '@shoppulse/shared-types';
+import {
+  LIMITS,
+  type AckResult,
+  type ErrorCode,
+  type ServerToClientEvents,
+} from '@shoppulse/shared-types';
 import { io, type Socket } from 'socket.io-client';
 
 import type {
@@ -23,6 +28,12 @@ const DEFAULT_STABLE_CONNECTION_MS = 5000;
 /** Số lần cần refresh liên tiếp thì bỏ cuộc: lần thứ 2 nghĩa là refresh không giúp được (D-051). */
 const MAX_CONSECUTIVE_AUTH_FAILURES = 2;
 
+/**
+ * Message của `connect_error` khi server từ chối token ở handshake (apps/server, D-030).
+ * `satisfies ErrorCode`: đổi/xoá mã này trong shared-types thì chỗ này báo lỗi biên dịch.
+ */
+const UNAUTHORIZED = 'UNAUTHORIZED' satisfies ErrorCode;
+
 /** Lỗi đường truyền do chính client tạo ra; server không bao giờ trả mã này (D-050). */
 function unavailable(message: 'NOT_CONNECTED' | 'ACK_TIMEOUT'): AckFailure {
   return { ok: false, error: { code: 'UNAVAILABLE', message } };
@@ -40,6 +51,12 @@ function unavailable(message: 'NOT_CONNECTED' | 'ACK_TIMEOUT'): AckFailure {
  */
 export class RealtimeClient {
   private readonly opts: RealtimeClientOptions;
+  /**
+   * Socket KHÔNG có kiểu sự kiện: `typeof io` trả `Socket<DefaultEventsMap>`. Dùng socket có kiểu
+   * cũng không giúp được nhiều: on/off/emit/timeout().emit vẫn lỗi TS2345 khi `E` còn generic.
+   * Vì vậy an toàn kiểu chỉ đến từ chữ ký công khai (kiểm bằng types.test-d.ts); dữ liệu server
+   * gửi về KHÔNG được kiểm lúc chạy.
+   */
   private readonly socket: Socket;
   private readonly ackTimeoutMs: number;
   private readonly stableConnectionMs: number;
@@ -120,7 +137,10 @@ export class RealtimeClient {
   }
 
   connect(): void {
-    // Đang kết nối, đã kết nối, hoặc đang thử lại: không mở thêm handshake (E2).
+    // Đang kết nối, đã kết nối, hoặc đang thử lại: không mở thêm handshake (E2, R12). Khi socket
+    // đang mở hay Manager đang tự thử lại, Socket.IO tự chặn handshake thứ hai; nhưng lúc chờ
+    // refresh (sau `UNAUTHORIZED` hoặc `io server disconnect`) socket đã bị huỷ, gọi
+    // `socket.connect()` sẽ handshake ngay bằng token cũ. Kiểm tra này chặn đúng trường hợp đó.
     if (
       this.currentStatus === 'connecting' ||
       this.currentStatus === 'connected' ||
@@ -168,9 +188,7 @@ export class RealtimeClient {
     const listener = (envelope: Parameters<ServerEventHandler<E>>[0]): void => {
       handler(envelope);
     };
-    // Socket nội bộ không có kiểu sự kiện (`ioFactory` trả `Socket` mặc định), và TypeScript không
-    // giải được kiểu điều kiện của Socket.IO với `E` còn generic. Kiểu đã được chữ ký công khai
-    // kiểm tra, nên ở đây chỉ cần tên sự kiện dạng `string`.
+    // Socket nội bộ không có kiểu (xem khai báo `socket`): chỉ cần tên sự kiện dạng `string`.
     const name: string = event;
     this.socket.on(name, listener);
     return () => {
@@ -209,7 +227,8 @@ export class RealtimeClient {
       this.socket
         .timeout(this.ackTimeoutMs)
         .emit(name, payload, (err: Error | null, res: AckResult<AckData<E>>) => {
-          // Ack của server (kể cả `ok: false`) được trả nguyên.
+          // Ack của server (kể cả `ok: false`) được trả nguyên. Kiểu `res` ở đây là TIN theo hợp
+          // đồng ClientToServerEvents, không được kiểm lúc chạy (socket không có kiểu).
           resolve(err ? unavailable('ACK_TIMEOUT') : res);
         });
     });
@@ -232,6 +251,7 @@ export class RealtimeClient {
     });
     // `reconnect_attempt` là sự kiện của Manager (`socket.io`), không phải của Socket.
     this.socket.io.on('reconnect_attempt', (attempt) => {
+      // Phòng thủ: sau disconnect() Manager đã đóng nên bình thường không tới đây khi `idle`.
       if (this.isStoppedByUser()) return;
       this.setStatus('reconnecting', attempt);
     });
@@ -266,7 +286,8 @@ export class RealtimeClient {
       return;
     }
 
-    // Socket.IO không tự thử lại và ta cũng không có cách khôi phục: dừng hẳn.
+    // Phòng thủ: với socket.io-client 4.8.4, mọi lý do còn lại đều có `socket.active === true`
+    // nên bình thường không tới đây. Nếu bản sau đổi hành vi, dừng hẳn thay vì kẹt ở `connected`.
     this.setStatus('offline');
   }
 
@@ -276,9 +297,10 @@ export class RealtimeClient {
    * Lỗi mạng thì `socket.active` vẫn `true` và Manager tự thử lại.
    */
   private handleConnectError(err: Error): void {
+    // Phòng thủ: sau disconnect() socket đã bị huỷ nên bình thường không còn `connect_error`.
     if (this.isStoppedByUser()) return;
 
-    if (err.message === 'UNAUTHORIZED') {
+    if (err.message === UNAUTHORIZED) {
       // Handshake này gửi đi TRƯỚC khi một lần refresh thành công kết thúc, tức là nó mang token
       // cũ. Refresh mà nó cần đã xong rồi: chỉ kết nối lại bằng token mới, không refresh thêm và
       // không tính là lỗi auth mới. Đây là phần còn lại của "dùng chung promise" (D-051 mục 1):
@@ -299,7 +321,8 @@ export class RealtimeClient {
     // Lỗi mạng: Manager tự thử lại, `reconnect_attempt` sẽ cập nhật status/attempt.
     if (this.socket.active) return;
 
-    // Server từ chối vì lý do khác (không phải auth): không có cách tự khôi phục.
+    // Server từ chối vì lý do khác (không phải auth, ví dụ quá tải): `offline`, không tự thử lại;
+    // app gọi connect() để thử lại (D-050, R11).
     this.setStatus('offline');
   }
 
