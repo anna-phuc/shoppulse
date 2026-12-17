@@ -1392,6 +1392,11 @@ Bổ sung (T10), không đổi mục 1–5:
   `onResyncRequired` để T18 tải lại khi `sync:since` không lấp được khoảng trống.
 - **Khác SPEC:** SPEC ghi `AuthContext` có `token` và `ThemeModeContext` có `toggleMode()`; T17 (mới
   hơn) chốt token ngoài value và `setMode`. Dữ liệu đơn hàng vẫn không vào Context (T18).
+- Mất phiên chỉ điều hướng ở một nơi (`AuthGate`): `SessionCore` báo lý do kết thúc, AuthContext có
+  `signedOut`; bấm đăng xuất → `/login`, phiên hết hạn → `/login?next=<trang hiện tại>`. Lần thử tay
+  đầu tiên trang Tài khoản tự `router.replace('/login')` sau `logout()` và tranh với guard (navigation
+  của Next không đồng bộ, guard thắng nên URL còn `next=/account`); mock navigation đồng bộ trong test
+  che mất lỗi này.
 - `apiFetch` (D-104 viết lại cho Customer): refresh `unavailable` → trả lại 401 gốc nhưng **không** kết
   thúc phiên (T18 hiện lỗi chung, request sau refresh lại); `rejected` → kết thúc phiên.
 - Kiểm bằng mutation (T17): token trong value, thay `user` mỗi refresh, value Socket tạo mới, gộp Chat
