@@ -19,8 +19,8 @@ export interface RealtimeClientOptions {
   /** Mặc định `LIMITS.ACK_TIMEOUT_MS`. */
   ackTimeoutMs?: number;
   /**
-   * Kết nối giữ được ít nhất chừng này ms mới được coi là ổn định: khi đó lượt refresh được
-   * cấp lại (D-051).
+   * Kết nối giữ được ít nhất chừng này ms mới được coi là ổn định: khi đó bộ đếm lỗi auth liên
+   * tiếp về 0 (D-051). Mặc định 5 000 ms.
    */
   stableConnectionMs?: number;
   /** Nhận lỗi do listener của `onStatusChange` ném ra; lỗi không lan ra lời gọi của client. */
