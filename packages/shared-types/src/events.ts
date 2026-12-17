@@ -1,3 +1,4 @@
+import type { OrderListItem } from './api';
 import type { AckCallback } from './errors';
 import type {
   AuthUser,
@@ -31,7 +32,11 @@ export type ServerEnvelope<P> = {
 
 /** Payload của từng sự kiện server → client (SPEC bảng "Sự kiện server → client"). */
 export type ServerEventPayloads = {
-  'order:created': Order;
+  /**
+   * Đơn mới kèm tên khách (D-108): đơn chưa có trong cache của client nên client không tự có
+   * `customerName`. `order:updated` giữ `Order`; client gộp trường vào item cũ.
+   */
+  'order:created': OrderListItem;
   'order:updated': Order;
   'kpi:tick': KpiSnapshot;
   'inventory:low': InventoryLowPayload;
