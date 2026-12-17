@@ -1,9 +1,10 @@
 'use client';
 
-import { Flex, Layout, Menu, theme } from 'antd';
+import { MenuOutlined } from '@ant-design/icons';
+import { Button, Flex, Layout, Menu, theme } from 'antd';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 
 import { ConnectionBadge } from '@/features/connection/ConnectionBadge';
 import { NotificationBell } from '@/features/notifications/NotificationBell';
@@ -11,20 +12,53 @@ import { siderCollapsedChanged } from '@/features/ui/uiSlice';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 
 import { AccountMenu } from './AccountMenu';
+import styles from './AdminShell.module.css';
 import { NAV_ITEMS, activeNavHref } from './navItems';
 import { ThemeToggle } from './ThemeToggle';
 
-/** Khung chung của các trang dashboard: Sider thu gọn được + Header + nội dung. */
+const SIDER_ID = 'admin-sider';
+/** `md` của AntD; khớp media query trong AdminShell.module.css. */
+export const WIDE_VIEWPORT_QUERY = '(min-width: 768px)';
+
+/**
+ * Khung chung của các trang dashboard: Sider + Header + nội dung (D-109).
+ * - Từ `md`: Sider trong luồng, thu gọn được, trạng thái thu gọn lưu ở `ui.siderCollapsed` (T07).
+ * - Dưới `md`: CSS biến Sider thành lớp phủ, mặc định đóng. Mở/đóng là state cục bộ
+ *   `mobileOpen`, không đụng `ui.siderCollapsed`, nên không ghi đè tuỳ chọn đã lưu.
+ */
 export function AdminShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const collapsed = useAppSelector((state) => state.ui.siderCollapsed);
+  const storedCollapsed = useAppSelector((state) => state.ui.siderCollapsed);
   const dispatch = useAppDispatch();
   const { token } = theme.useToken();
   const active = activeNavHref(pathname);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  // Chỉ nút ở Header (ẩn từ `md`) bật được `mobileOpen`, nên Sider mở ở mobile luôn hiện đủ chữ.
+  const collapsed = mobileOpen ? false : storedCollapsed;
+
+  // Đang mở lớp phủ mà màn hình rộng ra (xoay ngang tablet): đóng lại để Sider về đúng tuỳ chọn
+  // đã lưu. Chỉ dọn state khi đổi kích thước; bố cục lần đầu không phụ thuộc JS.
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const wide = window.matchMedia(WIDE_VIEWPORT_QUERY);
+    const onChange = () => {
+      if (wide.matches) setMobileOpen(false);
+    };
+    wide.addEventListener('change', onChange);
+    return () => {
+      wide.removeEventListener('change', onChange);
+    };
+  }, [mobileOpen]);
+
+  const closeMobile = () => {
+    setMobileOpen(false);
+  };
 
   return (
-    <Layout style={{ minHeight: '100vh' }}>
+    <Layout className={styles.shell} style={{ minHeight: '100vh' }}>
       <Layout.Sider
+        id={SIDER_ID}
+        className={mobileOpen ? `${styles.sider} ${styles.siderOpen}` : styles.sider}
         collapsible
         collapsed={collapsed}
         onCollapse={(value) => dispatch(siderCollapsedChanged(value))}
@@ -51,25 +85,44 @@ export function AdminShell({ children }: { children: ReactNode }) {
             icon: item.icon,
             label: <Link href={item.href}>{item.label}</Link>,
           }))}
+          onClick={closeMobile}
           style={{ borderInlineEnd: 'none' }}
         />
       </Layout.Sider>
+      {mobileOpen ? (
+        <div className={styles.backdrop} data-testid="sider-backdrop" onClick={closeMobile} />
+      ) : null}
       <Layout>
         <Layout.Header
           style={{
             background: token.colorBgContainer,
             borderBottom: `1px solid ${token.colorBorderSecondary}`,
-            paddingInline: 24,
+            paddingInline: 'var(--shell-gutter)',
           }}
         >
           <Flex align="center" justify="flex-end" gap={8} style={{ height: '100%' }}>
-            <ConnectionBadge />
+            <Button
+              type="text"
+              className={styles.menuButton}
+              icon={<MenuOutlined />}
+              aria-label="Mở menu điều hướng"
+              aria-controls={SIDER_ID}
+              aria-expanded={mobileOpen}
+              onClick={() => {
+                setMobileOpen(true);
+              }}
+            />
+            <span className={styles.badge}>
+              <ConnectionBadge />
+            </span>
             <NotificationBell />
             <ThemeToggle />
-            <AccountMenu />
+            <span className={styles.account}>
+              <AccountMenu />
+            </span>
           </Flex>
         </Layout.Header>
-        <Layout.Content style={{ padding: 24 }}>{children}</Layout.Content>
+        <Layout.Content style={{ padding: 'var(--shell-gutter)' }}>{children}</Layout.Content>
       </Layout>
     </Layout>
   );
