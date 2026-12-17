@@ -680,6 +680,38 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
 
 Hệ quả: token hết hạn mỗi 15 phút vẫn refresh bình thường; server ngắt ngay sau khi nhận kết nối thì lần thứ hai dừng lại (không còn bão refresh); rớt mạng xen giữa không làm logout oan.
 
+Bổ sung (T10), không đổi mục 1–5:
+
+6. `refreshToken` trả `Promise<boolean | 'unavailable'>`. `'unavailable'` nghĩa là refresh không có câu trả lời dùng được (lỗi mạng, 5xx; cùng nghĩa với `unavailable` của D-045):
+   * status `offline`, **không** gọi `onAuthFailed()`;
+   * lượt refresh đó **không** tính vào bộ đếm lỗi auth (không cộng; lượt kế tiếp được tính như chưa có lượt này);
+   * không phải đường dừng: không gọi `stop()`, giữ `lastSeq` (lần kết nối sau vẫn chạy `sync:since`);
+   * thử lại khi trình duyệt báo `online` hoặc app gọi `connect()`. Lặp lại bao nhiêu lần cũng không dẫn tới `onAuthFailed()`;
+   * `false` hoặc `refreshToken()` ném lỗi giữ nghĩa cũ: phiên hết → `onAuthFailed()`.
+   Hệ quả: lỗi mạng ngay trong lần refresh cũng không làm logout oan.
+
+## D-052 – realtime-client T10: một đường nhận tin, sync, mất mạng
+- Một đường cho mọi tin server → client: nhận → bỏ trùng theo `seq` → giữ lại nếu `sync:since`
+  đang chờ → batcher → xả: gọi handler `on()` từng tin rồi `onBatch()` cả lô. `on` và `onBatch`
+  luôn thấy cùng thứ tự; `on` cũng bị trễ tối đa một cửa sổ batch (`chat:*` xả ngay).
+- `lastSeq` chỉ tăng khi tin đi vào batcher, **không** tăng khi tin đang bị giữ: sync bị ngắt giữa
+  chừng thì lần sync sau vẫn xin từ mốc cũ, không bỏ sót.
+- Kết quả sync gộp với tin đang giữ, sắp theo `seq`, bỏ trùng. Tin tức thời (D-027) tới trong lúc
+  sync không bị bỏ nhầm vì `seq` nhỏ hơn sự kiện cuối của sync.
+- Ack sync lỗi (`ok: false`, hoặc `ACK_TIMEOUT` khi vẫn kết nối) → `onResyncRequired` rồi xả tin
+  đang giữ. Mất kết nối giữa chừng → không gọi gì, giữ tin tới lần sync sau.
+- Mọi đường dừng (`stop()`: `disconnect()` và refresh thất bại) đặt `lastSeq` về 0, bỏ tin trong
+  batch và tin đang giữ; lần kết nối sau coi là lần đầu (không `sync:since`). Phiên sau, có thể của
+  người dùng khác, không nhận tin còn sót của phiên trước (cùng tinh thần D-050 vòng 3).
+- `offline` của trình duyệt và `simulateOffline()` đóng socket nhưng **không** gọi `stop()`: giữ
+  `lastSeq`, handler `on()`, bộ đếm lỗi auth. `online` chỉ kết nối lại khi `offline` do trình
+  duyệt hoặc do refresh `'unavailable'` (D-051 mục 6), không kết nối lại sau `disconnect()` hay
+  `onAuthFailed()`.
+- Tab hiện lại sau khi ẩn **hơn** 30 000 ms (`VISIBILITY_SYNC_AFTER_MS`, hằng của package) và đang
+  `connected` → `sync:since`; đang có sync chờ thì không gửi thêm.
+- `simulateOffline(ms)` trả `boolean`: `true` nếu đã bắt đầu, `false` nếu không làm gì (tắt vì
+  `NODE_ENV === 'production'` mà không có `enableDemoTools`, hoặc chưa `connected`).
+
 ## D-101 – Service dùng chung cho REST và Socket.IO, publisher được inject
 - Bối cảnh: đổi trạng thái đơn và gửi chat có thể đến từ REST, Socket.IO hoặc simulator.
 - Lựa chọn: logic nghiệp vụ nằm trong service (`orders.service`, `chat.service`) nhận `prisma`
