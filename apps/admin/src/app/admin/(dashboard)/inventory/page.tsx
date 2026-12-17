@@ -1,5 +1,12 @@
-import { PageTitle } from '@/shared/PageTitle';
+import { Suspense } from 'react';
 
-export default function InventoryPage() {
-  return <PageTitle>Tồn kho</PageTitle>;
+import { InventoryPage } from '@/features/inventory/InventoryPage';
+import { FullScreenSpinner } from '@/shared/FullScreenSpinner';
+
+export default function InventoryRoute() {
+  return (
+    <Suspense fallback={<FullScreenSpinner />}>
+      <InventoryPage />
+    </Suspense>
+  );
 }

@@ -1,5 +1,5 @@
 import type { RealtimeClientOptions, RefreshResult } from '@shoppulse/realtime-client';
-import { LIMITS } from '@shoppulse/shared-types';
+import { LIMITS, type ApiError } from '@shoppulse/shared-types';
 import type { Middleware, ThunkDispatch, UnknownAction } from '@reduxjs/toolkit';
 
 import { tokenRefreshed } from '@/features/auth/authSlice';
@@ -11,8 +11,6 @@ import { demoToolsEnabled, realtimeUrl } from './config';
 import {
   createRealtimeClient,
   type CreateRealtimeClient,
-  type EmitRequest,
-  type EmitResult,
   type RealtimeClientLike,
   type RealtimePort,
 } from './realtimeClient';
@@ -39,20 +37,10 @@ export type SocketMiddlewareOptions = {
 
 type AppDispatchLike = ThunkDispatch<RootState, AppThunkExtra, UnknownAction>;
 
-const NOT_CONNECTED: EmitResult = {
+const NOT_CONNECTED = {
   ok: false,
   error: { code: 'UNAVAILABLE', message: 'NOT_CONNECTED' },
-};
-
-function send(client: RealtimeClientLike, request: EmitRequest): Promise<EmitResult> {
-  // Mỗi nhánh có `event` cụ thể nên kiểu payload/ack của từng sự kiện được kiểm đúng.
-  switch (request.event) {
-    case 'order:updateStatus':
-      return client.emitWithAck(request.event, request.payload);
-    case 'chat:send':
-      return client.emitWithAck(request.event, request.payload);
-  }
-}
+} as const satisfies { ok: false; error: ApiError };
 
 /**
  * `socketMiddleware` (D-106): giữ **một** `RealtimeClient` cho mỗi store.
@@ -78,7 +66,8 @@ export function createSocketMiddleware(options: SocketMiddlewareOptions): {
   let client: RealtimeClientLike | null = null;
 
   const port: RealtimePort = {
-    emitWithAck: (request) => (client ? send(client, request) : Promise.resolve(NOT_CONNECTED)),
+    emitWithAck: (request) =>
+      client ? client.emitWithAck(request.event, request.payload) : Promise.resolve(NOT_CONNECTED),
   };
 
   const middleware: Middleware<object, RootState, AppDispatchLike> = (api) => {

@@ -585,6 +585,7 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
 - Mọi lần vá bỏ qua bản có `version` nhỏ hơn bản trong cache, để phản hồi đến muộn không ghi đè
   dữ liệu mới hơn (cùng quy tắc với listener realtime ở T11, D-106).
 - Chờ server trả về rồi mới cập nhật; optimistic update để T12.
+- Phần invalidate LIST được thay bởi D-054 (T12).
 
 ## D-049 – Đăng nhập theo audience, cookie refresh tách theo app (T23)
 - Bối cảnh: D-043. Hai app gọi cùng domain API và cùng cookie `sp_refresh`, nên mỗi trình duyệt
@@ -776,6 +777,52 @@ Bổ sung (T10), không đổi mục 1–5:
 - Rủi ro đã biết: fetch danh sách bắt đầu **trước** khi đơn được tạo mà hạ cánh **sau** lần chèn
   sẽ ghi đè, đơn đó chỉ hiện ở lần tải sau (ví dụ ngay sau khi bấm "Xem").
 
+## D-054 – Admin T12: đổi trạng thái optimistic, hoàn tác theo id
+- **Đường truyền:** `updateOrderStatus` gửi `order:updateStatus` qua socket (thunk `emitAck`,
+  `RealtimePort.emitWithAck` generic theo sự kiện nên ack có kiểu `AckResult<Order>`). Client trả
+  `UNAVAILABLE`/`NOT_CONNECTED` (tin **chưa** gửi, D-050) → rơi về `PATCH /orders/:id/status` của
+  T08. Dựa vào câu trả lời của chính client chứ không đọc `connection.status` của slice, vì slice
+  có thể trễ một nhịp so với socket. `UNAVAILABLE`/`ACK_TIMEOUT` **không** gửi lại: server có thể
+  đã xử lý. Bulk vẫn là `POST /orders/bulk-status` (một request, server chạy tuần tự, có kết quả
+  từng đơn; socket không có sự kiện bulk), optimistic từng đơn.
+- **Vá ngay:** `onQueryStarted` vá chi tiết `getOrder` và mọi trang `getOrders` đang cache có đơn
+  **đúng version người dùng đã thấy**: trạng thái mới, `version + 1` tạm, cờ `saving: true`
+  (spinner `aria-label="Đang cập nhật"` cạnh Tag, mọi nút đổi trạng thái của đơn disable). Task gọi
+  cờ này là `pending`; đổi tên thành `saving` để không nhầm với trạng thái đơn `'pending'`. Kiểu
+  cache là `OrderRow`/`OrderDetailView` (`& { saving?: true }`), khai báo ở `features/orders`.
+- **Ack và `order:updated` chỉ áp một lần:** server luôn tăng version đúng 1 (D-023), nên version
+  tạm bằng version thật. Listener T11 chỉ nhận `version >` bản cache: sự kiện của chính lần đổi tới
+  trước ack bị bỏ (cache không đổi, Tag không render lại); ack sau đó gộp đơn thật
+  (`mergeOrderFields`, guard `>=`, giữ `customerName`/`customer`) và bỏ `saving`; sự kiện tới sau
+  ack cũng bị bỏ. Ack có version cũ hơn cache (đã có bản mới hơn qua realtime) → không gộp, vẫn bỏ
+  `saving`.
+- **Hoàn tác theo id, có guard version, không dùng `patchResult.undo()`** (lệch chữ của T12.md):
+  `inversePatches` của RTK trỏ theo **chỉ số mảng** (`['items', 3, 'status']`); listener chèn
+  `order:created` vào đầu trang trong lúc chờ thì `undo()` hoàn tác nhầm dòng, và `undo()` ghi đè
+  cả bản mới hơn tới qua realtime. `undo({ ifUnchanged: true })` (RTK 2.16) lại bỏ qua **cả entry**
+  khi entry có bất kỳ thay đổi nào (một đơn khác cùng trang vừa đổi) và để lại trạng thái sai. Cách
+  làm: trong các entry đã vá (handle giữ `patchResults` chỉ để biết entry nào), tìm đơn theo id;
+  còn `saving` và `version === v + 1` → trả trạng thái và version cũ; ngược lại (bản mới hơn,
+  refetch) → giữ nguyên, chỉ bỏ `saving`.
+- **Lỗi:** mọi lỗi hoàn tác trước.
+  - `CONFLICT` (một quy tắc cho đơn lẻ, bulk, socket, REST): có `details.current` hợp lệ
+    (`orderSchema`) → ghi ngay, cùng tick đồng bộ, sau hoàn tác; thiếu/sai → `reloadOrder(id)`.
+    Cảnh báo "Đơn SPxxxx vừa được cập nhật bởi người khác. Đã tải trạng thái mới nhất."
+  - `INVALID_TRANSITION` và lỗi khác → `message.error` (thông điệp của server nếu có).
+  - Hết giờ ack → `reloadOrder(id)` và "Không có phản hồi, vui lòng thử lại". Lý do tải lại: nếu
+    server đã đổi và `order:updated` cùng version đã tới trước (bị bỏ vì trùng version tạm), hoàn
+    tác sẽ để lại trạng thái cũ; sự kiện tới **sau** hoàn tác thì listener tự sửa (v+1 > v).
+    `reloadOrder` lỗi thì nuốt lỗi (không có thông báo thứ hai).
+  - Lỗi của ack đổi thành lỗi RTK Query `{ status: 'CUSTOM_ERROR', error: code, data: { error } }`,
+    cùng body với REST, nên UI phân nhánh theo `code` mà không cần biết lỗi đến từ đâu.
+- **Không invalidate `Order/LIST` sau khi đổi thành công** (thay phần đó của D-048), cả đơn lẻ lẫn
+  bulk: dòng giữ nguyên chỗ (làm mờ nếu không còn khớp bộ lọc), giống khi đổi qua realtime (D-053);
+  không refetch cả bảng mỗi lần bấm; và refetch do đơn A xong không ghi đè bản optimistic của đơn
+  B đang chờ (B sẽ nhảy về trạng thái cũ rồi đổi lại).
+- Rủi ro còn lại: refetch (resync, đổi trang) hạ cánh trong lúc chờ thay data và mất bản optimistic
+  của đơn đó tới khi ack về; người khác đổi lên đúng v+1 trong lúc chờ thì sự kiện của họ bị bỏ,
+  nhưng ack của mình chắc chắn là `CONFLICT` kèm bản hiện tại nên không mất dữ liệu.
+
 ## D-055 – Admin T13: Overview (recharts, KPI theo tick, feed từ cache `getOrders`)
 - **Biểu đồ: recharts 3.11.3** (pin chính xác), không dùng `@ant-design/charts` 2.6.7. So sánh lúc
   chọn (12/2026): bundlephobia min+gz 177,5 KB so với 546 KB; recharts phụ thuộc RTK 2 /
@@ -823,6 +870,60 @@ Bổ sung (T10), không đổi mục 1–5:
   qua để so sánh".
 - Lưới: `xs=24 md=12 xl=6` cho KPI (4/2/1 cột); dùng `xl` thay `lg` vì Sider 200 px làm 4 thẻ quá
   chật ở 992 px. Mỗi khối tự tải, tự hiện Skeleton và lỗi + "Thử lại" của riêng nó.
+
+## D-056 – Admin T14: Inventory, tồn kho chỉ đổi theo luồng socket
+- **Một nguồn dữ liệu sản phẩm:** `getProducts(args)` trong `features/inventory/productsApi.ts`.
+  `{}` (màn Inventory) provide `{ Product, 'LIST' }`; `{ lowStock: true }` (panel Overview của T13)
+  provide `{ Product, 'LOW_STOCK' }`; không gắn tag theo id. Không invalidate `LIST` khi có sự kiện
+  hay mutation; chỉ invalidate `LOW_STOCK` khi tập sản phẩm sắp hết có thể đổi và khi sửa ngưỡng
+  thành công. Resync vẫn invalidate cả type `Product` (D-053). T13 dùng `useGetProductsQuery` và
+  `isLowStock` (`stock < lowStockThreshold`, cùng điều kiện với server; ngưỡng 0 không bao giờ sắp
+  hết), không có endpoint hay listener sản phẩm riêng.
+- **Listener riêng của feature** (`features/inventory/inventoryListeners.ts`, `store/` chỉ thêm
+  dòng đăng ký): áp cả lô theo thứ tự seq lên mọi entry `getProducts` (kể cả entry `lowStock`) rồi
+  ghi **một** `upsertQueryEntries`. Quy tắc chung thay cho "tối đa 2 lần commit" của D-053: **mỗi
+  listener của feature ghi cache tối đa một lần mỗi lô.**
+  - `order:created`: trừ `qty` từng dòng hàng, kẹp ở 0.
+  - `product:updated`: thay cả sản phẩm (giá trị tuyệt đối, D-040).
+  - `inventory:low`: ghi đè `stock` và ngưỡng bằng giá trị server vừa tính (tự sửa lệch nếu có).
+  - Entry `lowStock` không tự chèn/bỏ dòng; khi tập có thể đổi (`inventory:low` của sản phẩm chưa
+    có, `product:updated` đổi trạng thái sắp hết, entry còn đang tải lần đầu) thì invalidate
+    `LOW_STOCK` để server trả đúng tập và thứ tự. Vượt ngưỡng do đơn hàng luôn kèm `inventory:low`
+    (D-037), nên không cần tự phát hiện.
+- **Chống trừ hai lần:** `stock` chỉ đổi qua GET đầy đủ, `order:created` (trừ) và
+  `product:updated`/`inventory:low` (ghi đè). Response của `PATCH /products/:id` **không** ghi
+  `stock` (REST không có thứ tự so với luồng socket); tồn kho mới đến qua `product:updated` của chính
+  lần sửa đó. Server không phát `product:updated` khi tạo đơn, và nạp kho chạy tuần tự với tạo đơn
+  (D-038), nên ghi đè rồi trừ tiếp luôn đúng thứ tự.
+- **Rủi ro chấp nhận** (`Product` không có `version`, `ProductsResponse` không có seq):
+  1. PATCH ngưỡng chen với tạo đơn: server đọc lại sản phẩm trước khi đơn commit nhưng phát sau
+     `order:created` → cache cao hơn đúng `qty`; đọc sau commit nhưng phát trước → trừ hai lần.
+     Cửa sổ bằng một lệnh đọc DB.
+  2. GET (mount, resync) chen với lô 250 ms: đơn commit trước khi GET đọc nhưng lô tới sau khi GET
+     hạ cánh → trừ hai lần; lô tới khi entry chưa có data → bị bỏ, thiếu một lần trừ (cùng loại với
+     rủi ro cuối của D-053).
+
+  Giảm thiểu: refetch tối thiểu (tab lọc ở client, không invalidate `LIST`), kẹp 0, `inventory:low`
+  /`product:updated`/resync sửa lại. Mỗi lần lệch ±qty của một đơn (1–3). **Hướng sửa triệt để**
+  (đổi hợp đồng, chưa làm): trả `seq` hiện tại (watermark) trong `ProductsResponse` để client bỏ
+  `order:created` có seq ≤ watermark và áp lại sự kiện đến trong lúc tải; hoặc thêm `version` cho
+  `Product` và chỉ nhận bản mới hơn như `Order`.
+- **Sửa ngưỡng lạc quan:** đặt ngưỡng mới trong mọi entry ngay; lỗi → hoàn tác **có điều kiện**
+  từng entry (chỉ khi còn giữ giá trị lạc quan), không dùng `patchResult.undo()` vì một
+  `product:updated` đến trong lúc chờ sẽ bị ghi đè; báo bằng `message.error`.
+- **Ô ngưỡng:** nút (Tab, Enter/Space, click) → `InputNumber`; Enter lưu, Esc huỷ (trả focus về nút),
+  mất focus lưu. Kiểm bằng chính `updateProductSchema` của shared-types. Không truyền
+  `min`/`max`/`precision` vì rc-input-number tự kẹp/làm tròn khi Enter/blur (1500 → 1000, 2.5 → 3)
+  trước khi gọi `onPressEnter`; ô đọc chữ thật, sai thì báo lỗi (`aria-invalid` + dòng hướng dẫn),
+  blur khi sai thì huỷ. Enter bị `preventDefault` để không "bấm" luôn nút vừa nhận lại focus.
+- **Giao diện:** `Progress` = stock / (3 × ngưỡng), đỏ khi sắp hết, số hiện là tồn kho thật,
+  `aria-label` "Tồn kho X, ngưỡng Y"; ngưỡng 0 → thanh đầy màu trung tính. Giữ thứ tự server, không
+  tự sắp lại khi realtime (dòng không nhảy dưới con trỏ hay ô đang sửa). Tab "Tất cả / Sắp hết" và ô
+  tìm (tên/SKU, bỏ dấu) lọc ở client trên một cache; tab nằm trên URL `?view=low`, đổi bằng
+  `replaceState`, giữ tham số khác (như D-046); ô tìm là state cục bộ.
+- **`inventory:low` → thông báo** chỉ khi đang ở trang (listener gắn theo vòng đời trang bằng
+  `addListener`), tối đa một thông báo mỗi lô, cùng `key` nên lô sau thay lô trước (burst không
+  chồng thông báo); nhiều sản phẩm trong một lô → "N sản phẩm vừa xuống dưới ngưỡng".
 
 ## D-101 – Service dùng chung cho REST và Socket.IO, publisher được inject
 - Bối cảnh: đổi trạng thái đơn và gửi chat có thể đến từ REST, Socket.IO hoặc simulator.

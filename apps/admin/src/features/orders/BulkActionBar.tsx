@@ -1,20 +1,23 @@
 'use client';
 
-import type { OrderListItem } from '@shoppulse/shared-types';
 import { Alert, App, Button, Flex } from 'antd';
 
 import { readApiError } from './apiError';
+import type { OrderRow } from './orderRows';
 import { useBulkUpdateStatusMutation } from './ordersApi';
 
-type Props = { selected: readonly OrderListItem[]; onDone: () => void };
+type Props = { selected: readonly OrderRow[]; onDone: () => void };
 
-/** "Xác nhận N đơn": chỉ gửi các đơn `pending` trong số đã chọn. */
+/**
+ * "Xác nhận N đơn": chỉ gửi các đơn `pending` trong số đã chọn, bỏ đơn đang chờ server (`saving`).
+ * Optimistic từng đơn (T12): bảng đổi ngay, đơn lỗi được hoàn tác riêng trong `ordersApi`.
+ */
 export function BulkActionBar({ selected, onDone }: Props) {
   const { notification } = App.useApp();
   const [bulkUpdate, { isLoading }] = useBulkUpdateStatusMutation();
   if (selected.length === 0) return null;
 
-  const pending = selected.filter((order) => order.status === 'pending');
+  const pending = selected.filter((order) => order.status === 'pending' && !order.saving);
   const skipped = selected.length - pending.length;
 
   async function confirmSelected() {

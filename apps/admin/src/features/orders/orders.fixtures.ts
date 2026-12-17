@@ -66,7 +66,7 @@ export function mockOrdersApi(options: {
   bulk?: (body: {
     to: OrderStatus;
     items: { id: string; version: number }[];
-  }) => BulkStatusResponse | Response;
+  }) => BulkStatusResponse | Response | Promise<BulkStatusResponse | Response>;
 }) {
   const calls = {
     list: [] as URL[],

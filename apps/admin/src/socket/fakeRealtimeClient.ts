@@ -58,11 +58,21 @@ export class FakeRealtimeClient implements RealtimeClientLike {
   readonly ackReplies: { [E in AckEvents]?: AckResult<AckData<E>> } = {};
   readonly emitted: { event: AckEvents; payload: unknown }[] = [];
 
+  /**
+   * Trả ack bằng hàm, theo từng sự kiện: ack trễ (deferred, hẹn giờ) hoặc khác nhau theo payload.
+   * Có handler thì dùng handler, không thì `ackReplies`.
+   */
+  readonly ackHandlers: {
+    [E in AckEvents]?: (payload: EmitPayload<E>) => Promise<AckResult<AckData<E>>>;
+  } = {};
+
   emitWithAck<E extends AckEvents>(
     event: E,
     payload: EmitPayload<E>,
   ): Promise<AckResult<AckData<E>>> {
     this.emitted.push({ event, payload });
+    const handler = this.ackHandlers[event];
+    if (handler) return handler(payload);
     return Promise.resolve(
       this.ackReplies[event] ?? {
         ok: false,

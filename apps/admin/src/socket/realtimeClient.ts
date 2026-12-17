@@ -32,13 +32,15 @@ export type EmitRequest = {
   [E in AppAckEvent]: { event: E; payload: EmitPayload<E> };
 }[AppAckEvent];
 
-export type EmitResult = {
-  [E in AppAckEvent]: AckResult<AckData<E>>;
-}[AppAckEvent];
+/** Một lời gọi có ack của sự kiện `E`: kiểu payload và ack suy từ hợp đồng của realtime-client. */
+export type EmitRequestOf<E extends AppAckEvent> = { event: E; payload: EmitPayload<E> };
 
-/** Cổng tới client mà middleware giữ, cho thunk `socket/emitWithAck` (qua `extra`). */
+/**
+ * Cổng tới client mà middleware giữ, cho thunk `socket/emitWithAck` và `emitAck` (qua `extra`).
+ * Generic theo sự kiện: gửi `order:updateStatus` thì ack có kiểu `AckResult<Order>`.
+ */
 export type RealtimePort = {
-  emitWithAck(request: EmitRequest): Promise<EmitResult>;
+  emitWithAck<E extends AppAckEvent>(request: EmitRequestOf<E>): Promise<AckResult<AckData<E>>>;
 };
 
 export type RealtimeExtra = { realtime: RealtimePort };

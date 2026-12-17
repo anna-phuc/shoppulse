@@ -1,15 +1,16 @@
 'use client';
 
-import type { OrderListItem, OrderSort, Paginated } from '@shoppulse/shared-types';
+import type { OrderSort, Paginated } from '@shoppulse/shared-types';
 import { Button, Empty, Table, Typography, type TableColumnsType, type TableProps } from 'antd';
 import type { SortOrder } from 'antd/es/table/interface';
 import type { HTMLAttributes } from 'react';
 
 import { formatVnd } from '@/shared/formatVnd';
 import { RelativeTime } from '@/shared/RelativeTime';
-import { StatusTag } from '@/shared/StatusTag';
 
 import { DEFAULT_ORDER_FILTERS, hasActiveFilters, type OrderFilters } from './orderFilters';
+import type { OrderRow } from './orderRows';
+import { OrderStatusTag } from './OrderStatusTag';
 import styles from './OrdersTable.module.css';
 
 const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
@@ -22,21 +23,20 @@ function sortOrderOf(sort: OrderSort, field: SortField): SortOrder {
   return direction === 'asc' ? 'ascend' : 'descend';
 }
 
-const totalQuantity = (order: OrderListItem) =>
-  order.items.reduce((sum, item) => sum + item.qty, 0);
+const totalQuantity = (order: OrderRow) => order.items.reduce((sum, item) => sum + item.qty, 0);
 
 /** Thuộc tính của `<tr>`: thêm `data-*` cho trạng thái dòng (CSS và test đọc). */
 type RowProps = HTMLAttributes<HTMLElement> & Record<`data-${string}`, string | undefined>;
 
 /** Đơn đổi trạng thái qua realtime, không còn khớp bộ lọc trạng thái đang chọn (vẫn giữ trong trang). */
-function isStale(order: OrderListItem, filters: OrderFilters): boolean {
+function isStale(order: OrderRow, filters: OrderFilters): boolean {
   return Boolean(
     filters.status && filters.status.length > 0 && !filters.status.includes(order.status),
   );
 }
 
 type Props = {
-  data: Paginated<OrderListItem> | undefined;
+  data: Paginated<OrderRow> | undefined;
   isFetching: boolean;
   /** Đơn mới vừa chèn qua realtime, đang được highlight. */
   highlightedIds?: ReadonlySet<string>;
@@ -67,7 +67,7 @@ export function OrdersTable({
   onClear,
   onFirstPage,
 }: Props) {
-  const columns: TableColumnsType<OrderListItem> = [
+  const columns: TableColumnsType<OrderRow> = [
     {
       title: 'Mã đơn',
       dataIndex: 'code',
@@ -102,7 +102,9 @@ export function OrdersTable({
     {
       title: 'Trạng thái',
       dataIndex: 'status',
-      render: (status: OrderListItem['status']) => <StatusTag status={status} />,
+      render: (status: OrderRow['status'], order) => (
+        <OrderStatusTag status={status} saving={order.saving} />
+      ),
     },
     {
       title: 'Thời gian',
@@ -114,12 +116,7 @@ export function OrdersTable({
     },
   ];
 
-  const handleChange: TableProps<OrderListItem>['onChange'] = (
-    pagination,
-    _filters,
-    sorter,
-    extra,
-  ) => {
+  const handleChange: TableProps<OrderRow>['onChange'] = (pagination, _filters, sorter, extra) => {
     if (extra.action === 'sort') {
       const one = Array.isArray(sorter) ? sorter[0] : sorter;
       const field = one?.columnKey;
@@ -153,7 +150,7 @@ export function OrdersTable({
   );
 
   return (
-    <Table<OrderListItem>
+    <Table<OrderRow>
       rowKey="id"
       className={styles.table}
       columns={columns}
