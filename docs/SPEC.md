@@ -111,7 +111,7 @@ Mọi sự kiện server gửi đi có dạng `{ type, payload, seq, ts }`. `seq
 
 | Sự kiện | Gửi tới room | Payload | Ai dùng |
 | --- | --- | --- | --- |
-| `order:created` | `admins` | `Order` | Admin |
+| `order:created` | `admins`, `customer:{id}` (D-035) | `OrderListItem` (`Order` + `customerName`, D-108) | Admin, Customer |
 | `order:updated` | `admins`, `customer:{id}` | `Order` | Admin, Customer |
 | `kpi:tick` | `admins` | `KpiSnapshot` | Admin |
 | `inventory:low` | `admins` | `{ productId, stock, threshold }` | Admin |
