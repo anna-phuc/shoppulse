@@ -80,7 +80,7 @@ export class RealtimeClient {
    * đó sẽ thành vòng refresh vô hạn ("bão refresh", R1).
    */
   private consecutiveAuthFailures = 0;
-  /** Hẹn giờ "kết nối ổn định"; huỷ khi mất kết nối và khi disconnect() (D-051 mục 4). */
+  /** Hẹn giờ "kết nối ổn định"; huỷ khi mất kết nối và khi dừng hẳn (D-051 mục 4). */
   private stableTimer: ReturnType<typeof setTimeout> | null = null;
   /**
    * Promise refresh đang chờ (D-051 mục 1). Mọi yêu cầu refresh trong lúc chờ dùng lại promise
@@ -93,8 +93,9 @@ export class RealtimeClient {
   /** `refreshEpoch` lúc handshake gần nhất đọc token (trong hàm `auth`). */
   private handshakeEpoch = 0;
   /**
-   * Tăng mỗi lần client dừng hẳn (disconnect() hoặc failAuth()). Mỗi yêu cầu refresh ghi lại giá
-   * trị lúc yêu cầu; refresh xong mà giá trị đã khác thì yêu cầu đó lỗi thời → bỏ qua (10d).
+   * Tăng mỗi lần client dừng hẳn (stop(), gọi từ disconnect() hoặc failAuth()). Mỗi yêu cầu
+   * refresh ghi lại giá trị lúc yêu cầu; refresh xong mà giá trị đã khác thì yêu cầu đó lỗi thời
+   * → bỏ qua (10d).
    */
   private stopGeneration = 0;
 
@@ -160,19 +161,15 @@ export class RealtimeClient {
   }
 
   disconnect(): void {
-    // Vô hiệu hoá mọi refresh đang chờ: khi nó xong sẽ thấy thế hệ đã đổi và không kết nối lại.
-    this.stopGeneration += 1;
-    this.clearStableTimer();
-    // Ngắt socket TRƯỚC, đổi status SAU. Báo `idle` là gọi code của app (listener); làm việc đó
-    // sau cùng để dù listener ném lỗi (R6) hay gọi connect() ngay khi thấy `idle` (R7), socket cũ
-    // đã thật sự đóng và connect() mở được kết nối mới.
+    // Ngắt socket và dừng client TRƯỚC, đổi status SAU. Báo `idle` là gọi code của app (listener);
+    // làm việc đó sau cùng để dù listener ném lỗi (R6) hay gọi connect() ngay khi thấy `idle` (R7),
+    // socket cũ đã thật sự đóng và connect() mở được kết nối mới.
+    //
+    // socket.disconnect() chạy trước stop(): `_clearAcks()` của Socket.IO bỏ qua ack của tin còn
+    // trong `sendBuffer`, nên lời gọi emitWithAck có tin bị xoá vẫn resolve ACK_TIMEOUT khi hết
+    // giờ như D-050 mô tả. Xoá buffer trước thì chúng resolve ngay lúc ngắt.
     this.socket.disconnect();
-    // Xoá tin đang chờ gửi (cách docs Socket.IO hướng dẫn: "client-offline-behavior"). emit() và
-    // emitWithAck() đã bỏ tin khi `!socket.connected`, nhưng lúc ping quá hạn mà socket chưa kịp
-    // báo ngắt (máy vừa thức dậy) thì `connected` vẫn `true` và Socket.IO đưa tin vào buffer. Không
-    // xoá, lần connect() sau sẽ gửi bù các tin đó, kể cả khi kết nối bằng token của người dùng
-    // khác (X5, D-050). Lời gọi emitWithAck có tin bị xoá vẫn resolve ACK_TIMEOUT khi hết giờ.
-    this.socket.sendBuffer = [];
+    this.stop();
     this.setStatus('idle');
   }
 
@@ -398,10 +395,26 @@ export class RealtimeClient {
 
   /** Refresh thất bại: dừng hẳn (`offline`) rồi để app đăng xuất. */
   private failAuth(): void {
-    // Client đã dừng: refresh nào còn đang chờ cũng không được kéo nó kết nối lại.
-    this.stopGeneration += 1;
+    // Dừng TRƯỚC khi gọi code app: listener và onAuthFailed() có thể gọi connect() ngay (R17).
+    this.stop();
     this.setStatus('offline');
     this.opts.onAuthFailed();
+  }
+
+  /**
+   * Phần chung của mọi đường dừng hẳn (disconnect(), failAuth()); không đổi status, không gọi code
+   * app. Gọi TRƯỚC khi báo status (xem "làm việc với socket trước, báo listener sau").
+   */
+  private stop(): void {
+    // Vô hiệu hoá mọi refresh đang chờ: khi nó xong sẽ thấy thế hệ đã đổi và không kết nối lại.
+    this.stopGeneration += 1;
+    this.clearStableTimer();
+    // Xoá tin đang chờ gửi (cách docs Socket.IO hướng dẫn: "client-offline-behavior"). emit() và
+    // emitWithAck() đã bỏ tin khi `!socket.connected`, nhưng lúc ping quá hạn mà socket chưa kịp
+    // báo ngắt (máy vừa thức dậy) thì `connected` vẫn `true` và Socket.IO đưa tin vào buffer. Không
+    // xoá, lần connect() sau sẽ gửi bù các tin đó, kể cả khi kết nối bằng token của người dùng
+    // khác (X5, R17, N20, D-050).
+    this.socket.sendBuffer = [];
   }
 
   /** Bắt đầu đếm "kết nối ổn định"; hết giờ mà vẫn nối thì bộ đếm lỗi auth về 0 (D-051 mục 3, ý 1). */
