@@ -12,9 +12,15 @@ import type {
 } from './types';
 
 type StatusListener = (status: ConnectionStatus, attempt: number) => void;
+type AckFailure = Extract<AckResult<never>, { ok: false }>;
 
 /** Backoff mặc định: 1 s, nhân đôi mỗi lần, tối đa 30 s, jitter ±50 % (SPEC "Rớt mạng"). */
 const DEFAULT_RECONNECTION = { delayMs: 1000, maxDelayMs: 30_000, randomization: 0.5 } as const;
+
+/** Lỗi đường truyền do chính client tạo ra; server không bao giờ trả mã này (D-050). */
+function unavailable(message: 'NOT_CONNECTED' | 'ACK_TIMEOUT'): AckFailure {
+  return { ok: false, error: { code: 'UNAVAILABLE', message } };
+}
 
 /**
  * Lõi kết nối realtime, thuần TypeScript (D-105). Admin bọc bằng Redux middleware, Customer bọc
@@ -29,12 +35,14 @@ const DEFAULT_RECONNECTION = { delayMs: 1000, maxDelayMs: 30_000, randomization:
 export class RealtimeClient {
   private readonly opts: RealtimeClientOptions;
   private readonly socket: Socket;
+  private readonly ackTimeoutMs: number;
   private readonly statusListeners = new Set<StatusListener>();
   private currentStatus: ConnectionStatus = 'idle';
   private currentAttempt = 0;
 
   constructor(opts: RealtimeClientOptions, ioFactory: typeof io = io) {
     this.opts = opts;
+    this.ackTimeoutMs = opts.ackTimeoutMs ?? LIMITS.ACK_TIMEOUT_MS;
     const reconnection = { ...DEFAULT_RECONNECTION, ...opts.reconnection };
     this.socket = ioFactory(opts.url, {
       // Không tự kết nối khi tạo: app gọi connect() khi đã có token (StrictMode an toàn).
@@ -116,16 +124,39 @@ export class RealtimeClient {
     };
   }
 
-  emit<E extends NoAckEvents>(_event: E, _payload: EmitPayload<E>): void {
-    throw new Error('TODO(T09 bước 4)');
+  /**
+   * Sự kiện không ack (`chat:typing`, `chat:read`). Giữ hành vi mặc định của Socket.IO: lúc mất
+   * kết nối thì buffer rồi gửi bù khi nối lại. Task chỉ cấm xếp hàng với `emitWithAck` (D-050).
+   */
+  emit<E extends NoAckEvents>(event: E, payload: EmitPayload<E>): void {
+    const name: string = event;
+    this.socket.emit(name, payload);
   }
 
+  /**
+   * Gửi sự kiện có ack. LUÔN resolve, không bao giờ reject (D-050): caller xử lý mọi kết quả qua
+   * một nhánh `ok`, lỗi đường truyền dùng mã `UNAVAILABLE` để UI biết là thử lại được.
+   */
   emitWithAck<E extends AckEvents>(
-    _event: E,
-    _payload: EmitPayload<E>,
+    event: E,
+    payload: EmitPayload<E>,
   ): Promise<AckResult<AckData<E>>> {
-    void LIMITS;
-    throw new Error('TODO(T09 bước 4)');
+    // Không kết nối → trả lỗi ngay, KHÔNG để Socket.IO buffer rồi gửi bù khi nối lại (test 7):
+    // caller đã nhận lỗi và có thể đã thử lại, gửi bù sẽ thành gửi 2 lần.
+    if (!this.socket.connected) return Promise.resolve(unavailable('NOT_CONNECTED'));
+
+    const name: string = event;
+    return new Promise((resolve) => {
+      // Ack timeout: `timeout(ms)` của Socket.IO gọi callback với `err` nếu hết giờ mà server
+      // chưa ack. Socket mất kết nối khi đang chờ cũng ra `err` ("socket has been
+      // disconnected"); khi đó cũng không biết server đã xử lý chưa, nên dùng chung ACK_TIMEOUT.
+      this.socket
+        .timeout(this.ackTimeoutMs)
+        .emit(name, payload, (err: Error | null, res: AckResult<AckData<E>>) => {
+          // Ack của server (kể cả `ok: false`) được trả nguyên.
+          resolve(err ? unavailable('ACK_TIMEOUT') : res);
+        });
+    });
   }
 
   // ---------------------------------------------------------------------------------------------
