@@ -1057,8 +1057,9 @@ Bổ sung (T10), không đổi mục 1–5:
   Ghi nhận `auth.status` + `user.id` lúc bắt đầu; sau **mỗi** `await` chỉ dispatch khi vẫn
   `authenticated` với cùng `user.id` (đăng xuất, hoặc người khác đăng nhập trong lúc chờ → bỏ kết
   quả). Một `notificationsReceived` cho mỗi lô.
-- **Chuông** (đã có chỗ trong `AdminShell` từ T07, không sửa `layout.tsx`): Popover click, panel
-  `min(360px, 100vw − 24px)`, danh sách cuộn; mục là `<button>`, text thuần; Escape đóng và trả focus
+- **Chuông** (đã có chỗ trong `AdminShell` từ T07, không sửa `layout.tsx`): Popover click,
+  `placement="bottom"` (AntD chỉ dịch ngang với top/bottom; `bottomRight` tràn mép trái ở 375 px),
+  panel `min(360px, 100vw − 24px)` `border-box`, danh sách cuộn; mục là `<button>`, text thuần; Escape đóng và trả focus
   (antd 6.7 Popover không tự xử lý); click mục → đánh dấu đã đọc rồi `router.push` (đổi route, D-046).
   Nhãn nút đọc số chưa đọc ("Thông báo, 3 chưa đọc").
 - **Mốc 2 kiểm ở chế độ `normal`:** mất mạng 10 giây trong burst dễ vượt buffer `sync:since` và đi
