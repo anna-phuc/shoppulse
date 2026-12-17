@@ -656,6 +656,12 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
     `emitWithAck` có tin bị xoá vẫn resolve `ACK_TIMEOUT` khi hết giờ.
   - Lỗi handshake không phải `UNAUTHORIZED` (server từ chối vì lý do khác) → status `offline`,
     client không tự thử lại; app gọi `connect()` để thử lại.
+- Bổ sung sau review T09 (vòng 3):
+  - **Mọi đường dừng đều xoá `sendBuffer`**: cả `disconnect()` lẫn lúc refresh thất bại
+    (`onAuthFailed()`, `offline`). Sau `onAuthFailed` app thường đăng xuất rồi đăng nhập người
+    dùng khác và gọi `connect()`; tin nằm trong buffer lúc ping quá hạn (giới hạn ở trên) không
+    được gửi bù dưới token mới (R17, N20). Xoá **trước** khi báo status và gọi `onAuthFailed()`,
+    vì app có thể gọi `connect()` ngay trong các callback đó.
 
 ## D-051 – Chính sách refresh của realtime-client
 

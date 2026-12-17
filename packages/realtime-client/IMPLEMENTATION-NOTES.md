@@ -132,6 +132,44 @@ sau khi mọi listener đã nhận lần đổi trước. Hệ quả:
 - Duyệt trên bản sao của tập listener: listener tự huỷ đăng ký trong lúc được gọi không làm hỏng
   vòng lặp.
 
+## Vòng 3 (sau review vòng 2)
+
+Bộ test có 52 test runtime. Chỉ ba nhóm sau đang đỏ (lý do đỏ hiện tại):
+
+| Test                              | Đỏ vì                                                                                                                                                                                                                                                                                            |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| R15 (`connection.test.ts`)        | `connect()` báo `connecting` **trước** `socket.connect()`. Listener gọi `disconnect()` lúc đó thì `socket.disconnect()` chạy trên socket chưa mở, rồi `connect()` chạy tiếp `socket.connect()` → server nhận handshake, client kết thúc `connected`.                                             |
+| R16 true / false (`auth.test.ts`) | Sau `io server disconnect`, `handleDisconnect()` báo `reconnecting` rồi mới `requestRefresh()`. Listener gọi `disconnect()` lúc đó; `requestRefresh()` chạy sau nên ghi lại thế hệ **mới**, kết quả refresh không bị coi là lỗi thời: `true` → kết nối lại, `false` → `onAuthFailed`, `offline`. |
+| R17 (`emit.test.ts`)              | `failAuth()` không xoá `sendBuffer`. Tin nằm trong buffer lúc ping quá hạn được Socket.IO gửi bù ngay khi `connect()` bằng token-B thành công (D-050, bổ sung vòng 3).                                                                                                                           |
+
+Test mới đã xanh, giữ hành vi mà các mutant còn sống ở vòng 2 làm hỏng mà không test nào bắt:
+test 1 (lần đổi đầu tiên sau khi rớt là `['reconnecting', 0]`), N24 (listener B nhận
+`idle → connecting → connected` khi listener A gọi `connect()` lúc thấy `idle`), M23 (`disconnect()`
+trong `onAuthFailed` → kết thúc `idle`), N05/N06/N27 (refresh chờ lâu hơn `stableConnectionMs` mà
+vẫn chỉ 1 lần refresh, D-051 mục 4), N20 (như R17 nhưng dừng bằng `disconnect()`), M01
+(`connect()` lúc đang chờ refresh sau `io server disconnect` không mở handshake thừa).
+
+Helper mới: `expirePing(socket)` trong `test/helpers/io-spy.ts` giả lập máy vừa thức dậy (ping quá
+hạn, `socket.connected` vẫn `true`); ném lỗi nếu engine.io-client đổi trường nội bộ.
+
+### Nguyên tắc: làm việc với socket trước, báo listener sau
+
+Báo status (listener của `onStatusChange`), gọi `onAuthFailed()` hay `refreshToken()` là **gọi
+code của app**, và code đó có thể gọi lại `connect()`/`disconnect()` ngay lúc được gọi. R6, R7,
+R15, R16, R17 đều là cùng một lỗi: client làm việc với socket **sau** khi đã gọi code app, dựa
+trên trạng thái đã đổi mất.
+
+- Trong mỗi hàm công khai và mỗi handler sự kiện Socket.IO: làm hết việc với socket và trạng thái
+  nội bộ trước (`socket.connect()`/`socket.disconnect()`, xoá `sendBuffer`, `stopGeneration`, hẹn
+  giờ, yêu cầu refresh), rồi mới báo status và gọi callback của app, làm việc đó **sau cùng**.
+- Đã gọi code app rồi thì không làm tiếp gì với socket dựa trên điều đã biết trước lời gọi đó.
+- Khi không đổi được thứ tự (test 10 yêu cầu `refreshToken()` chạy lúc status đã là
+  `reconnecting`): ghi lại `stopGeneration` **trước** lời gọi code app và so lại **sau** lời gọi;
+  đã khác thì client đã bị dừng, không làm gì thêm.
+- `disconnect()` đã theo nguyên tắc này từ vòng 2 (R6, R7). Vòng 3 cần áp dụng cho `connect()`
+  (R15), nhánh `io server disconnect` (R16) và `failAuth()` (R17: xoá `sendBuffer` trước khi báo
+  `offline` và gọi `onAuthFailed()`).
+
 ## Thứ tự nên làm
 
 Mỗi bước dựa trên bước trước; làm xanh từng nhóm rồi mới sang nhóm sau.
