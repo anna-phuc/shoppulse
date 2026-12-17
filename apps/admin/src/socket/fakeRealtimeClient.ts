@@ -1,0 +1,97 @@
+import type {
+  AckData,
+  AckEvents,
+  ConnectionStatus,
+  RealtimeClientOptions,
+} from '@shoppulse/realtime-client';
+import type { AckResult, SyncedEvent } from '@shoppulse/shared-types';
+
+import type { CreateRealtimeClient, RealtimeClientLike } from './realtimeClient';
+
+type StatusListener = (status: ConnectionStatus, attempt: number) => void;
+
+/**
+ * `RealtimeClient` giả cho test của Admin: không mở socket, chỉ ghi lại lời gọi; test tự phát
+ * status/lô sự kiện/resync bằng `emit*`. Mỗi lần đăng ký là một phần tử riêng (như client thật),
+ * nên đăng ký trùng một callback sẽ thấy được.
+ */
+export class FakeRealtimeClient implements RealtimeClientLike {
+  readonly options: RealtimeClientOptions;
+  connectCalls = 0;
+  disconnectCalls = 0;
+  private readonly statusListeners = new Set<{ cb: StatusListener }>();
+  private readonly batchListeners = new Set<{ cb: (events: SyncedEvent[]) => void }>();
+  private readonly resyncListeners = new Set<{ cb: () => void }>();
+
+  constructor(options: RealtimeClientOptions) {
+    this.options = options;
+  }
+
+  connect(): void {
+    this.connectCalls += 1;
+  }
+
+  disconnect(): void {
+    this.disconnectCalls += 1;
+  }
+
+  onStatusChange(cb: StatusListener): () => void {
+    const entry = { cb };
+    this.statusListeners.add(entry);
+    return () => this.statusListeners.delete(entry);
+  }
+
+  onBatch(cb: (events: SyncedEvent[]) => void): () => void {
+    const entry = { cb };
+    this.batchListeners.add(entry);
+    return () => this.batchListeners.delete(entry);
+  }
+
+  onResyncRequired(cb: () => void): () => void {
+    const entry = { cb };
+    this.resyncListeners.add(entry);
+    return () => this.resyncListeners.delete(entry);
+  }
+
+  emitWithAck<E extends AckEvents>(): Promise<AckResult<AckData<E>>> {
+    return Promise.resolve({ ok: false, error: { code: 'UNAVAILABLE', message: 'NOT_CONNECTED' } });
+  }
+
+  setBatchWindow(): void {}
+
+  simulateOffline(): boolean {
+    return false;
+  }
+
+  get statusListenerCount(): number {
+    return this.statusListeners.size;
+  }
+
+  emitStatus(status: ConnectionStatus, attempt = 0): void {
+    for (const { cb } of [...this.statusListeners]) cb(status, attempt);
+  }
+
+  emitBatch(events: SyncedEvent[]): void {
+    for (const { cb } of [...this.batchListeners]) cb(events);
+  }
+
+  emitResync(): void {
+    for (const { cb } of [...this.resyncListeners]) cb();
+  }
+}
+
+/** Factory giả: `clients` là mọi client đã tạo (kiểm "không bao giờ có 2 client"). */
+export function createFakeClientFactory(): {
+  createClient: CreateRealtimeClient;
+  clients: FakeRealtimeClient[];
+} {
+  const clients: FakeRealtimeClient[] = [];
+  return {
+    clients,
+    createClient: (options) => {
+      const client = new FakeRealtimeClient(options);
+      clients.push(client);
+      return client;
+    },
+  };
+}

@@ -1,0 +1,44 @@
+import {
+  RealtimeClient,
+  type AckData,
+  type AckEvents,
+  type EmitPayload,
+  type RealtimeClientOptions,
+} from '@shoppulse/realtime-client';
+import type { AckResult } from '@shoppulse/shared-types';
+
+/** Phần của `RealtimeClient` Admin dùng; test thay bằng client giả cùng interface. */
+export type RealtimeClientLike = Pick<
+  RealtimeClient,
+  | 'connect'
+  | 'disconnect'
+  | 'onStatusChange'
+  | 'onBatch'
+  | 'onResyncRequired'
+  | 'emitWithAck'
+  | 'setBatchWindow'
+  | 'simulateOffline'
+>;
+
+export type CreateRealtimeClient = (options: RealtimeClientOptions) => RealtimeClientLike;
+
+/** Factory mặc định. Tách thành module riêng để `src/test/setup.ts` thay bằng client giả. */
+export const createRealtimeClient: CreateRealtimeClient = (options) => new RealtimeClient(options);
+
+/** Sự kiện có ack mà app được gửi (`sync:since` do client tự lo). */
+export type AppAckEvent = Exclude<AckEvents, 'sync:since'>;
+
+export type EmitRequest = {
+  [E in AppAckEvent]: { event: E; payload: EmitPayload<E> };
+}[AppAckEvent];
+
+export type EmitResult = {
+  [E in AppAckEvent]: AckResult<AckData<E>>;
+}[AppAckEvent];
+
+/** Cổng tới client mà middleware giữ, cho thunk `socket/emitWithAck` (qua `extra`). */
+export type RealtimePort = {
+  emitWithAck(request: EmitRequest): Promise<EmitResult>;
+};
+
+export type RealtimeExtra = { realtime: RealtimePort };
