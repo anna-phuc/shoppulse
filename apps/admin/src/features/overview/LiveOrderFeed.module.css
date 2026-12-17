@@ -1,0 +1,78 @@
+.feed {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.item + .item {
+  border-top: 1px solid var(--ant-color-border-secondary, #f0f0f0);
+}
+
+/* Cả dòng là link tới Drawer của đơn; giữ màu chữ của theme thay vì màu link. */
+.link {
+  display: block;
+  padding: 10px 8px;
+  border-radius: var(--ant-border-radius, 8px);
+  color: inherit;
+  transition: background-color 800ms ease-out;
+}
+
+.link:hover {
+  background-color: var(--ant-color-fill-tertiary, rgba(0, 0, 0, 0.04));
+}
+
+.link:focus-visible {
+  outline: 2px solid var(--ant-color-primary, #4f46e5);
+  outline-offset: -2px;
+}
+
+/* Đơn mới: trượt vào đầu danh sách và nổi nền 2 giây (hết hạn thì nền nhạt dần). */
+.item[data-highlighted] .link {
+  background-color: var(--ant-color-warning-bg, #fffbe6);
+}
+
+.item[data-highlighted] {
+  animation: slide-in 250ms ease-out;
+}
+
+@keyframes slide-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+
+.row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+}
+
+.amount {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.customer {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.time {
+  flex: none;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .item[data-highlighted] {
+    animation: none;
+  }
+
+  .link {
+    transition: none;
+  }
+}

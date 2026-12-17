@@ -823,6 +823,66 @@ Bổ sung (T10), không đổi mục 1–5:
   của đơn đó tới khi ack về; người khác đổi lên đúng v+1 trong lúc chờ thì sự kiện của họ bị bỏ,
   nhưng ack của mình chắc chắn là `CONFLICT` kèm bản hiện tại nên không mất dữ liệu.
 
+## D-055 – Admin T13: Overview (recharts, KPI theo tick, feed từ cache `getOrders`, panel sắp hết)
+- **Biểu đồ: recharts 3.11.3** (pin chính xác), không dùng `@ant-design/charts` 2.6.7. So sánh lúc
+  chọn (12/2026): bundlephobia min+gz 177,5 KB so với 546 KB; recharts phụ thuộc RTK 2 /
+  react-redux 9 / immer 11 trùng bản app đang cài (pnpm dùng lại, không thêm bản thứ hai); peer
+  `react-is` tự cài đúng 19.3.1 nên không thêm dependency trực tiếp. recharts vẽ SVG: màu lấy từ
+  `theme.useToken()` nên tự đổi sáng/tối, test chạy được trong jsdom; `@ant-design/charts` vẽ canvas
+  (G2 5) và kéo theo cả G6 của `@ant-design/graphs`. Biểu đồ tải bằng `next/dynamic` (`ssr: false`,
+  Skeleton cao cố định): recharts nằm trong chunk riêng (~378 KB chưa nén), First Load của `/admin`
+  chỉ thêm phần loader (~1 KB chưa nén / ~1,6 KB gzip, đo bằng `route-bundle-stats.json` của
+  `next build` khi bỏ và khi có import động). Tắt animation của cột: điểm giờ hiện tại đổi mỗi tick.
+- **`kpi:tick` không có `deltaPct`** (payload `KpiSnapshot`). Listener ghi đè 4 số và `at` của
+  `getKpiToday`, giữ `deltaPct` của REST; khi `at` của tick sang **giờ VN mới** so với `at` đang
+  cache thì invalidate `{ Kpi, 'TODAY' }` để lấy lại `deltaPct`. Mốc là thời gian server (`at`),
+  không phải đồng hồ client. Hệ quả: `%` so với hôm qua cũ tối đa khoảng 1 giờ. Tick có `at` cũ hơn
+  cache (REST hạ cánh sau tick) bị bỏ. Chưa có cache thì bỏ qua (REST sắp tới đã có số mới).
+- **Series từ tick:** tick là tổng **cả ngày**. Điểm giờ của tick = tổng ngày − tổng các điểm trước
+  đó cùng ngày VN (cửa sổ 24 điểm luôn chứa mọi giờ của hôm nay). Không cộng dồn chênh lệch giữa hai
+  tick nên lỡ tick không làm lệch số, qua 0 giờ tự đúng. Tick ở giờ kế tiếp → bỏ điểm cũ nhất, thêm
+  điểm mới (vẫn 24); cách hơn 1 giờ (tab ngủ, offline lâu) → không bịa giờ thiếu, invalidate
+  `{ Kpi, 'SERIES' }`; tick của giờ trước → bỏ. Giờ VN tính bằng số học (+07:00, không có DST, D-102).
+- **Đơn bị huỷ:** `order:updated` có `status === 'cancelled'` → trừ `total` và 1 đơn khỏi điểm của
+  giờ **tạo đơn** nếu giờ đó còn trong cửa sổ; áp theo thứ tự seq trong lô, chung với tick, chặn ≥ 0.
+  Nhờ vậy tick sau không dồn phần trừ vào giờ hiện tại. `cancelled` là trạng thái cuối và
+  realtime-client bỏ sự kiện trùng theo seq. Rủi ro còn lại: response `/kpi/series` được tính
+  **sau** khi đơn đã huỷ mà lô chứa sự kiện huỷ đó tới **sau** response → trừ hai lần (điểm thấp
+  hơn thật, chặn ở 0; đúng lại khi tải lại series). Đơn tạo sát cuối giờ mà tick kế tiếp đã sang
+  giờ mới thì bị tính vào giờ mới (lệch một cột, tổng ngày vẫn đúng).
+- Mỗi lô: một `upsertQueryEntries` cho mọi entry KPI (như D-053), cộng một `invalidateTags` khi cần
+  tải lại. Listener riêng trong `features/kpi`, `store/index.ts` chỉ thêm dòng đăng ký.
+- **`recentOrders` không phải slice** (khác chữ "slice nhỏ" của T13.md): live feed đọc entry
+  `getOrders({ ...DEFAULT_ORDER_FILTERS, pageSize: 10 })`. Listener orders của T11 đã chèn đơn mới
+  vào đầu entry này, cắt còn `pageSize`, bỏ trùng và gộp `order:updated` theo `version`, nên không
+  cần state hay listener thứ hai cho cùng dữ liệu. Highlight 2 giây dùng lại `newOrders.highlightUntil`
+  (D-053). Rủi ro kế thừa D-053: fetch đầu đang bay mà có đơn mới thì đơn đó hiện ở lần tải sau.
+- **Feed là `<ol>` có ngữ nghĩa** (Typography + CSS module với biến token AntD), không dùng `List`:
+  antd 6.7 đánh dấu `List` deprecated (dev warning, gợi ý `Listy`), còn `Listy` nhắm danh sách
+  ảo hoá dài và không có `ul/li`. Mỗi dòng là `next/link` tới `/admin/orders?order=<id>` (mở Drawer,
+  D-046). Test kiểm `href`: trong jsdom `next/link` không có router của App Router nên rơi về điều
+  hướng tài liệu (jsdom không hỗ trợ).
+- **Thẻ KPI:** `useCountUp` chạy ≤ 400 ms theo rAF (ease-out), bật "giảm chuyển động" thì hiện ngay;
+  số đang chạy `aria-hidden`, số cuối nằm trong text ẩn cho trình đọc màn hình. `%` so với hôm qua
+  luôn có dấu (`+`, `−` U+2212) và mũi tên; màu dùng `green8`/`red7` ở theme sáng và
+  `colorSuccessTextHover`/`colorErrorTextHover` ở theme tối vì `colorSuccess`/`colorError` của theme
+  sáng chỉ đạt 2,3:1 và 3,3:1 trên nền trắng (cần 4,5:1 cho chữ nhỏ). `null` → "Chưa có số liệu hôm
+  qua để so sánh".
+- Lưới: `xs=24 md=12 xl=6` cho KPI (4/2/1 cột); dùng `xl` thay `lg` vì Sider 200 px làm 4 thẻ quá
+  chật ở 992 px. Mỗi khối tự tải, tự hiện Skeleton và lỗi + "Thử lại" của riêng nó.
+- **Panel "Sắp hết hàng" không có endpoint hay listener riêng** (khác `getLowStockProducts` và các
+  dòng invalidate `Product` của T13.md): dùng `useGetProductsQuery({ lowStock: true })` của T14
+  (D-056) với args là hằng số cấp module (cache key ổn định). Listener inventory của T14 đã trừ
+  `stock` theo `order:created` ngay trong entry này và chỉ invalidate `{ Product, 'LOW_STOCK' }` khi
+  tập sắp hết có thể đổi (`inventory:low` của sản phẩm chưa có, `product:updated`, sửa ngưỡng), nên
+  Overview không bao giờ tải danh sách đầy đủ và không invalidate `LIST` của màn Inventory. Panel lọc
+  lại bằng `isLowStock` để sản phẩm vừa nạp kho biến mất ngay, không chờ tải lại; thứ tự là của
+  server. Mỗi dòng: tên, `stock/ngưỡng` (tabular-nums), `Progress` đỏ theo `stock / ngưỡng` (không
+  dùng thang 3 × ngưỡng của `StockProgress`: mọi dòng ở đây đều dưới ngưỡng nên thang đó dồn hết vào
+  một phần ba đầu thanh); `aria-label` "Tồn kho X, ngưỡng Y" như Inventory. "Xem tất cả" →
+  `/admin/inventory?view=low` (tab "Sắp hết"). Bố cục từ `xl`: biểu đồ và panel xếp dọc ở cột trái
+  (16/24), feed ở cột phải.
+
 ## D-056 – Admin T14: Inventory, tồn kho chỉ đổi theo luồng socket
 - **Một nguồn dữ liệu sản phẩm:** `getProducts(args)` trong `features/inventory/productsApi.ts`.
   `{}` (màn Inventory) provide `{ Product, 'LIST' }`; `{ lowStock: true }` (panel Overview của T13)

@@ -10,6 +10,7 @@ import { authReducer } from '@/features/auth/authSlice';
 import { createSessionRefresher, type ThunkExtra } from '@/features/auth/sessionRefresher';
 import { connectionReducer } from '@/features/connection/connectionSlice';
 import { registerInventoryListeners } from '@/features/inventory/inventoryListeners';
+import { registerKpiListeners } from '@/features/kpi/kpiListeners';
 import { newOrdersReducer } from '@/features/orders/newOrdersSlice';
 import { initialUiState, uiReducer, type UiState } from '@/features/ui/uiSlice';
 import { api } from '@/services/api';
@@ -60,6 +61,7 @@ export function makeStore(options: MakeStoreOptions = {}) {
   const startListening = listener.startListening.withTypes<RootState, typeof store.dispatch>();
   registerListeners(startListening);
   registerRealtimeListeners(startListening);
+  registerKpiListeners(startListening);
   registerInventoryListeners(startListening);
   return store;
 }

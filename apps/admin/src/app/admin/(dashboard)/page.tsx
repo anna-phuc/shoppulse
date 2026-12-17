@@ -1,5 +1,5 @@
-import { PageTitle } from '@/shared/PageTitle';
+import { OverviewPage } from '@/features/overview/OverviewPage';
 
-export default function OverviewPage() {
-  return <PageTitle>Tổng quan</PageTitle>;
+export default function OverviewRoute() {
+  return <OverviewPage />;
 }

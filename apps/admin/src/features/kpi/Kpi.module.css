@@ -1,0 +1,33 @@
+/* Số dùng chữ số cùng bề rộng: hiệu ứng đếm không làm thẻ rung. */
+.value {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Chỉ cho trình đọc màn hình (số cuối cùng, không đọc từng bước của hiệu ứng đếm). */
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.delta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 6px;
+  margin-top: 8px;
+  font-size: 13px;
+}
+
+.deltaValue {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
