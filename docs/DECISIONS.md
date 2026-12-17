@@ -1057,3 +1057,26 @@ Bổ sung (T10), không đổi mục 1–5:
   (`sp_admin_theme`, `sp_refresh_admin` cùng tên ở mọi instance). Hai agent/instance thử thật cùng
   lúc sẽ ghi đè cookie của nhau, gây đăng xuất hoặc đổi theme không rõ lý do; khi thử thật chỉ chạy
   một instance tại một thời điểm.
+
+## D-112 – Admin hydrate bằng state ban đầu của store
+- Bối cảnh: `/admin/login` lúc có lúc không báo "Hydration failed…": HTML SSR là màn chờ
+  (`auth.status = 'unknown'`), còn lần hydrate ở client lại render form đăng nhập (`anonymous`).
+- Nguyên nhân: `LoginScreen` (và `AuthGate`) nằm trong `<Suspense>` nên hydrate **sau** phần gốc.
+  Trong khoảng đó effect của `SessionBootstrap` gọi `restoreSession()`; local `/auth/refresh` trả 401
+  chỉ sau vài ms, nên `auth` đã đổi trước khi boundary hydrate. react-redux dùng `serverState` của
+  `<Provider>` làm server snapshot khi hydrate; không có thì dùng `store.getState`, tức state **hiện
+  tại** của client, nên kết quả lệch với HTML SSR.
+- Cách sửa: `StoreProvider` tạo store và lấy `serverState = store.getState()` **cùng lúc** trong khởi
+  tạo lười của `useState`, rồi render `<Provider store={store} serverState={serverState}>`. Lấy
+  `serverState` trong thân render thì sai: cha render lại trước khi boundary hydrate sẽ đưa state mới
+  vào. Hydrate xong, `useSyncExternalStore` thấy snapshot khác và render lại theo state thật. Không
+  dùng `suppressHydrationWarning`; không đổi `makeStore`, `SessionBootstrap`, `AuthGate`.
+- Test tất định (`StoreProvider.test.tsx`): `prerender` ở server, `hydrateRoot` ở client với `lazy`
+  bị giữ bằng promise; dispatch `sessionEnded` và render lại cha của `StoreProvider` trước khi
+  boundary hydrate; không có `onRecoverableError`, DOM cuối là `anonymous`.
+- Điều kiện để cách này đúng:
+  - State ban đầu của `makeStore` phải giống nhau giữa server và client khi cùng tham số (hiện chỉ
+    có `ui.theme` đọc từ cookie, D-042).
+  - Không component nào render khác đi lúc hydrate dựa trên giá trị chỉ có ở trình duyệt nằm trong
+    state ban đầu. Ví dụ `api.config.online` của RTK Query khởi tạo bằng `navigator.onLine` (server
+    luôn `true`): nếu sau này có component render theo giá trị đó thì phải đọc sau khi mount.
