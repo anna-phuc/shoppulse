@@ -92,18 +92,14 @@ describe('khôi phục phiên khi máy chủ đang ngủ (D-119)', () => {
     const log = createAuthLog();
     renderMain(log);
 
-    console.log('A');
     await flushUntil(reached(log, 'unknown:waking'));
-    console.log('B', log.entries);
     expect(screen.getByRole('status').textContent).toContain(WAKING);
     expect(screen.queryByRole('button', { name: 'Thử lại' })).toBeNull();
     await timers.untilRetry(1);
     expect(timers.scheduled).toEqual([3_000]);
     expect(requests.count).toBe(1);
 
-    console.log('C', timers.scheduled);
     await advance(RESTORE_RETRY_DELAYS_MS[0] ?? 0);
-    console.log('D', requests.count, log.entries);
     await flushUntil(reached(log, 'authenticated:pending'));
     expect(requests.count).toBe(2);
     expect(screen.getByRole('heading', { name: 'Đơn hàng của tôi' })).toBeTruthy();
