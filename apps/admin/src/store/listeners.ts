@@ -1,7 +1,7 @@
-import { isAnyOf, type TypedStartListening } from '@reduxjs/toolkit';
+import type { TypedStartListening } from '@reduxjs/toolkit';
 
 import { sessionEnded } from '@/features/auth/authSlice';
-import { writeUiPrefs } from '@/features/ui/uiPersistence';
+import { writeSoundPref, writeUiPrefs } from '@/features/ui/uiPersistence';
 import {
   siderCollapsedChanged,
   soundEnabledChanged,
@@ -30,12 +30,18 @@ export function registerListeners(startListening: TypedStartListening<State>) {
     },
   });
 
-  // Ghi đủ mọi tuỳ chọn từ state (sau reducer), để đổi một tuỳ chọn không xoá tuỳ chọn kia.
   startListening({
-    matcher: isAnyOf(siderCollapsedChanged, soundEnabledChanged),
-    effect: (_action, { getState }) => {
-      const { siderCollapsed, soundEnabled } = getState().ui;
-      writeUiPrefs(window.localStorage, { siderCollapsed, soundEnabled });
+    actionCreator: siderCollapsedChanged,
+    effect: (action) => {
+      writeUiPrefs(window.localStorage, { siderCollapsed: action.payload });
+    },
+  });
+
+  // Key riêng: đổi âm báo không đụng bản lưu của Sider (D-058).
+  startListening({
+    actionCreator: soundEnabledChanged,
+    effect: (action) => {
+      writeSoundPref(window.localStorage, action.payload);
     },
   });
 }

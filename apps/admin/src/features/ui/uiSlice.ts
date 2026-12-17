@@ -2,8 +2,6 @@ import { createSlice, type PayloadAction } from '@reduxjs/toolkit';
 
 import type { ThemeMode } from '@/theme/tokens';
 
-import type { StoredUiPrefs } from './uiPersistence';
-
 export type UiState = {
   theme: ThemeMode;
   siderCollapsed: boolean;
@@ -31,7 +29,10 @@ const uiSlice = createSlice({
       state.soundEnabled = action.payload;
     },
     /** Khôi phục tuỳ chọn lưu trong localStorage sau khi mount (theme đến từ cookie, D-042). */
-    uiPrefsRestored(state, action: PayloadAction<Partial<StoredUiPrefs>>) {
+    uiPrefsRestored(
+      state,
+      action: PayloadAction<{ siderCollapsed?: boolean; soundEnabled?: boolean }>,
+    ) {
       const { siderCollapsed, soundEnabled } = action.payload;
       if (siderCollapsed !== undefined) state.siderCollapsed = siderCollapsed;
       if (soundEnabled !== undefined) state.soundEnabled = soundEnabled;
