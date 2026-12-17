@@ -4,6 +4,8 @@
  */
 
 div.panel {
+  /* border-box: padding của container nằm trong bề rộng, panel không quá 100vw − 24px. */
+  box-sizing: border-box;
   width: min(360px, calc(100vw - 24px));
 }
 

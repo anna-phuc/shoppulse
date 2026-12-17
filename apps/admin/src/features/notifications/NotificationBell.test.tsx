@@ -155,6 +155,7 @@ describe('NotificationBell.module.css', () => {
 
   it('panel rộng theo màn hình (≤ 100vw − 24px), danh sách cuộn được', () => {
     expect(block('div.panel')).toMatch(/width:\s*min\(360px,\s*calc\(100vw - 24px\)\)/);
+    expect(block('div.panel')).toMatch(/box-sizing:\s*border-box/);
     expect(block('ul.list')).toMatch(/max-height:\s*min\(60vh,\s*480px\)/);
     expect(block('ul.list')).toMatch(/overflow-y:\s*auto/);
   });

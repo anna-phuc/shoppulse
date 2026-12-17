@@ -121,7 +121,9 @@ export function NotificationBell() {
   return (
     <Popover
       trigger="click"
-      placement="bottomRight"
+      // `bottom` (không phải `bottomRight`): AntD chỉ cho dịch ngang (shiftX) với top/bottom. Dưới md
+      // chuông không sát mép phải (còn nút tài khoản), `bottomRight` làm panel tràn mép trái ở 375 px.
+      placement="bottom"
       open={open}
       onOpenChange={setOpen}
       classNames={{ container: styles.panel }}
