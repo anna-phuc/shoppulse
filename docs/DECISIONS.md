@@ -585,6 +585,7 @@ Muốn đổi một quyết định đã có thì thêm mục mới ghi "thay th
 - Mọi lần vá bỏ qua bản có `version` nhỏ hơn bản trong cache, để phản hồi đến muộn không ghi đè
   dữ liệu mới hơn (cùng quy tắc với listener realtime ở T11, D-106).
 - Chờ server trả về rồi mới cập nhật; optimistic update để T12.
+- Phần invalidate LIST được thay bởi D-054 (T12).
 
 ## D-049 – Đăng nhập theo audience, cookie refresh tách theo app (T23)
 - Bối cảnh: D-043. Hai app gọi cùng domain API và cùng cookie `sp_refresh`, nên mỗi trình duyệt
@@ -775,6 +776,52 @@ Bổ sung (T10), không đổi mục 1–5:
   thêm khi cần.
 - Rủi ro đã biết: fetch danh sách bắt đầu **trước** khi đơn được tạo mà hạ cánh **sau** lần chèn
   sẽ ghi đè, đơn đó chỉ hiện ở lần tải sau (ví dụ ngay sau khi bấm "Xem").
+
+## D-054 – Admin T12: đổi trạng thái optimistic, hoàn tác theo id
+- **Đường truyền:** `updateOrderStatus` gửi `order:updateStatus` qua socket (thunk `emitAck`,
+  `RealtimePort.emitWithAck` generic theo sự kiện nên ack có kiểu `AckResult<Order>`). Client trả
+  `UNAVAILABLE`/`NOT_CONNECTED` (tin **chưa** gửi, D-050) → rơi về `PATCH /orders/:id/status` của
+  T08. Dựa vào câu trả lời của chính client chứ không đọc `connection.status` của slice, vì slice
+  có thể trễ một nhịp so với socket. `UNAVAILABLE`/`ACK_TIMEOUT` **không** gửi lại: server có thể
+  đã xử lý. Bulk vẫn là `POST /orders/bulk-status` (một request, server chạy tuần tự, có kết quả
+  từng đơn; socket không có sự kiện bulk), optimistic từng đơn.
+- **Vá ngay:** `onQueryStarted` vá chi tiết `getOrder` và mọi trang `getOrders` đang cache có đơn
+  **đúng version người dùng đã thấy**: trạng thái mới, `version + 1` tạm, cờ `saving: true`
+  (spinner `aria-label="Đang cập nhật"` cạnh Tag, mọi nút đổi trạng thái của đơn disable). Task gọi
+  cờ này là `pending`; đổi tên thành `saving` để không nhầm với trạng thái đơn `'pending'`. Kiểu
+  cache là `OrderRow`/`OrderDetailView` (`& { saving?: true }`), khai báo ở `features/orders`.
+- **Ack và `order:updated` chỉ áp một lần:** server luôn tăng version đúng 1 (D-023), nên version
+  tạm bằng version thật. Listener T11 chỉ nhận `version >` bản cache: sự kiện của chính lần đổi tới
+  trước ack bị bỏ (cache không đổi, Tag không render lại); ack sau đó gộp đơn thật
+  (`mergeOrderFields`, guard `>=`, giữ `customerName`/`customer`) và bỏ `saving`; sự kiện tới sau
+  ack cũng bị bỏ. Ack có version cũ hơn cache (đã có bản mới hơn qua realtime) → không gộp, vẫn bỏ
+  `saving`.
+- **Hoàn tác theo id, có guard version, không dùng `patchResult.undo()`** (lệch chữ của T12.md):
+  `inversePatches` của RTK trỏ theo **chỉ số mảng** (`['items', 3, 'status']`); listener chèn
+  `order:created` vào đầu trang trong lúc chờ thì `undo()` hoàn tác nhầm dòng, và `undo()` ghi đè
+  cả bản mới hơn tới qua realtime. `undo({ ifUnchanged: true })` (RTK 2.16) lại bỏ qua **cả entry**
+  khi entry có bất kỳ thay đổi nào (một đơn khác cùng trang vừa đổi) và để lại trạng thái sai. Cách
+  làm: trong các entry đã vá (handle giữ `patchResults` chỉ để biết entry nào), tìm đơn theo id;
+  còn `saving` và `version === v + 1` → trả trạng thái và version cũ; ngược lại (bản mới hơn,
+  refetch) → giữ nguyên, chỉ bỏ `saving`.
+- **Lỗi:** mọi lỗi hoàn tác trước.
+  - `CONFLICT` (một quy tắc cho đơn lẻ, bulk, socket, REST): có `details.current` hợp lệ
+    (`orderSchema`) → ghi ngay, cùng tick đồng bộ, sau hoàn tác; thiếu/sai → `reloadOrder(id)`.
+    Cảnh báo "Đơn SPxxxx vừa được cập nhật bởi người khác. Đã tải trạng thái mới nhất."
+  - `INVALID_TRANSITION` và lỗi khác → `message.error` (thông điệp của server nếu có).
+  - Hết giờ ack → `reloadOrder(id)` và "Không có phản hồi, vui lòng thử lại". Lý do tải lại: nếu
+    server đã đổi và `order:updated` cùng version đã tới trước (bị bỏ vì trùng version tạm), hoàn
+    tác sẽ để lại trạng thái cũ; sự kiện tới **sau** hoàn tác thì listener tự sửa (v+1 > v).
+    `reloadOrder` lỗi thì nuốt lỗi (không có thông báo thứ hai).
+  - Lỗi của ack đổi thành lỗi RTK Query `{ status: 'CUSTOM_ERROR', error: code, data: { error } }`,
+    cùng body với REST, nên UI phân nhánh theo `code` mà không cần biết lỗi đến từ đâu.
+- **Không invalidate `Order/LIST` sau khi đổi thành công** (thay phần đó của D-048), cả đơn lẻ lẫn
+  bulk: dòng giữ nguyên chỗ (làm mờ nếu không còn khớp bộ lọc), giống khi đổi qua realtime (D-053);
+  không refetch cả bảng mỗi lần bấm; và refetch do đơn A xong không ghi đè bản optimistic của đơn
+  B đang chờ (B sẽ nhảy về trạng thái cũ rồi đổi lại).
+- Rủi ro còn lại: refetch (resync, đổi trang) hạ cánh trong lúc chờ thay data và mất bản optimistic
+  của đơn đó tới khi ack về; người khác đổi lên đúng v+1 trong lúc chờ thì sự kiện của họ bị bỏ,
+  nhưng ack của mình chắc chắn là `CONFLICT` kèm bản hiện tại nên không mất dữ liệu.
 
 ## D-056 – Admin T14: Inventory, tồn kho chỉ đổi theo luồng socket
 - **Một nguồn dữ liệu sản phẩm:** `getProducts(args)` trong `features/inventory/productsApi.ts`.

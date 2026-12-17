@@ -1,4 +1,16 @@
-import type { Order, OrderListItem } from '@shoppulse/shared-types';
+import type { Order, OrderDetail, OrderListItem } from '@shoppulse/shared-types';
+
+/**
+ * Cờ chỉ có ở cache của Admin: đơn đang chờ server xác nhận một lần đổi trạng thái optimistic
+ * (T12, D-054). Task gọi là `pending`; đổi tên để không nhầm với trạng thái đơn `'pending'`.
+ */
+export type SavingFlag = { saving?: true };
+
+/** Dòng trong cache `getOrders`. */
+export type OrderRow = OrderListItem & SavingFlag;
+
+/** Cache `getOrder` (Drawer). */
+export type OrderDetailView = OrderDetail & SavingFlag;
 
 /**
  * Payload `order:created` → dòng của bảng Orders. Chỗ **duy nhất** tạo dòng từ sự kiện đơn mới.
