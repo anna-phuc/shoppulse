@@ -72,9 +72,9 @@ async function connectedWithFirstEvent(
 
 /** `refreshToken` ghi lại mỗi lần được gọi để chờ theo sự kiện; trả `result()` lúc được gọi. */
 function trackRefresh(test: TestClient, result: () => Promise<boolean | 'unavailable'>) {
-  const calls = createProbe<true>('refreshToken');
+  const calls = createProbe<undefined>('refreshToken');
   test.refreshToken.mockImplementation(() => {
-    calls.handler(true);
+    calls.handler(undefined);
     return result();
   });
   return calls;

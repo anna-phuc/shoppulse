@@ -203,10 +203,10 @@ describe('2. sync:since', () => {
   it('8. sync trả resync: true → gọi các callback onResyncRequired', async () => {
     const server = await startServer({ tokens: ['token-1'] });
     const { client } = createTestClient(server, { overrides: { batchWindowMs: 0 } });
-    const first = createProbe<true>('onResyncRequired A');
-    const second = createProbe<true>('onResyncRequired B');
-    client.onResyncRequired(() => first.handler(true));
-    client.onResyncRequired(() => second.handler(true));
+    const first = createProbe<undefined>('onResyncRequired A');
+    const second = createProbe<undefined>('onResyncRequired B');
+    client.onResyncRequired(() => first.handler(undefined));
+    client.onResyncRequired(() => second.handler(undefined));
     client.connect();
     await waitForStatus(client, 'connected');
     server.emitToAll('order:updated', order(B + 1));
@@ -432,8 +432,8 @@ describe('2. tin realtime trong lúc sync:since chờ ack', () => {
       ioFactory: spy.factory,
     });
     const raw = rawEvents(spy.sockets);
-    const resync = createProbe<true>('onResyncRequired');
-    client.onResyncRequired(() => resync.handler(true));
+    const resync = createProbe<undefined>('onResyncRequired');
+    client.onResyncRequired(() => resync.handler(undefined));
     // Kết nối lại qua refresh: không cần hẹn giờ backoff của Socket.IO (đang bị fake).
     refreshToken.mockImplementation(() => {
       setToken('token-2');
@@ -496,9 +496,9 @@ describe('mọi đường dừng: lastSeq về 0, bỏ tin còn sót, lần kế
       initialToken: 'token-A',
       ioFactory: spy.factory,
     });
-    const authFailed = createProbe<true>('onAuthFailed');
+    const authFailed = createProbe<undefined>('onAuthFailed');
     onAuthFailed.mockImplementation(() => {
-      authFailed.handler(true);
+      authFailed.handler(undefined);
     });
     const probe = createProbe<ServerEnvelope<Order>>('order:updated');
     client.on('order:updated', probe.handler);
