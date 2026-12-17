@@ -261,7 +261,7 @@ describe('chính sách refresh (D-051)', () => {
     expect(onAuthFailed).not.toHaveBeenCalled();
   });
 
-  it('R3. hai yêu cầu refresh chồng nhau (X7) → refreshToken chỉ chạy 1 lần', async () => {
+  it('R3. hai yêu cầu refresh chồng nhau (X7) → refreshToken chỉ chạy 1 lần; kết quả của nó đưa client tới connected', async () => {
     const server = await startServer({ tokens: ['token-1', 'token-2'] });
     const { client, refreshToken, onAuthFailed, setToken } = createTestClient(server);
     const refreshCalled = deferred<undefined>();
@@ -278,7 +278,7 @@ describe('chính sách refresh (D-051)', () => {
     server.kickAll();
     await refreshCalled.promise;
     // Yêu cầu 2: người dùng ngắt rồi kết nối lại khi refresh chưa xong; handshake bằng token
-    // cũ bị từ chối → client lại cần refresh.
+    // cũ bị từ chối → client lại cần refresh và phải dùng lại promise đang chờ (D-051 mục 1).
     client.disconnect();
     client.connect();
     expect(await server.waitForHandshake(2)).toEqual({ token: 'token-1', accepted: false });
@@ -286,13 +286,17 @@ describe('chính sách refresh (D-051)', () => {
     setToken('token-2');
     refreshResult.resolve(true);
 
+    // Promise dùng chung resolve `true`: kết quả không bị bỏ dù đã có connect() mới sau
+    // disconnect(); client kết nối bằng token mới.
     expect(await server.waitForHandshake(3)).toEqual({ token: 'token-2', accepted: true });
     await waitForStatus(client, 'connected');
+    expect(client.status).toBe('connected');
+    expect(server.handshakes).toHaveLength(3);
     expect(refreshToken).toHaveBeenCalledTimes(1);
     expect(onAuthFailed).not.toHaveBeenCalled();
   });
 
-  it('R4. X10: refresh xong → server tắt → token bị thu hồi → server bật, UNAUTHORIZED → refresh lại, không onAuthFailed', async () => {
+  it('R4. X10: refresh xong → mạng rớt (connect_error không phải UNAUTHORIZED) → token bị thu hồi → UNAUTHORIZED → refresh lại, không onAuthFailed', async () => {
     const server = await startServer({ tokens: ['token-1', 'token-2', 'token-3'] });
     const { client, refreshToken, onAuthFailed, setToken } = createTestClient(server, {
       overrides: { stableConnectionMs: NEVER_STABLE_MS },
@@ -307,9 +311,11 @@ describe('chính sách refresh (D-051)', () => {
     await waitForStatus(client, 'connected');
     expect(refreshToken).toHaveBeenCalledTimes(1);
 
-    // Lỗi mạng (không phải lỗi auth) chen giữa.
+    // Lỗi mạng chen giữa. Kết nối chưa ổn định (NEVER_STABLE_MS), nên bộ đếm lỗi auth chỉ về 0
+    // nhờ `connect_error` không phải UNAUTHORIZED (D-051 mục 3, ý 2). `attempt` lên 2 nghĩa là lần
+    // thử 1 đã thất bại, tức client đã nhận ít nhất một `connect_error` như vậy.
     await server.stop();
-    await waitForStatus(client, 'reconnecting');
+    await waitForStatus(client, 'reconnecting', (attempt) => attempt >= 2);
     server.revoke('token-2');
     await server.restart();
 
