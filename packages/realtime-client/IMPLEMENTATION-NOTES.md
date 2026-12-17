@@ -47,11 +47,74 @@ không được làm hỏng các trường hợp D-051 mục 3 đặt bộ đế
   Mất kết nối thì huỷ hẹn giờ này (mục 4).
 - R4 (X10): có `connect_error` không phải `UNAUTHORIZED` chen giữa (lỗi mạng). Test đặt
   `stableConnectionMs` rất lớn, nên R4 chỉ xanh nhờ ý này, không nhờ kết nối ổn định.
-- R3, R13: `connect()` khi đang `idle`/`offline`.
+- R3a, R3b, R13: `connect()` khi đang `idle`/`offline`.
 
-R3 còn yêu cầu: khi promise refresh dùng chung resolve `true`, client kết nối bằng token mới và
-sang `connected`, dù trước đó đã có `disconnect()` rồi `connect()`. Kết quả refresh không bị bỏ
-vì "thế hệ" đã đổi (khác 10d, nơi `disconnect()` không có `connect()` theo sau).
+R3 (từ vòng 2b tách thành R3a/R3b) còn yêu cầu: khi promise refresh dùng chung resolve `true`,
+client kết nối bằng token mới và sang `connected`, dù trước đó đã có `disconnect()` rồi
+`connect()`. Kết quả refresh không bị bỏ vì "thế hệ" đã đổi (khác 10d, nơi `disconnect()` không
+có `connect()` theo sau).
+
+## Vòng 2b
+
+### R3 tách thành R3a và R3b
+
+Cả hai dựng cùng một tình huống (hàm `startOverlappingRefresh` trong `auth.test.ts`): kết nối
+bằng token-1, server ngắt vì token hết hạn, refresh bắt đầu và đang chờ, người dùng
+`disconnect()` rồi `connect()`. Handshake mới đọc token-1 nên bị từ chối. Mỗi test ép một thứ tự
+giữa lời từ chối đó (phía client) và lúc refresh resolve:
+
+| Test | Thứ tự                                                  | Cách ép                                                                                                                                                       |
+| ---- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R3a  | Client xử lý `connect_error` TRƯỚC, refresh resolve SAU | Chờ `connect_error` trên chính socket của client (`createIoSpy().sockets`, `nextConnectError`) rồi mới resolve refresh.                                       |
+| R3b  | Refresh resolve TRƯỚC, client nhận `connect_error` SAU  | `server.holdHandshakes()` giữ câu trả lời của handshake; resolve refresh, `drainMicrotasks()` để mọi `.then` trong client chạy xong, rồi mới thả lời từ chối. |
+
+Cả hai kiểm cùng một kết quả (`expectConnectedWithNewTokenAndCounterUntouched`): `refreshToken`
+đúng 1 lần, handshake thứ 3 mang token-2 và được nhận, `connected`, không handshake thừa. Rồi
+kiểm bộ đếm lỗi auth: kết nối không bao giờ "ổn định" (`NEVER_STABLE_MS`), server thu hồi token-2
+và ngắt; nếu lời từ chối cũ không cộng bộ đếm thì lần này vẫn được refresh (token-3, `connected`,
+`refreshToken` lần 2), không `onAuthFailed`.
+
+Helper test mới: `createIoSpy().sockets`, `server.holdHandshakes()`, `nextConnectError(socket)`,
+`drainMicrotasks()`.
+
+### D-051 mục 5: lời từ chối của handshake dùng token cũ
+
+> Lời từ chối của một handshake đã đọc token TRƯỚC lần refresh thành công gần nhất là lỗi của
+> token cũ: không refresh thêm, không cộng bộ đếm, chỉ kết nối lại bằng token hiện tại.
+
+Code hiện tại làm điều này bằng hai số: `refreshEpoch` tăng mỗi lần refresh trả `true`;
+`handshakeEpoch` ghi giá trị `refreshEpoch` lúc hàm `auth` chạy (tức lúc handshake đọc token).
+`connect_error` `UNAUTHORIZED` với `handshakeEpoch < refreshEpoch` → chỉ `socket.connect()`, không
+gọi `requestRefresh()`. R3b đi qua đúng nhánh này.
+
+### Trạng thái test vòng 2b
+
+| Test | Trạng thái | Lý do                                                                                                                                                                                                                                                                                                                                                    |
+| ---- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R3b  | Xanh       | Nhánh mục 5 ở trên.                                                                                                                                                                                                                                                                                                                                      |
+| R3a  | **Đỏ**     | Lời từ chối tới khi refresh còn đang chờ: chưa có lần refresh thành công nào (`handshakeEpoch === refreshEpoch`), nên mục 5 như đang viết không áp dụng. `requestRefresh()` dùng chung promise (đúng) nhưng cộng bộ đếm 0 → 1. Kết nối bằng token-2 xong, lần lỗi auth kế tiếp chạm 2 → `onAuthFailed`, `offline`; test hết giờ khi chờ handshake thứ 4. |
+
+R3a đỏ vì yêu cầu vượt quá chữ của mục 5: handshake ở R3a đọc token cũ trong lúc refresh **đang
+chờ**, không phải trước một refresh đã xong. Cần người dùng chốt cách xử lý trường hợp này (và
+nếu cần thì sửa mục 5) trước khi phiên viết code sửa `src/`. Phiên viết code không tự quyết.
+
+### Hàng đợi `onStatusChange`
+
+`setStatus()` cập nhật `status`/`attempt` ngay, rồi đưa lần đổi vào hàng đợi
+`pendingStatusChanges`. Nếu đang trong một vòng báo (listener đổi status ngay lúc được gọi, ví dụ
+gọi `connect()` khi thấy `idle`, R7), lần đổi mới chỉ vào hàng đợi; vòng báo bên ngoài báo tiếp
+sau khi mọi listener đã nhận lần đổi trước. Hệ quả:
+
+- Mọi listener nhận các lần đổi đúng thứ tự xảy ra; không listener nào nhận `idle` sau
+  `connecting`.
+- Tham số `(status, attempt)` là lần đổi đang được báo; getter `status` luôn là trạng thái mới
+  nhất. Listener đứng sau listener đã gọi `connect()` sẽ nhận `idle` trong khi `client.status`
+  đã là `connecting`.
+- Listener ném lỗi: lỗi chuyển cho `onListenerError`, listener khác vẫn được gọi, lời gọi đang
+  chạy (ví dụ `disconnect()`) không bị ngắt giữa chừng (R6). Nếu chính `onListenerError` ném lỗi,
+  lỗi đó lan ra ngoài và hàng đợi bị xoá trong `finally`, để lần báo sau không báo lại status cũ.
+- Duyệt trên bản sao của tập listener: listener tự huỷ đăng ký trong lúc được gọi không làm hỏng
+  vòng lặp.
 
 Server test có thêm: `typings`/`waitForTypings` (`chat:typing`), `setHandshakeError(msg)` (từ
 chối mọi handshake bằng lỗi không phải auth), `setKickOnConnect(true)` (ngắt ngay sau mỗi kết
