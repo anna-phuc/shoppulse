@@ -4,7 +4,7 @@ import { MenuOutlined } from '@ant-design/icons';
 import { Button, Flex, Layout, Menu, theme } from 'antd';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { ConnectionBadge } from '@/features/connection/ConnectionBadge';
 import { NotificationBell } from '@/features/notifications/NotificationBell';
@@ -25,6 +25,7 @@ export const WIDE_VIEWPORT_QUERY = '(min-width: 768px)';
  * - Từ `md`: Sider trong luồng, thu gọn được, trạng thái thu gọn lưu ở `ui.siderCollapsed` (T07).
  * - Dưới `md`: CSS biến Sider thành lớp phủ, mặc định đóng. Mở/đóng là state cục bộ
  *   `mobileOpen`, không đụng `ui.siderCollapsed`, nên không ghi đè tuỳ chọn đã lưu.
+ *   Khi lớp phủ mở: Escape đóng và trả focus về nút mở menu, `body` khoá cuộn (không bẫy focus đầy đủ).
  */
 export function AdminShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
@@ -33,6 +34,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
   const { token } = theme.useToken();
   const active = activeNavHref(pathname);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
   // Chỉ nút ở Header (ẩn từ `md`) bật được `mobileOpen`, nên Sider mở ở mobile luôn hiện đủ chữ.
   const collapsed = mobileOpen ? false : storedCollapsed;
 
@@ -47,6 +49,26 @@ export function AdminShell({ children }: { children: ReactNode }) {
     wide.addEventListener('change', onChange);
     return () => {
       wide.removeEventListener('change', onChange);
+    };
+  }, [mobileOpen]);
+
+  // Lớp phủ đang mở (chỉ dưới `md`): Escape đóng và trả focus về nút mở menu; khoá cuộn trang phía
+  // sau. Từ `md` không làm gì (không có lớp phủ). Dọn effect (đóng bằng mọi cách, rộng ra, unmount)
+  // trả `overflow` của `body` về giá trị trước khi khoá.
+  useEffect(() => {
+    if (!mobileOpen || window.matchMedia(WIDE_VIEWPORT_QUERY).matches) return;
+    const { body } = document;
+    const previousOverflow = body.style.overflow;
+    body.style.overflow = 'hidden';
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      setMobileOpen(false);
+      menuButtonRef.current?.focus();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      body.style.overflow = previousOverflow;
     };
   }, [mobileOpen]);
 
@@ -102,6 +124,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
         >
           <Flex align="center" justify="flex-end" gap={8} style={{ height: '100%' }}>
             <Button
+              ref={menuButtonRef}
               type="text"
               className={styles.menuButton}
               icon={<MenuOutlined />}

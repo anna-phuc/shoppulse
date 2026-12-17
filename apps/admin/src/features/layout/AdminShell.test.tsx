@@ -244,6 +244,54 @@ describe('AdminShell dưới md (375 px)', () => {
     expect(window.localStorage.getItem(UI_PREFS_KEY)).toBeNull();
   });
 
+  it('Escape đóng lớp phủ và trả focus về nút mở menu; body khoá cuộn khi mở, bỏ khoá khi đóng', async () => {
+    const { container } = renderWithStore(<AdminShell>x</AdminShell>, { auth: authenticated() });
+    const user = userEvent.setup();
+    expect(document.body.style.overflow).toBe('');
+
+    await user.click(menuButton());
+    expect(isMobileOpen(container)).toBe(true);
+    expect(document.body.style.overflow).toBe('hidden');
+
+    // Focus đang ở trong Sider (không phải nút mở), nên trả focus là việc của Escape.
+    const link = within(screen.getByRole('menu')).getByRole('link', { name: 'Đơn hàng' });
+    link.focus();
+    expect(document.activeElement).toBe(link);
+
+    await user.keyboard('{Escape}');
+
+    expect(isMobileOpen(container)).toBe(false);
+    expect(menuButton().getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByTestId('sider-backdrop')).toBeNull();
+    expect(document.activeElement).toBe(menuButton());
+    expect(document.body.style.overflow).toBe('');
+  });
+
+  it('đóng bằng nền, chọn mục menu hay rộng ra ≥ md đều bỏ khoá cuộn, trả lại overflow cũ của body', async () => {
+    document.body.style.overflow = 'scroll';
+    try {
+      renderWithStore(<AdminShell>x</AdminShell>, { auth: authenticated() });
+      const user = userEvent.setup();
+
+      await user.click(menuButton());
+      expect(document.body.style.overflow).toBe('hidden');
+      await user.click(screen.getByTestId('sider-backdrop'));
+      expect(document.body.style.overflow).toBe('scroll');
+
+      await user.click(menuButton());
+      expect(document.body.style.overflow).toBe('hidden');
+      await user.click(within(screen.getByRole('menu')).getByText('Tổng quan'));
+      expect(document.body.style.overflow).toBe('scroll');
+
+      await user.click(menuButton());
+      expect(document.body.style.overflow).toBe('hidden');
+      resizeTo(1024);
+      expect(document.body.style.overflow).toBe('scroll');
+    } finally {
+      document.body.style.overflow = '';
+    }
+  });
+
   it('đang mở lớp phủ mà màn hình rộng ra ≥ md: đóng, Sider về đúng tuỳ chọn đã lưu', async () => {
     const { container } = renderWithStore(<AdminShell>x</AdminShell>, {
       auth: authenticated(),
@@ -283,6 +331,22 @@ describe('AdminShell từ md (1440 px): hành vi thu gọn như T07', () => {
     expect(siderOf(container).style.width).toBe('200px');
     expect(window.localStorage.getItem(UI_PREFS_KEY)).toBe('{"siderCollapsed":false}');
     expect(isMobileOpen(container)).toBe(false);
+  });
+
+  it('Escape và khoá cuộn của lớp phủ mobile không có tác dụng', async () => {
+    const { container } = renderWithStore(<AdminShell>x</AdminShell>, { auth: authenticated() });
+    const user = userEvent.setup();
+    // Nút mở menu bị CSS ẩn từ md; jsdom không áp CSS nên vẫn bấm được: state mở nhưng không khoá.
+    await user.click(menuButton());
+    expect(document.body.style.overflow).toBe('');
+
+    const link = within(screen.getByRole('menu')).getByRole('link', { name: 'Đơn hàng' });
+    link.focus();
+    await user.keyboard('{Escape}');
+
+    expect(isMobileOpen(container)).toBe(true);
+    expect(document.activeElement).toBe(link);
+    expect(document.body.style.overflow).toBe('');
   });
 
   it('tuỳ chọn đã lưu "thu gọn" được giữ: Sider 80 px, logo "SP"', () => {
