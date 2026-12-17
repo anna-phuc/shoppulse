@@ -17,9 +17,13 @@ import {
 import {
   eventsReceived,
   resyncRequired,
+  simulateOfflineRejected,
+  simulateOfflineStarted,
   socketConnect,
   socketDisconnect,
   socketEmit,
+  socketSetBatchWindow,
+  socketSimulateOffline,
   statusChanged,
 } from './socketActions';
 
@@ -65,6 +69,8 @@ export function createSocketMiddleware(options: SocketMiddlewareOptions): {
       console.error('[realtime]', error);
     });
   let client: RealtimeClientLike | null = null;
+  /** Cửa sổ batch hiện tại; client tạo sau `socket/setBatchWindow` vẫn dùng đúng giá trị (T16). */
+  let batchWindowMs: number = LIMITS.BATCH_WINDOW_MS;
 
   const port: RealtimePort = {
     emitWithAck: (request) =>
@@ -105,7 +111,7 @@ export function createSocketMiddleware(options: SocketMiddlewareOptions): {
         refreshToken,
         onAuthFailed,
         onListenerError: report,
-        batchWindowMs: LIMITS.BATCH_WINDOW_MS,
+        batchWindowMs,
         enableDemoTools: options.enableDemoTools ?? demoToolsEnabled(),
       };
       const created = createClient(clientOptions);
@@ -133,6 +139,17 @@ export function createSocketMiddleware(options: SocketMiddlewareOptions): {
       }
       if (socketDisconnect.match(action)) {
         client?.disconnect();
+        return result;
+      }
+      if (socketSimulateOffline.match(action)) {
+        // Không tạo client ở đây: chưa có kết nối thì không có gì để ngắt (client cũng trả `false`).
+        const started = client?.simulateOffline(action.payload) ?? false;
+        api.dispatch(started ? simulateOfflineStarted(action.payload) : simulateOfflineRejected());
+        return result;
+      }
+      if (socketSetBatchWindow.match(action)) {
+        batchWindowMs = action.payload;
+        client?.setBatchWindow(action.payload);
         return result;
       }
       if (socketEmit.match(action)) {

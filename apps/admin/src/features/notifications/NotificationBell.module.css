@@ -1,0 +1,78 @@
+/*
+ * Chuông thông báo (T16). Bề rộng theo màn hình để vừa 375 px (D-109): không đọc breakpoint bằng JS.
+ * Thêm tên thẻ vào selector để thắng style CSS-in-JS của AntD bất kể thứ tự chèn <style>.
+ */
+
+div.panel {
+  /* border-box: padding của container nằm trong bề rộng, panel không quá 100vw − 24px. */
+  box-sizing: border-box;
+  width: min(360px, calc(100vw - 24px));
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+ul.list {
+  max-height: min(60vh, 480px);
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+button.item {
+  display: block;
+  width: 100%;
+  padding: 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+button.item:hover,
+button.item:focus-visible {
+  background: var(--bell-hover-bg);
+}
+
+.itemHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--bell-unread-dot);
+}
+
+/* Nội dung tối đa 2 dòng. */
+.body {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}

@@ -15,7 +15,16 @@ import { ADMIN, authenticated } from '@/test/render';
 
 import { emitWithAck } from './emitWithAck';
 import type { FakeRealtimeClient } from './fakeRealtimeClient';
-import { socketConnect, socketDisconnect, socketEmit, statusChanged } from './socketActions';
+import {
+  simulateOfflineRejected,
+  simulateOfflineStarted,
+  socketConnect,
+  socketDisconnect,
+  socketEmit,
+  socketSetBatchWindow,
+  socketSimulateOffline,
+  statusChanged,
+} from './socketActions';
 
 // Mọi store trong file này (kể cả store do StoreProvider tạo) dùng chung một factory giả, để đếm
 // được số client đã tạo.
@@ -322,5 +331,87 @@ describe('socket/emit (sự kiện không ack, T15)', () => {
       store.dispatch(socketEmit({ event: 'chat:read', payload: { conversationId: 'cv_1' } })),
     ).not.toThrow();
     expect(fake.clients).toHaveLength(0);
+  });
+});
+
+/** Ghi lại type của mọi action đi qua store (để thấy action kết quả của middleware). */
+function recordActions(store: ReturnType<typeof makeStore>) {
+  const seen: { type: string; payload?: unknown }[] = [];
+  store.dispatch(
+    addListener({
+      predicate: () => true,
+      effect: (action) => {
+        seen.push(action);
+      },
+    }),
+  );
+  return seen;
+}
+
+describe('socket/simulateOffline (T16)', () => {
+  it('chưa có client → simulateOfflineRejected, không tạo client', () => {
+    const store = makeStore();
+    const seen = recordActions(store);
+    store.dispatch(socketSimulateOffline(10_000));
+    expect(fake.clients).toHaveLength(0);
+    expect(seen.map((action) => action.type)).toContain(simulateOfflineRejected.type);
+    expect(seen.map((action) => action.type)).not.toContain(simulateOfflineStarted.type);
+  });
+
+  it('client trả true → gọi simulateOffline(ms) đúng một lần, dispatch started với endsAt = now + ms', () => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    try {
+      const store = makeStore({ auth: authenticated() });
+      store.dispatch(socketConnect());
+      const client = onlyClient();
+      client.simulateOfflineResult = true;
+      const seen = recordActions(store);
+
+      store.dispatch(socketSimulateOffline(10_000));
+
+      expect(client.simulateOfflineCalls).toEqual([10_000]);
+      const started = seen.find((action) => action.type === simulateOfflineStarted.type);
+      expect(started?.payload).toEqual({ ms: 10_000, endsAt: 1_010_000 });
+      expect(seen.map((action) => action.type)).not.toContain(simulateOfflineRejected.type);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('client trả false (chưa connected / demo tools tắt) → rejected, không started', () => {
+    const store = makeStore({ auth: authenticated() });
+    store.dispatch(socketConnect());
+    const client = onlyClient();
+    const seen = recordActions(store);
+
+    store.dispatch(socketSimulateOffline(10_000));
+
+    expect(client.simulateOfflineCalls).toEqual([10_000]);
+    expect(seen.map((action) => action.type)).toContain(simulateOfflineRejected.type);
+    expect(seen.map((action) => action.type)).not.toContain(simulateOfflineStarted.type);
+  });
+});
+
+describe('socket/setBatchWindow (T16)', () => {
+  it('đặt TRƯỚC khi có client → client tạo sau dùng đúng cửa sổ, không gọi setBatchWindow thừa', () => {
+    const store = makeStore({ auth: authenticated() });
+    store.dispatch(socketSetBatchWindow(0));
+    expect(fake.clients).toHaveLength(0);
+
+    store.dispatch(socketConnect());
+    const client = onlyClient();
+    expect(client.options.batchWindowMs).toBe(0);
+    expect(client.batchWindowCalls).toEqual([]);
+  });
+
+  it('có client → chuyển cho client.setBatchWindow theo thứ tự', () => {
+    const store = makeStore({ auth: authenticated() });
+    store.dispatch(socketConnect());
+    const client = onlyClient();
+
+    store.dispatch(socketSetBatchWindow(0));
+    store.dispatch(socketSetBatchWindow(250));
+
+    expect(client.batchWindowCalls).toEqual([0, 250]);
   });
 });

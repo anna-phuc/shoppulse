@@ -89,10 +89,21 @@ export class FakeRealtimeClient implements RealtimeClientLike {
     this.sent.push({ event, payload });
   }
 
-  setBatchWindow(): void {}
+  /** Mỗi lần `setBatchWindow(ms)`, theo thứ tự. */
+  readonly batchWindowCalls: number[] = [];
 
-  simulateOffline(): boolean {
-    return false;
+  setBatchWindow(ms: number): void {
+    this.batchWindowCalls.push(ms);
+  }
+
+  /** Giá trị `simulateOffline` trả về; mặc định `false` như client chưa `connected`. */
+  simulateOfflineResult = false;
+  readonly simulateOfflineCalls: number[] = [];
+
+  /** Chỉ ghi lời gọi; status do test tự phát bằng `emitStatus` (như client thật báo qua listener). */
+  simulateOffline(ms: number): boolean {
+    this.simulateOfflineCalls.push(ms);
+    return this.simulateOfflineResult;
   }
 
   get statusListenerCount(): number {

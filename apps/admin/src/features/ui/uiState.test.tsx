@@ -5,11 +5,19 @@ import { makeStore } from '@/store';
 import { StoreProvider } from '@/store/StoreProvider';
 import { useAppStore } from '@/store/hooks';
 
-import { UI_PREFS_KEY, readUiPrefs, writeUiPrefs } from './uiPersistence';
+import {
+  SOUND_PREF_KEY,
+  UI_PREFS_KEY,
+  readSoundPref,
+  readUiPrefs,
+  writeSoundPref,
+  writeUiPrefs,
+} from './uiPersistence';
 import { UiPrefsLoader } from './UiPrefsLoader';
 import {
   initialUiState,
   siderCollapsedChanged,
+  soundEnabledChanged,
   themeChanged,
   uiPrefsRestored,
   uiReducer,
@@ -21,10 +29,18 @@ describe('uiSlice', () => {
     expect(state).toEqual(initialUiState);
     state = uiReducer(state, themeChanged('dark'));
     state = uiReducer(state, siderCollapsedChanged(true));
-    expect(state).toEqual({ theme: 'dark', siderCollapsed: true });
+    expect(state).toEqual({ theme: 'dark', siderCollapsed: true, soundEnabled: false });
     expect(uiReducer(state, uiPrefsRestored({ siderCollapsed: false }))).toEqual({
       theme: 'dark',
       siderCollapsed: false,
+      soundEnabled: false,
+    });
+    state = uiReducer(state, soundEnabledChanged(true));
+    expect(state.soundEnabled).toBe(true);
+    expect(uiReducer(state, uiPrefsRestored({ soundEnabled: false }))).toEqual({
+      theme: 'dark',
+      siderCollapsed: true,
+      soundEnabled: false,
     });
   });
 });
@@ -83,6 +99,74 @@ describe('lưu trạng thái Sider (localStorage)', () => {
       </StoreProvider>,
     );
     expect(captured).not.toBeNull();
-    expect(captured!.getState().ui).toEqual({ theme: 'dark', siderCollapsed: true });
+    expect(captured!.getState().ui).toEqual({
+      theme: 'dark',
+      siderCollapsed: true,
+      soundEnabled: false,
+    });
+  });
+});
+
+describe('lưu tuỳ chọn âm báo (T16, key riêng)', () => {
+  it('âm báo mặc định tắt; bật/tắt ghi key riêng, KHÔNG đụng bản lưu của Sider (M12)', () => {
+    const store = makeStore();
+    expect(store.getState().ui.soundEnabled).toBe(false);
+    store.dispatch(siderCollapsedChanged(true));
+    store.dispatch(soundEnabledChanged(true));
+    expect(window.localStorage.getItem(UI_PREFS_KEY)).toBe('{"siderCollapsed":true}');
+    expect(window.localStorage.getItem(SOUND_PREF_KEY)).toBe('true');
+
+    store.dispatch(siderCollapsedChanged(false));
+    expect(window.localStorage.getItem(SOUND_PREF_KEY)).toBe('true');
+    store.dispatch(soundEnabledChanged(false));
+    expect(window.localStorage.getItem(SOUND_PREF_KEY)).toBe('false');
+    expect(window.localStorage.getItem(UI_PREFS_KEY)).toBe('{"siderCollapsed":false}');
+  });
+
+  it('readSoundPref bỏ qua dữ liệu hỏng; storage bị chặn không ném', () => {
+    expect(readSoundPref(window.localStorage)).toBeNull();
+    for (const raw of ['{', '"true"', '1', 'null']) {
+      window.localStorage.setItem(SOUND_PREF_KEY, raw);
+      expect(readSoundPref(window.localStorage)).toBeNull();
+    }
+    writeSoundPref(window.localStorage, true);
+    expect(readSoundPref(window.localStorage)).toBe(true);
+
+    const blocked = {
+      getItem: () => {
+        throw new DOMException('denied', 'SecurityError');
+      },
+      setItem: () => {
+        throw new DOMException('quota', 'QuotaExceededError');
+      },
+    } as unknown as Storage;
+    expect(readSoundPref(blocked)).toBeNull();
+    expect(() => {
+      writeSoundPref(blocked, true);
+    }).not.toThrow();
+  });
+
+  it('UiPrefsLoader khôi phục âm báo SAU khi mount; state ban đầu luôn tắt (D-112)', () => {
+    writeSoundPref(window.localStorage, true);
+    let captured: ReturnType<typeof useAppStore> | null = null;
+    let initialSound: boolean | null = null;
+    function Capture() {
+      const store = useAppStore();
+      captured = store;
+      initialSound ??= store.getState().ui.soundEnabled;
+      return null;
+    }
+    render(
+      <StoreProvider initialTheme="light">
+        <Capture />
+        <UiPrefsLoader />
+      </StoreProvider>,
+    );
+    expect(initialSound).toBe(false);
+    expect(captured!.getState().ui).toEqual({
+      theme: 'light',
+      siderCollapsed: false,
+      soundEnabled: true,
+    });
   });
 });
