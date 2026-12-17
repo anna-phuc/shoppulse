@@ -120,6 +120,39 @@ export class RealtimeClient {
     this.socket.on('connect', () => {
       this.setStatus('connected');
     });
+    this.socket.on('disconnect', (reason) => {
+      this.handleDisconnect(reason);
+    });
+    // `reconnect_attempt` là sự kiện của Manager (`socket.io`), không phải của Socket.
+    this.socket.io.on('reconnect_attempt', (attempt) => {
+      if (this.isStoppedByUser()) return;
+      this.setStatus('reconnecting', attempt);
+    });
+  }
+
+  /**
+   * Phân loại lý do ngắt (Socket.DisconnectReason trong socket.io-client 4.8.4).
+   * `socket.active` cho biết Socket.IO có tự kết nối lại hay không.
+   */
+  private handleDisconnect(reason: Socket.DisconnectReason): void {
+    // `io client disconnect` do chính disconnect() gây ra: đã `idle`, không làm gì thêm.
+    if (this.isStoppedByUser()) return;
+
+    // `transport close` (server tắt, mạng đứt), `transport error`, `ping timeout`, `parse error`:
+    // Socket.IO tự reconnect theo backoff. Báo `reconnecting` ngay; `attempt` sẽ tăng theo
+    // `reconnect_attempt` của Manager.
+    if (this.socket.active) {
+      this.setStatus('reconnecting');
+      return;
+    }
+
+    // Socket.IO không tự thử lại và ta cũng không có cách khôi phục: dừng hẳn.
+    this.setStatus('offline');
+  }
+
+  /** `idle` chỉ có trước connect() đầu tiên hoặc sau disconnect() thủ công. */
+  private isStoppedByUser(): boolean {
+    return this.currentStatus === 'idle';
   }
 
   /** Cập nhật trạng thái; chỉ báo cho listener khi status hoặc attempt thật sự đổi. */
