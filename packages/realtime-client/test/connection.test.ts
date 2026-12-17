@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { cleanup, createTestClient, QUIET_WINDOW_MS, startServer } from './helpers/client';
 import { createIoSpy } from './helpers/io-spy';
@@ -125,5 +125,127 @@ describe('E1. options truyền cho Socket.IO', () => {
       reconnectionDelayMax: 400,
       randomizationFactor: 0.2,
     });
+  });
+});
+
+describe('listener của onStatusChange', () => {
+  it('R6. listener ném lỗi → disconnect() vẫn ngắt socket thật, idle, listener khác vẫn được gọi, onListenerError nhận lỗi', async () => {
+    const server = await startServer({ tokens: ['token-1'] });
+    const onListenerError = vi.fn<(error: unknown) => void>();
+    const { client } = createTestClient(server, { overrides: { onListenerError } });
+    client.connect();
+    await waitForStatus(client, 'connected');
+    const boom = new Error('listener hỏng');
+    client.onStatusChange(() => {
+      throw boom;
+    });
+    const other = vi.fn();
+    client.onStatusChange(other);
+
+    expect(() => {
+      client.disconnect();
+    }).not.toThrow();
+
+    expect(client.status).toBe('idle');
+    await server.waitForDisconnects(1);
+    expect(other).toHaveBeenCalledWith('idle', 0);
+    expect(onListenerError).toHaveBeenCalledWith(boom);
+  });
+
+  it('R7. listener gọi connect() khi thấy idle → client kết nối được, không kẹt ở connecting', async () => {
+    const server = await startServer({ tokens: ['token-1'] });
+    const { client } = createTestClient(server);
+    client.connect();
+    await waitForStatus(client, 'connected');
+    let reconnectRequested = false;
+    client.onStatusChange((status) => {
+      if (status === 'idle' && !reconnectRequested) {
+        reconnectRequested = true;
+        client.connect();
+      }
+    });
+
+    client.disconnect();
+
+    await server.waitForConnections(2);
+    await waitForStatus(client, 'connected');
+    expect(reconnectRequested).toBe(true);
+    expect(server.handshakes).toHaveLength(2);
+  });
+});
+
+describe('R8. chuỗi status khi disconnect()', () => {
+  it('khi đang connected: đúng [idle]; gọi 2 lần chỉ báo 1 lần', async () => {
+    const server = await startServer({ tokens: ['token-1'] });
+    const { client } = createTestClient(server);
+    client.connect();
+    await waitForStatus(client, 'connected');
+    const statuses = recordStatuses(client);
+
+    client.disconnect();
+    client.disconnect();
+    await server.waitForDisconnects(1);
+    // Khoảng lặng: không được có status nào (ví dụ offline) báo muộn sau idle.
+    await sleepReal(QUIET_WINDOW_MS);
+
+    expect(statuses).toEqual([['idle', 0]]);
+  });
+
+  it('khi đang reconnecting: đúng [idle]; gọi 2 lần chỉ báo 1 lần', async () => {
+    const server = await startServer({ tokens: ['token-1'] });
+    const { client } = createTestClient(server);
+    client.connect();
+    await waitForStatus(client, 'connected');
+    await server.stop();
+    await waitForStatus(client, 'reconnecting');
+    const statuses = recordStatuses(client);
+
+    client.disconnect();
+    client.disconnect();
+    // Khoảng lặng: không được có status nào báo muộn sau idle.
+    await sleepReal(QUIET_WINDOW_MS);
+
+    expect(statuses).toEqual([['idle', 0]]);
+  });
+});
+
+describe('R9. nhiều client', () => {
+  it('2 client cùng URL → 2 socket riêng; ngắt một cái không ảnh hưởng cái kia', async () => {
+    const server = await startServer({ tokens: ['token-1'] });
+    const a = createTestClient(server);
+    const b = createTestClient(server);
+
+    a.client.connect();
+    b.client.connect();
+    await server.waitForConnections(2);
+    await waitForStatus(a.client, 'connected');
+    await waitForStatus(b.client, 'connected');
+
+    a.client.disconnect();
+    await server.waitForDisconnects(1);
+    expect(a.client.status).toBe('idle');
+    expect(b.client.status).toBe('connected');
+  });
+});
+
+describe('R11. lỗi handshake không phải UNAUTHORIZED', () => {
+  it('→ offline, không refresh, không tự thử lại; connect() sau đó (server đã cho phép) → connected', async () => {
+    const server = await startServer({ tokens: ['token-1'] });
+    server.setHandshakeError('SERVER_BUSY');
+    const { client, refreshToken, onAuthFailed } = createTestClient(server);
+
+    client.connect();
+    await waitForStatus(client, 'offline');
+    // Khoảng lặng: không được tự thử handshake lại.
+    await sleepReal(QUIET_WINDOW_MS);
+    expect(server.handshakes).toHaveLength(1);
+    expect(refreshToken).not.toHaveBeenCalled();
+    expect(onAuthFailed).not.toHaveBeenCalled();
+
+    server.setHandshakeError(null);
+    client.connect();
+
+    expect(await server.waitForHandshake(2)).toEqual({ token: 'token-1', accepted: true });
+    await waitForStatus(client, 'connected');
   });
 });
