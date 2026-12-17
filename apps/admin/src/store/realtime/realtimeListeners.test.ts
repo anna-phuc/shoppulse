@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ordersViewChanged } from '@/features/orders/newOrdersSlice';
 import { DEFAULT_ORDER_FILTERS, type OrderFilters } from '@/features/orders/orderFilters';
 import { detailOf, makeOrder, mockOrdersApi, page } from '@/features/orders/orders.fixtures';
+import { deferred } from '@/test/msw';
 import { ordersApi } from '@/features/orders/ordersApi';
 import { api } from '@/services/api';
 import { createFakeClientFactory } from '@/socket/fakeRealtimeClient';
@@ -146,6 +147,22 @@ describe('listener realtime: order:updated', () => {
     });
   });
 
+  it('(3b) cùng version với bản trong cache (khác trạng thái) → không vá danh sách lẫn chi tiết', async () => {
+    const { store, list, detail } = await storeWithPages([pageOne]);
+    await store.dispatch(ordersApi.endpoints.getOrder.initiate(firstRow.id));
+    const before = { list: list(pageOne), detail: detail(firstRow.id) };
+
+    store.dispatch(
+      eventsReceived([
+        orderUpdated(toOrder({ ...firstRow, version: firstRow.version, status: 'cancelled' })),
+      ]),
+    );
+
+    expect(list(pageOne)).toBe(before.list);
+    expect(detail(firstRow.id)).toBe(before.detail);
+    expect(list(pageOne)?.items[0]?.status).toBe('confirmed');
+  });
+
   it('đơn đổi sang trạng thái không còn khớp bộ lọc → vẫn ở nguyên chỗ trong trang', async () => {
     const { store, list } = await storeWithPages([
       { ...DEFAULT_ORDER_FILTERS, status: ['confirmed'] },
@@ -202,6 +219,53 @@ describe('listener realtime: gom mỗi lô', () => {
     expect(list(pageOne)?.total).toBe(45 + 25);
     expect(list(pendingOnly)?.items[0]?.id).toBe('o_b24');
     expect(detail(firstRow.id)?.version).toBe(14);
+  });
+});
+
+describe('listener realtime: vá cache khi đang tải lại', () => {
+  it('refetch đang chạy: lô realtime chỉ đổi data, entry vẫn đang tải; response của server là kết quả cuối', async () => {
+    const factory = createFakeClientFactory();
+    const held = deferred();
+    const refetchArrived = deferred();
+    const fromServer = rows.map((row) => ({ ...row, status: 'delivered' as const, version: 7 }));
+    let listCalls = 0;
+    mockOrdersApi({
+      list: async () => {
+        listCalls += 1;
+        if (listCalls === 1) return page(rows, { total: 45 });
+        refetchArrived.resolve();
+        await held.promise;
+        return page(fromServer, { total: 45 });
+      },
+    });
+    const store = makeStore({
+      auth: authenticated(),
+      realtime: { createClient: factory.createClient },
+    });
+    await store.dispatch(ordersApi.endpoints.getOrders.initiate(pageOne));
+    const select = () => ordersApi.endpoints.getOrders.select(pageOne)(store.getState());
+
+    const refetch = store.dispatch(
+      ordersApi.endpoints.getOrders.initiate(pageOne, { forceRefetch: true }),
+    );
+    await refetchArrived.promise;
+    // Selector của endpoint không có cờ `isFetching` (cờ của hook); `status: 'pending'` khi đã có
+    // data chính là `isFetching` của hook (`useGetOrdersQuery`).
+    expect(select()).toMatchObject({ status: 'pending' });
+
+    store.dispatch(
+      eventsReceived([orderUpdated(toOrder({ ...firstRow, version: 2, status: 'packing' }))]),
+    );
+
+    // Listener chỉ ghi data; request đang chạy vẫn là request của entry.
+    expect(select().data?.items[0]).toMatchObject({ id: firstRow.id, status: 'packing' });
+    expect(select()).toMatchObject({ status: 'pending' });
+
+    held.resolve();
+    await refetch;
+    expect(select()).toMatchObject({ status: 'fulfilled' });
+    expect(select().data?.items).toEqual(fromServer);
+    refetch.unsubscribe();
   });
 });
 
