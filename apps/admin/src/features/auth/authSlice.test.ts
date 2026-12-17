@@ -8,6 +8,7 @@ import {
   sessionEnded,
   sessionRestoreStarted,
   sessionRestoreUnavailable,
+  sessionRestoreWaking,
   sessionStarted,
   tokenRefreshed,
 } from './authSlice';
@@ -37,5 +38,19 @@ describe('authSlice', () => {
     expect(authReducer({ ...initialAuthState, restoreUnavailable: true }, sessionEnded())).toEqual(
       anonymous,
     );
+  });
+
+  it('đang tự thử lại (D-116) → bật restoreWaking; hết lượt, chuỗi mới, vào app hoặc kết thúc thì tắt', () => {
+    const waking = authReducer(undefined, sessionRestoreWaking({ retry: 1, delayMs: 3_000 }));
+    expect(waking).toEqual({ ...initialAuthState, restoreWaking: true });
+    expect(authReducer(waking, sessionRestoreUnavailable())).toEqual({
+      ...initialAuthState,
+      restoreUnavailable: true,
+    });
+    expect(authReducer(waking, sessionRestoreStarted())).toEqual(initialAuthState);
+    expect(authReducer(waking, sessionStarted({ accessToken: 'a', user: ADMIN }))).toEqual(
+      authenticated('a'),
+    );
+    expect(authReducer(waking, sessionEnded())).toEqual(anonymous);
   });
 });
