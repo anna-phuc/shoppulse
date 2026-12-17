@@ -50,6 +50,8 @@ describe('InboxPage: rời trang (E12)', () => {
       chatMessage(makeMessage({ conversationId: 'cv_1', text: 'Còn ở đó không?' })),
       chatTyping('cv_1', true),
     );
+    // Ngay lúc nhận (trước khi tua): listener của trang đã gỡ nên không bật typing.
+    expect(store.getState().chat.typing).toEqual({});
     act(() => {
       vi.advanceTimersByTime(10_000);
     });
