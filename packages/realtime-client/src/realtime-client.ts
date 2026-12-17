@@ -3,6 +3,7 @@ import {
   type AckResult,
   type ErrorCode,
   type ServerToClientEvents,
+  type SyncedEvent,
 } from '@shoppulse/shared-types';
 import { io, type Socket } from 'socket.io-client';
 
@@ -13,6 +14,7 @@ import type {
   EmitPayload,
   NoAckEvents,
   RealtimeClientOptions,
+  RefreshResult,
   ServerEventHandler,
 } from './types';
 
@@ -87,7 +89,7 @@ export class RealtimeClient {
    * này, nên `refreshToken()` không bao giờ chạy chồng nhau (R3a), không cần trông vào mutex của
    * app (D-104).
    */
-  private refreshInFlight: Promise<boolean> | null = null;
+  private refreshInFlight: Promise<RefreshResult> | null = null;
   /** Số lần refresh thành công (trả `true`) từ khi tạo client. */
   private refreshEpoch = 0;
   /** `refreshEpoch` lúc handshake gần nhất đọc token (trong hàm `auth`). */
@@ -98,6 +100,24 @@ export class RealtimeClient {
    * → bỏ qua (10d).
    */
   private stopGeneration = 0;
+
+  // ---------------------------------------------------------------------------------------------
+  // T10 – CHỈ KHAI BÁO (phiên viết test). `declare` không sinh code: lúc chạy các thành viên này
+  // chưa có, test T10 đỏ với "... is not a function" / `undefined`. Phiên viết code thay bằng
+  // getter/method thật, GIỮ NGUYÊN chữ ký (types.test-d.ts kiểm tra). Hành vi: docs/tasks/T10.md,
+  // D-051 mục 6, D-052, IMPLEMENTATION-NOTES.md phần T10.
+  // ---------------------------------------------------------------------------------------------
+
+  /** Seq lớn nhất đã đưa vào batcher; 0 lúc tạo và sau mọi đường dừng (D-052). */
+  declare readonly lastSeq: number;
+  /** Nhận cả lô sự kiện mỗi lần batcher xả, cùng thứ tự với handler `on()`. Trả hàm huỷ. */
+  declare onBatch: (cb: (events: SyncedEvent[]) => void) => () => void;
+  /** `sync:since` trả `resync: true` (hoặc lỗi): app tải lại qua REST. Trả hàm huỷ. */
+  declare onResyncRequired: (cb: () => void) => () => void;
+  /** Đổi cửa sổ batch lúc đang chạy; xả buffer hiện có trước khi đổi. */
+  declare setBatchWindow: (ms: number) => void;
+  /** Giả lập mất mạng `ms` ms (demo T16). `true` nếu đã bắt đầu, `false` nếu không làm gì. */
+  declare simulateOffline: (ms: number) => boolean;
 
   constructor(opts: RealtimeClientOptions, ioFactory: typeof io = io) {
     this.opts = opts;
@@ -376,7 +396,7 @@ export class RealtimeClient {
    * Promise refresh dùng chung (D-051 mục 1): đang có refresh chờ thì trả lại chính promise đó.
    * Không reject: `refreshToken()` ném lỗi được coi như trả `false`.
    */
-  private sharedRefresh(): Promise<boolean> {
+  private sharedRefresh(): Promise<RefreshResult> {
     if (this.refreshInFlight === null) {
       this.refreshInFlight = this.opts
         .refreshToken()
