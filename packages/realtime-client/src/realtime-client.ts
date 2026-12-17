@@ -44,6 +44,10 @@ export class RealtimeClient {
   private readonly ackTimeoutMs: number;
   private readonly stableConnectionMs: number;
   private readonly statusListeners = new Set<StatusListener>();
+  private readonly onListenerError: (error: unknown) => void;
+  /** Các lần đổi status chưa báo xong cho listener (xem setStatus). */
+  private readonly pendingStatusChanges: Array<[ConnectionStatus, number]> = [];
+  private notifyingStatus = false;
   private currentStatus: ConnectionStatus = 'idle';
   private currentAttempt = 0;
   /**
@@ -79,6 +83,11 @@ export class RealtimeClient {
     this.opts = opts;
     this.ackTimeoutMs = opts.ackTimeoutMs ?? LIMITS.ACK_TIMEOUT_MS;
     this.stableConnectionMs = opts.stableConnectionMs ?? DEFAULT_STABLE_CONNECTION_MS;
+    this.onListenerError =
+      opts.onListenerError ??
+      ((error) => {
+        console.error(error);
+      });
     // `??` từng trường (không spread) để `{ delayMs: undefined }` vẫn dùng giá trị mặc định.
     const reconnection = opts.reconnection;
     this.socket = ioFactory(opts.url, {
@@ -130,10 +139,11 @@ export class RealtimeClient {
     // Vô hiệu hoá mọi refresh đang chờ: khi nó xong sẽ thấy thế hệ đã đổi và không kết nối lại.
     this.stopGeneration += 1;
     this.clearStableTimer();
-    // Đặt `idle` TRƯỚC khi ngắt: sự kiện `disconnect` bắn đồng bộ trong `socket.disconnect()`,
-    // handler thấy `idle` sẽ biết đây là ngắt thủ công và bỏ qua.
-    this.setStatus('idle');
+    // Ngắt socket TRƯỚC, đổi status SAU. Báo `idle` là gọi code của app (listener); làm việc đó
+    // sau cùng để dù listener ném lỗi (R6) hay gọi connect() ngay khi thấy `idle` (R7), socket cũ
+    // đã thật sự đóng và connect() mở được kết nối mới.
     this.socket.disconnect();
+    this.setStatus('idle');
   }
 
   /** Chỉ gọi khi status hoặc attempt đổi, không gọi lúc đăng ký (D-050). */
@@ -235,8 +245,9 @@ export class RealtimeClient {
     // Mất kết nối trước khi kịp ổn định: không được đặt bộ đếm về 0 (D-051 mục 4).
     this.clearStableTimer();
 
-    // `io client disconnect` do chính disconnect() gây ra: đã `idle`, không làm gì thêm.
-    if (this.isStoppedByUser()) return;
+    // `io client disconnect` chỉ đến từ `socket.disconnect()` trong disconnect() của ta (socket
+    // không lộ ra ngoài). Sự kiện bắn đồng bộ, lúc status chưa kịp sang `idle`, nên xét theo lý do.
+    if (reason === 'io client disconnect') return;
 
     // `io server disconnect`: server chủ động ngắt, ở ShopPulse là lúc access token hết hạn
     // (D-030). Socket.IO KHÔNG tự kết nối lại với lý do này. Refresh TRƯỚC rồi mới kết nối lại,
@@ -376,7 +387,33 @@ export class RealtimeClient {
     if (status === this.currentStatus && attempt === this.currentAttempt) return;
     this.currentStatus = status;
     this.currentAttempt = attempt;
-    // Duyệt trên bản sao: listener có thể tự huỷ đăng ký ngay trong lúc được gọi.
-    for (const listener of [...this.statusListeners]) listener(status, attempt);
+    this.pendingStatusChanges.push([status, attempt]);
+    // Listener đổi status ngay trong lúc được báo (ví dụ gọi connect() khi thấy `idle`, R7): lần
+    // đổi mới vào hàng đợi, vòng báo bên ngoài báo tiếp sau. Mọi listener nhận các lần đổi đúng
+    // thứ tự, không ai nhận `idle` sau `connecting`.
+    if (this.notifyingStatus) return;
+    this.notifyingStatus = true;
+    try {
+      for (
+        let next = this.pendingStatusChanges.shift();
+        next;
+        next = this.pendingStatusChanges.shift()
+      ) {
+        // Duyệt trên bản sao: listener có thể tự huỷ đăng ký ngay trong lúc được gọi.
+        for (const listener of [...this.statusListeners]) {
+          // Lỗi của một listener không được làm hỏng lời gọi đang chạy (disconnect(), ...) hay
+          // chặn listener khác: chuyển cho onListenerError, không ném lại (R6).
+          try {
+            listener(next[0], next[1]);
+          } catch (error) {
+            this.onListenerError(error);
+          }
+        }
+      }
+    } finally {
+      this.notifyingStatus = false;
+      // Chỉ còn phần tử khi chính onListenerError ném lỗi; bỏ đi để lần sau không báo status cũ.
+      this.pendingStatusChanges.length = 0;
+    }
   }
 }
