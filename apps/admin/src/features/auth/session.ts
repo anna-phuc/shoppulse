@@ -11,8 +11,8 @@ import {
 /**
  * Khởi động app: khôi phục phiên từ cookie refresh. Đi qua refresher dùng chung, nên StrictMode
  * gọi effect hai lần hay có request khác đang refresh cũng chỉ một lần `/auth/refresh`.
- * - `rejected` (không có cookie, cookie hết hạn, hoặc phiên khách – cookie dùng chung, D-043) →
- *   chưa đăng nhập; **không** logout để khỏi đá phiên của Customer Portal.
+ * - `rejected` (không có cookie, cookie hết hạn hoặc bị thu hồi) → chưa đăng nhập. Không gọi logout:
+ *   server đã xoá cookie khi trả 401, và cookie của Customer Portal là cookie riêng (D-049).
  * - `unavailable` (mạng, 5xx) → giữ `unknown` và báo để người dùng thử lại; không đưa về trang
  *   đăng nhập vì phiên có thể vẫn còn (D-045). Cũng dùng cho nút "Thử lại".
  */

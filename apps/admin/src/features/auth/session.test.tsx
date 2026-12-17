@@ -90,7 +90,7 @@ describe('khôi phục phiên khi khởi động', () => {
     });
   });
 
-  it('cookie là phiên khách (dùng chung với Customer, D-043) → hiện form đăng nhập, KHÔNG gọi /auth/logout', async () => {
+  it('phòng thủ: refresh trả phiên khách (server vi phạm hợp đồng, D-049) → hiện form đăng nhập, KHÔNG gọi /auth/logout', async () => {
     // Không có handler cho /auth/logout: nếu code gọi logout, setup làm test fail.
     server.use(
       http.post(apiUrl('/auth/refresh'), () =>
@@ -199,16 +199,17 @@ describe('khôi phục phiên khi máy chủ không trả lời (D-045)', () => 
 
 describe('logout', () => {
   it('gọi /auth/logout, kết thúc phiên; server lỗi vẫn kết thúc phiên', async () => {
-    let logoutCalls = 0;
+    const bodies: unknown[] = [];
     server.use(
-      http.post(apiUrl('/auth/logout'), () => {
-        logoutCalls++;
+      http.post(apiUrl('/auth/logout'), async ({ request }) => {
+        bodies.push(await request.json());
         return new HttpResponse(null, { status: 204 });
       }),
     );
     const store = makeStore({ auth: authenticated() });
     await store.dispatch(logout());
-    expect(logoutCalls).toBe(1);
+    // T23 (9): chỉ đăng xuất phiên Admin; cookie của Customer giữ nguyên.
+    expect(bodies).toEqual([{ audience: 'admin' }]);
     expect(store.getState().auth.status).toBe('anonymous');
 
     server.use(http.post(apiUrl('/auth/logout'), () => HttpResponse.error()));

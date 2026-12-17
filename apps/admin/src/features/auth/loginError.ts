@@ -5,6 +5,8 @@ const NETWORK_MESSAGE = 'Không kết nối được máy chủ. Vui lòng thử
 const GENERIC_MESSAGE = 'Đăng nhập không thành công. Vui lòng thử lại.';
 const FALLBACK: Record<number, string> = {
   401: 'Email hoặc mật khẩu không đúng.',
+  // Tài khoản khách (D-049); server có message riêng, câu này chỉ dùng khi body không đọc được.
+  403: NOT_ADMIN_MESSAGE,
   429: 'Đăng nhập quá nhiều lần, vui lòng thử lại sau.',
 };
 

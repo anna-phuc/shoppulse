@@ -40,7 +40,12 @@ describe('LoginScreen', () => {
     await waitFor(() => {
       expect(navigation.router.replace).toHaveBeenCalledWith('/admin/orders?page=2');
     });
-    expect(body).toEqual({ email: 'admin@shoppulse.dev', password: 'Admin@12345' });
+    // T23 (9): Admin luôn gửi audience admin.
+    expect(body).toEqual({
+      email: 'admin@shoppulse.dev',
+      password: 'Admin@12345',
+      audience: 'admin',
+    });
     expect(store.getState().auth).toEqual(authenticated('tok-admin'));
     expect(window.localStorage.length).toBe(0);
     expect(document.cookie).not.toContain('tok-admin');
@@ -121,7 +126,31 @@ describe('LoginScreen', () => {
     });
   });
 
-  it('tài khoản khách → báo không có quyền, gọi /auth/logout thu hồi phiên vừa tạo, không chuyển trang', async () => {
+  it('(10) tài khoản khách → server 403: hiện message của server, KHÔNG gọi /auth/logout, không chuyển trang', async () => {
+    const serverMessage = 'Tài khoản này không có quyền truy cập trang quản trị';
+    let logoutCalls = 0;
+    server.use(
+      http.post(api('/auth/login'), () =>
+        HttpResponse.json(errorBody('FORBIDDEN', serverMessage), { status: 403 }),
+      ),
+      http.post(api('/auth/logout'), () => {
+        logoutCalls++;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const { store } = renderWithStore(<LoginScreen />, { auth: anonymous });
+
+    await fillAndSubmit('khach@shoppulse.dev', 'Khach@12345');
+
+    expect((await screen.findByRole('alert')).textContent).toBe(serverMessage);
+    expect(logoutCalls).toBe(0);
+    expect(store.getState().auth).toEqual(anonymous);
+    expect(navigation.router.replace).not.toHaveBeenCalled();
+    // Thử lại được ngay: form không bị khoá.
+    expect(submitButton()).toHaveProperty('disabled', false);
+  });
+
+  it('phòng thủ: server trả 200 với tài khoản khách → không mở phiên, báo không có quyền, không gọi /auth/logout', async () => {
     let logoutCalls = 0;
     server.use(
       http.post(api('/auth/login'), () =>
@@ -137,7 +166,7 @@ describe('LoginScreen', () => {
     await fillAndSubmit('khach@shoppulse.dev', 'Khach@12345');
 
     expect((await screen.findByRole('alert')).textContent).toContain(NOT_ADMIN_MESSAGE);
-    expect(logoutCalls).toBe(1);
+    expect(logoutCalls).toBe(0);
     expect(store.getState().auth).toEqual(anonymous);
     expect(navigation.router.replace).not.toHaveBeenCalled();
   });

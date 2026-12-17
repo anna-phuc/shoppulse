@@ -1,12 +1,18 @@
-import { loginResponseSchema, type LoginResponse } from '@shoppulse/shared-types';
+import {
+  loginResponseSchema,
+  type LoginResponse,
+  type RefreshRequest,
+} from '@shoppulse/shared-types';
 
 import { API_URL } from '@/config';
+
+import { ADMIN_AUDIENCE } from './audience';
 
 /**
  * Kết quả refresh, tách theo việc có nên kết thúc phiên hay không (D-045):
  * - `admin`: có phiên admin mới.
  * - `rejected`: server trả lời rõ là phiên không dùng được cho Admin (401: cookie hết hạn, bị thu
- *   hồi hoặc không có; hoặc phiên của khách, D-043) → kết thúc phiên.
+ *   hồi, không có, hoặc token không thuộc tài khoản admin, D-049) → kết thúc phiên.
  * - `unavailable`: không có câu trả lời dùng được (lỗi mạng, 5xx, status khác, body sai hợp đồng)
  *   → chưa biết phiên còn hay không, **không** đăng xuất; lần sau thử lại.
  */
@@ -28,9 +34,12 @@ export function createSessionRefresher(): SessionRefresher {
 
   async function callRefresh(): Promise<RefreshOutcome> {
     try {
+      // Body JSON → trình duyệt gửi preflight CORS trước; server chỉ đọc `sp_refresh_admin`.
       const response = await fetch(`${API_URL}/auth/refresh`, {
         method: 'POST',
         credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ audience: ADMIN_AUDIENCE } satisfies RefreshRequest),
       });
       // Chỉ 401 nghĩa là refresh token không còn hiệu lực (server đã xoá cookie). 403 (origin),
       // 429, 5xx… không nói gì về phiên.
@@ -39,7 +48,8 @@ export function createSessionRefresher(): SessionRefresher {
       const parsed = loginResponseSchema.safeParse(await response.json());
       // Body sai hợp đồng (proxy, server lỗi): cookie có thể đã xoay vòng và vẫn hợp lệ.
       if (!parsed.success) return { kind: 'unavailable' };
-      // Cookie dùng chung với Customer (D-043): phiên khách không phải phiên Admin.
+      // Server đã từ chối sai vai trò bằng 401 (D-049); đây chỉ là lớp phòng thủ nếu server vi phạm
+      // hợp đồng: phiên không phải admin thì không dùng cho Admin.
       return parsed.data.user.role === 'admin'
         ? { kind: 'admin', session: parsed.data }
         : { kind: 'rejected' };

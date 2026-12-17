@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react';
 import { FullScreenSpinner } from '@/shared/FullScreenSpinner';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 
-import { useLoginMutation, useLogoutMutation, type LoginBody } from './authApi';
+import { useLoginMutation, type LoginBody } from './authApi';
 import { selectAuthStatus, sessionStarted } from './authSlice';
 import { DEMO_ADMIN } from './demoAccount';
 import { NOT_ADMIN_MESSAGE, loginErrorMessage } from './loginError';
@@ -20,10 +20,8 @@ export function LoginScreen() {
   const router = useRouter();
   const next = safeNext(useSearchParams().get('next'));
   const [form] = Form.useForm<LoginBody>();
-  const [login, { isLoading: loggingIn }] = useLoginMutation();
-  const [logout, { isLoading: loggingOut }] = useLogoutMutation();
+  const [login, { isLoading: submitting }] = useLoginMutation();
   const [error, setError] = useState<string | null>(null);
-  const submitting = loggingIn || loggingOut;
 
   useEffect(() => {
     if (status === 'authenticated') router.replace(next);
@@ -37,12 +35,12 @@ export function LoginScreen() {
   async function onFinish(values: LoginBody) {
     setError(null);
     try {
+      // Tài khoản khách bị server từ chối bằng 403 trước khi đặt cookie (D-049); message của server
+      // hiện qua loginErrorMessage. Không cần gọi /auth/logout.
       const session = await login(values).unwrap();
       if (session.user.role !== 'admin') {
-        // Thu hồi ngay phiên khách vừa tạo (D-043); lỗi ở đây không đổi thông báo.
-        await logout()
-          .unwrap()
-          .catch(() => undefined);
+        // Phòng thủ nếu server vi phạm hợp đồng: không mở phiên. Cookie đó sẽ bị server thu hồi ở
+        // lần refresh đầu tiên vì sai audience, nên cũng không gọi logout.
         setError(NOT_ADMIN_MESSAGE);
         return;
       }

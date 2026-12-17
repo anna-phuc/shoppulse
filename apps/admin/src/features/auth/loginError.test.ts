@@ -14,6 +14,7 @@ describe('loginErrorMessage', () => {
 
   it.each([
     [{ status: 401, data: null }, 'Email hoặc mật khẩu không đúng.'],
+    [{ status: 403, data: null }, 'Tài khoản này không có quyền truy cập trang quản trị.'],
     [{ status: 429, data: 'Too many' }, 'Đăng nhập quá nhiều lần, vui lòng thử lại sau.'],
     [{ status: 500, data: {} }, 'Đăng nhập không thành công. Vui lòng thử lại.'],
     [
