@@ -148,11 +148,11 @@ export function createProbe<A>(label = 'probe'): Probe<A> {
     for (const wake of waiters.splice(0)) wake();
   };
   const nthCall = (n: number): Promise<A> => {
-    const check = (): A | undefined => (calls.length >= n ? calls[n - 1] : undefined);
     const ready = new Promise<A>((resolve) => {
+      // Xét theo SỐ LẦN gọi, không theo giá trị: probe kiểu `undefined` (callback không tham số)
+      // cũng chờ được.
       const attempt = (): void => {
-        const value = check();
-        if (value !== undefined) resolve(value);
+        if (calls.length >= n) resolve(calls[n - 1] as A);
         else waiters.push(attempt);
       };
       attempt();

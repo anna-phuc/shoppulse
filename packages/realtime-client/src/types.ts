@@ -6,12 +6,19 @@ import type {
 
 export type ConnectionStatus = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'offline';
 
+/**
+ * Kết quả `refreshToken()`: `true` = có token mới; `false` = phiên hết (→ `onAuthFailed()`);
+ * `'unavailable'` = không có câu trả lời dùng được (lỗi mạng, 5xx; D-045) → `offline`, không
+ * `onAuthFailed()`, không cộng bộ đếm lỗi auth; `online` hoặc `connect()` thử lại (D-051 mục 6).
+ */
+export type RefreshResult = boolean | 'unavailable';
+
 export interface RealtimeClientOptions {
   url: string;
   /** Lấy token MỚI NHẤT mỗi lần (re)connect. */
   getToken: () => string | null;
-  /** App tự gọi `/auth/refresh`; `true` = đã có token mới. */
-  refreshToken: () => Promise<boolean>;
+  /** App tự gọi `/auth/refresh`; xem `RefreshResult`. */
+  refreshToken: () => Promise<RefreshResult>;
   /** Refresh thất bại → app đăng xuất. */
   onAuthFailed: () => void;
   /** Mặc định 1 000 ms → tối đa 30 000 ms, randomization 0.5. */
@@ -25,6 +32,10 @@ export interface RealtimeClientOptions {
   stableConnectionMs?: number;
   /** Nhận lỗi do listener của `onStatusChange` ném ra; lỗi không lan ra lời gọi của client. */
   onListenerError?: (error: unknown) => void;
+  /** Cửa sổ gom sự kiện (T10). Mặc định `LIMITS.BATCH_WINDOW_MS`; `0` = xả từng sự kiện ngay. */
+  batchWindowMs?: number;
+  /** Bật `simulateOffline()` kể cả khi `NODE_ENV === 'production'` (bản demo, T10). */
+  enableDemoTools?: boolean;
 }
 
 type ClientEvents = ClientToServerEvents;

@@ -17,7 +17,7 @@ export const QUIET_WINDOW_MS = 5 * TEST_RECONNECTION.maxDelayMs;
 export type TestClient = {
   client: RealtimeClient;
   getToken: ReturnType<typeof vi.fn<() => string | null>>;
-  refreshToken: ReturnType<typeof vi.fn<() => Promise<boolean>>>;
+  refreshToken: ReturnType<typeof vi.fn<RealtimeClientOptions['refreshToken']>>;
   onAuthFailed: ReturnType<typeof vi.fn<() => void>>;
   /** Đổi token mà `getToken()` trả về từ giờ. */
   setToken: (token: string | null) => void;
@@ -30,7 +30,10 @@ export function onCleanup(fn: () => Promise<void> | void): void {
   cleanups.push(fn);
 }
 
-/** Gọi trong `afterEach`: ngắt client, đóng server, trả lại timer thật. */
+/**
+ * Gọi trong `afterEach`: ngắt client, đóng server, trả lại timer thật, gỡ `window`/`document`
+ * giả (installFakeBrowser) và biến môi trường đã stub (`vi.stubEnv`).
+ */
 export async function cleanup(): Promise<void> {
   vi.useRealTimers();
   for (const fn of cleanups.splice(0).reverse()) {
@@ -40,6 +43,9 @@ export async function cleanup(): Promise<void> {
       // Dọn tiếp các mục còn lại; lỗi thật đã làm test đỏ trước đó.
     }
   }
+  // Gỡ SAU khi client đã disconnect(): client có thể gỡ listener khỏi `window` lúc dừng.
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 }
 
 /**
@@ -60,7 +66,7 @@ export function createTestClient(
 ): TestClient {
   let token = initialToken;
   const getToken = vi.fn<() => string | null>(() => token);
-  const refreshToken = vi.fn<() => Promise<boolean>>(() => Promise.resolve(false));
+  const refreshToken = vi.fn<RealtimeClientOptions['refreshToken']>(() => Promise.resolve(false));
   const onAuthFailed = vi.fn<() => void>();
   const options: RealtimeClientOptions = {
     url: server.url,

@@ -10,6 +10,9 @@
  * - `holdHandshakes()`: handshake vẫn được ghi lại ngay khi tới, nhưng câu trả lời (chấp nhận hay
  *   `connect_error`) bị giữ tới khi gọi hàm thả mà nó trả về. Dùng để ép thứ tự giữa lời từ chối
  *   và việc khác phía client (R3b).
+ * - `sync:since`: mỗi lần nhận được ghi lại `{ lastSeq, token }` (token của kết nối gửi nó) và chờ
+ *   được. Mặc định ack `{ events: [] }` để test không nói gì về sync vẫn chạy như cũ;
+ *   `setSyncReply(fn)` đổi câu trả lời, `holdSyncReplies()` giữ ack tới khi gọi hàm thả.
  * - `stop()` đóng server: client nhận `transport close` và Socket.IO tự reconnect.
  *   `restart()` mở lại đúng cổng cũ. `kickAll()` = `socket.disconnect(true)` như khi access
  *   token hết hạn: client nhận `io server disconnect` và Socket.IO KHÔNG tự reconnect.
@@ -30,6 +33,7 @@ import type {
   ServerEventName,
   ServerEventPayloads,
   ServerToClientEvents,
+  SyncSinceResult,
 } from '@shoppulse/shared-types';
 import { Server } from 'socket.io';
 
@@ -43,6 +47,12 @@ export type Handshake = { token: unknown; accepted: boolean };
 /** Cách server trả lời `chat:send`; `null` = không ack (để client hết giờ chờ). */
 export type ChatSendReply = ((payload: ChatSendPayload) => AckResult<Message>) | null;
 
+/** Một lần server nhận `sync:since`: `lastSeq` client gửi và token của kết nối đã gửi nó. */
+export type SyncSinceRecord = { lastSeq: number; token: unknown };
+
+/** Cách server trả lời `sync:since`, nhận `lastSeq` client gửi. */
+export type SyncReply = (lastSeq: number) => AckResult<SyncSinceResult>;
+
 export type TestServer = {
   readonly url: string;
   /** Mọi handshake theo thứ tự, kể cả bị từ chối. */
@@ -51,9 +61,19 @@ export type TestServer = {
   readonly chatSends: readonly ChatSendPayload[];
   /** Mọi `chat:typing` (sự kiện không ack) server đã nhận, theo thứ tự. */
   readonly typings: readonly ChatTypingPayload[];
+  /** Mọi `sync:since` server đã nhận, theo thứ tự. */
+  readonly syncSinces: readonly SyncSinceRecord[];
   accept(token: string): void;
   revoke(token: string): void;
   setChatSendReply(reply: ChatSendReply): void;
+  /** Đổi câu trả lời của `sync:since` (mặc định `{ ok: true, data: { events: [] } }`). */
+  setSyncReply(reply: SyncReply): void;
+  /**
+   * Giữ ack của mọi `sync:since` tới sau lời gọi này (vẫn ghi vào `syncSinces` ngay). Trả về hàm
+   * thả: gửi các ack đang giữ theo thứ tự (dùng câu trả lời lúc thả) rồi trở lại ack ngay.
+   * Ack của socket đã ngắt thì Socket.IO tự bỏ.
+   */
+  holdSyncReplies(): () => void;
   /** `null` = auth bình thường; chuỗi = từ chối mọi handshake bằng `new Error(chuỗi)`. */
   setHandshakeError(message: string | null): void;
   /** `true` = gọi `socket.disconnect(true)` ngay sau mỗi kết nối thành công. */
@@ -73,6 +93,8 @@ export type TestServer = {
   waitForChatSends(n: number): Promise<void>;
   /** Chờ tới khi server đã nhận ít nhất `n` `chat:typing`. */
   waitForTypings(n: number): Promise<void>;
+  /** Chờ tới khi server đã nhận ít nhất `n` `sync:since`; trả về lần thứ n. */
+  waitForSyncSinces(n: number): Promise<SyncSinceRecord>;
   emitToAll<E extends ServerEventName>(
     event: E,
     envelope: ServerEnvelope<ServerEventPayloads[E]>,
@@ -84,12 +106,17 @@ export type TestServer = {
 };
 
 const okReply: ChatSendReply = (payload) => ({ ok: true, data: messageFrom(payload) });
+const emptySyncReply: SyncReply = () => ({ ok: true, data: { events: [] } });
 
 export async function startTestServer(options: { tokens?: string[] } = {}): Promise<TestServer> {
   const validTokens = new Set(options.tokens ?? []);
   const handshakes: Handshake[] = [];
   const chatSends: ChatSendPayload[] = [];
   const typings: ChatTypingPayload[] = [];
+  const syncSinces: SyncSinceRecord[] = [];
+  let syncReply: SyncReply = emptySyncReply;
+  /** `null` = ack `sync:since` ngay; mảng = đang giữ các ack này (holdSyncReplies). */
+  let heldSyncAcks: Array<() => void> | null = null;
   let handshakeError: string | null = null;
   let kickOnConnect = false;
   /** `null` = trả lời handshake ngay; mảng = đang giữ các câu trả lời này (holdHandshakes). */
@@ -158,6 +185,18 @@ export async function startTestServer(options: { tokens?: string[] } = {}): Prom
         typings.push(payload);
         changed.emit('change');
       });
+      socket.on('sync:since', (payload, ack) => {
+        const auth: unknown = socket.handshake.auth;
+        const token =
+          typeof auth === 'object' && auth !== null && 'token' in auth ? auth.token : undefined;
+        syncSinces.push({ lastSeq: payload.lastSeq, token });
+        changed.emit('change');
+        const send = (): void => {
+          ack(syncReply(payload.lastSeq));
+        };
+        if (heldSyncAcks === null) send();
+        else heldSyncAcks.push(send);
+      });
       if (kickOnConnect) socket.disconnect(true);
     });
     await new Promise<void>((resolve, reject) => {
@@ -194,6 +233,7 @@ export async function startTestServer(options: { tokens?: string[] } = {}): Prom
     handshakes,
     chatSends,
     typings,
+    syncSinces,
     accept: (token) => {
       validTokens.add(token);
     },
@@ -202,6 +242,17 @@ export async function startTestServer(options: { tokens?: string[] } = {}): Prom
     },
     setChatSendReply: (reply) => {
       chatSendReply = reply;
+    },
+    setSyncReply: (reply) => {
+      syncReply = reply;
+    },
+    holdSyncReplies: () => {
+      heldSyncAcks ??= [];
+      return () => {
+        const held = heldSyncAcks ?? [];
+        heldSyncAcks = null;
+        for (const send of held) send();
+      };
     },
     setHandshakeError: (message) => {
       handshakeError = message;
@@ -230,6 +281,12 @@ export async function startTestServer(options: { tokens?: string[] } = {}): Prom
       waitUntil(() => chatSends.length >= n, `server nhận ${String(n)} chat:send`),
     waitForTypings: (n) =>
       waitUntil(() => typings.length >= n, `server nhận ${String(n)} chat:typing`),
+    waitForSyncSinces: async (n) => {
+      await waitUntil(() => syncSinces.length >= n, `server nhận sync:since thứ ${String(n)}`);
+      const record = syncSinces[n - 1];
+      if (!record) throw new Error(`không có sync:since thứ ${String(n)}`);
+      return record;
+    },
     emitToAll,
     kickAll: () => {
       if (!io) throw new Error('server đang tắt');

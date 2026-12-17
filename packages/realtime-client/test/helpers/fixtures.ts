@@ -1,4 +1,13 @@
-import type { ChatSendPayload, Message, Order, ServerEnvelope } from '@shoppulse/shared-types';
+import type {
+  ChatSendPayload,
+  KpiSnapshot,
+  Message,
+  Order,
+  ServerEnvelope,
+  ServerEventName,
+  ServerEventPayloads,
+  SyncedEvent,
+} from '@shoppulse/shared-types';
 
 const TS = '2026-12-17T08:00:00.000Z';
 
@@ -34,9 +43,37 @@ export function messageFrom(payload: ChatSendPayload): Message {
   };
 }
 
+export function makeKpi(overrides: Partial<KpiSnapshot> = {}): KpiSnapshot {
+  return {
+    revenue: 300_000,
+    orders: 1,
+    aov: 300_000,
+    estimatedProfit: 120_000,
+    at: TS,
+    ...overrides,
+  };
+}
+
+export function makeMessage(overrides: Partial<Message> = {}): Message {
+  return { ...messageFrom(chatSendPayload()), ...overrides };
+}
+
 let seq = 1_700_000_000_000;
 
-export function envelope<P>(payload: P): ServerEnvelope<P> {
-  seq += 1;
-  return { seq, ts: TS, payload };
+/** Envelope với seq tự tăng, hoặc đúng `explicitSeq` nếu truyền (để dựng thứ tự seq cụ thể). */
+export function envelope<P>(payload: P, explicitSeq?: number): ServerEnvelope<P> {
+  if (explicitSeq === undefined) {
+    seq += 1;
+    return { seq, ts: TS, payload };
+  }
+  return { seq: explicitSeq, ts: TS, payload };
+}
+
+/** Một phần tử `events` của kết quả `sync:since` (và của một lô `onBatch`). */
+export function synced<E extends ServerEventName>(
+  event: E,
+  env: ServerEnvelope<ServerEventPayloads[E]>,
+): SyncedEvent {
+  // `SyncedEvent` là union theo tên sự kiện; với `E` còn generic TS không tự thu hẹp được.
+  return { event, envelope: env } as SyncedEvent;
 }

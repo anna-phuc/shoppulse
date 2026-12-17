@@ -5,6 +5,7 @@ import type {
   Message,
   Order,
   ServerEnvelope,
+  SyncedEvent,
   SyncSinceResult,
 } from '@shoppulse/shared-types';
 import { io } from 'socket.io-client';
@@ -12,10 +13,13 @@ import { describe, expectTypeOf, it } from 'vitest';
 
 import {
   RealtimeClient,
+  createBatcher,
   type AckEvents,
+  type Batcher,
   type ConnectionStatus,
   type NoAckEvents,
   type RealtimeClientOptions,
+  type RefreshResult,
 } from '../src';
 
 // Chỉ kiểm tra kiểu: file này không chạy lúc runtime.
@@ -89,5 +93,39 @@ describe('9. trạng thái và constructor', () => {
   it('constructor nhận io thật làm ioFactory', () => {
     expectTypeOf(RealtimeClient).toBeConstructibleWith(options);
     expectTypeOf(RealtimeClient).toBeConstructibleWith(options, io);
+  });
+});
+
+describe('T10. API mới', () => {
+  it('lastSeq, onBatch, onResyncRequired, setBatchWindow, simulateOffline', () => {
+    expectTypeOf(client.lastSeq).toEqualTypeOf<number>();
+    expectTypeOf(client.onBatch).parameter(0).toEqualTypeOf<(events: SyncedEvent[]) => void>();
+    expectTypeOf(client.onBatch(() => undefined)).toEqualTypeOf<() => void>();
+    expectTypeOf(client.onResyncRequired(() => undefined)).toEqualTypeOf<() => void>();
+    expectTypeOf(client.setBatchWindow).toEqualTypeOf<(ms: number) => void>();
+    expectTypeOf(client.simulateOffline(10_000)).toEqualTypeOf<boolean>();
+  });
+
+  it("option mới; refreshToken được trả 'unavailable' (D-051 mục 6)", () => {
+    expectTypeOf<RefreshResult>().toEqualTypeOf<boolean | 'unavailable'>();
+    expectTypeOf<RealtimeClientOptions['refreshToken']>().returns.toEqualTypeOf<
+      Promise<boolean | 'unavailable'>
+    >();
+    expectTypeOf<RealtimeClientOptions['batchWindowMs']>().toEqualTypeOf<number | undefined>();
+    expectTypeOf<RealtimeClientOptions['enableDemoTools']>().toEqualTypeOf<boolean | undefined>();
+    const legacy: RealtimeClientOptions = { ...options, refreshToken: () => Promise.resolve(true) };
+    expectTypeOf(legacy).toEqualTypeOf<RealtimeClientOptions>();
+  });
+
+  it('createBatcher suy ra T từ flush; immediate nhận đúng kiểu', () => {
+    const batcher = createBatcher({
+      windowMs: 250,
+      flush: (items: SyncedEvent[]) => items,
+      immediate: (item) => item.event.startsWith('chat:'),
+    });
+    expectTypeOf(batcher).toEqualTypeOf<Batcher<SyncedEvent>>();
+    expectTypeOf(batcher.push).parameter(0).toEqualTypeOf<SyncedEvent>();
+    // @ts-expect-error push sai kiểu item
+    batcher.push('order:updated');
   });
 });
