@@ -468,7 +468,7 @@ Phiên review chạy mutation trên commit `188c183`: một lỗi thật (#1) v�
 test. Cố vấn thêm hai việc còn lại của review T09 (PR #17): F2 và M27. Phiên viết test vòng 2 chỉ
 sửa `test/**` và mục này; `src/` không đổi.
 
-Tổng: 139 test (127 runtime + 12 type). Hiện 132 xanh, **7 đỏ**: O2b, O2b-u, O2b-f, O2b-f2 (lỗi
+Tổng: 127 test (115 runtime + 12 type; trước đây ghi nhầm 139). Lúc đó 120 xanh, **7 đỏ**: O2b, O2b-u, O2b-f, O2b-f2 (lỗi
 #1) và F2a, F2b, F2c. Phiên viết code làm 7 test này xanh mà **không sửa file test**.
 
 ### Helper mới
@@ -576,3 +576,32 @@ nào bị skip.
   kick lại để đặt lại backoff. Đã ghi ở D-052.
 - F2a chưa kiểm "`connect()` sau `onAuthFailed` ném lỗi vẫn chạy"; code hiện tại đáp ứng (lỗi bị bắt
   trong `callListener`, client đã `offline` nên `connect()` đi nhánh bình thường). Phiên test sẽ thêm.
+
+### Vòng 2b (phiên viết test, sau khi phiên code sửa lỗi #1 và F2)
+
+Chỉ sửa `test/**` và mục này; `src/` không đổi. Tổng: **130 test (118 runtime + 12 type), xanh hết**.
+
+Test mới / đổi:
+
+| Test                | Nội dung                                                                                                                                                                                                                                                |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| F2d                 | Sau F2a (`onAuthFailed` ném lỗi): `setToken` sang token hợp lệ rồi `connect()` → `connected`; đúng một handshake mới; không lỗi nào lọt ra, `onListenerError` vẫn 1 lần.                                                                                |
+| F2e                 | Như F2d, sau F2b (`refreshToken` reject); `refreshToken` vẫn 1 lần.                                                                                                                                                                                     |
+| O2b-f3              | `connect()` công khai lúc refresh chờ (status `offline` vì trình duyệt offline) mở handshake token-1 (server giữ câu trả lời); refresh `false` → `onAuthFailed` 1 lần; câu trả lời "nhận" tới sau không làm client `connected`, handler không nhận tin. |
+| O2b* (helper chung) | Thêm `expect(status).toBe('connecting')` ngay sau `online` lúc refresh chờ (D-052 vòng 2).                                                                                                                                                              |
+
+Mutation trên code mới (áp tạm, chạy cả suite, `git checkout -- src`):
+
+| Mutant                                                              | Kết quả                                                                           |
+| ------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| (a) bỏ guard `refreshInFlight !== null` trong `handleBrowserOnline` | bị bắt: O2b, O2b-u, O2b-f, O2b-f2                                                 |
+| (b) bỏ `socket.disconnect()` trong `failAuth()`                     | bị bắt: O2b-f3 (test mới). Trước O2b-f3 mutant này sống, đúng như phiên code nói. |
+| (c) `callRefreshToken` lỗi → `'unavailable'`                        | bị bắt: 5b, F2b, F2c, F2e                                                         |
+| (d) `onAuthFailed` trước `stop()`/`setStatus('offline')`            | bị bắt: M23                                                                       |
+| (e) `online` lúc refresh chờ báo `reconnecting`                     | bị bắt: O2b, O2b-u, O2b-f, O2b-f2 (nhờ `expect` mới trong helper chung)           |
+| (f) `callRefreshToken` không gọi `onListenerError`                  | bị bắt: F2b, F2c, F2e                                                             |
+
+Ghi chú (b): với guard của `online`, đường duy nhất còn handshake mở lúc `failAuth()` mà test tái hiện
+được là `connect()` công khai khi status `offline` trong lúc refresh chờ (`connect()` chỉ chặn theo
+status, không xét `refreshInFlight`). Vì vậy `socket.disconnect()` trong `failAuth()` không chỉ là
+phòng thủ: O2b-f3 cần nó.
