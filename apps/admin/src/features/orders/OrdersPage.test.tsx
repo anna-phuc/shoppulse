@@ -2,8 +2,9 @@ import type { OrderListItem } from '@shoppulse/shared-types';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { HttpResponse } from 'msw';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
+import { disableRtlFakeTimers, enableRtlFakeTimers } from '@/test/fakeTimers';
 import { deferred } from '@/test/msw';
 import { historyState, navigation, setLocation, startHistory } from '@/test/navigation';
 import { authenticated, renderWithStore } from '@/test/render';
@@ -30,11 +31,6 @@ function drawerCloseButton() {
   if (!button) throw new Error('Không thấy nút đóng Drawer');
   return button;
 }
-
-afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-});
 
 describe('Orders: bộ lọc trên URL', () => {
   it('(1) /admin/orders?status=pending&page=2 → request đúng query, UI hiện đúng bộ lọc', async () => {
@@ -133,12 +129,8 @@ describe('Orders: bộ lọc trên URL', () => {
       expect(calls.list).toHaveLength(1);
     });
 
-    // Đồng hồ giả không tự chạy: thời gian chỉ trôi khi test (và user-event) gọi advanceTimersByTime.
-    vi.useFakeTimers();
-    // RTL (asyncWrapper) chờ một setTimeout(0) sau mỗi thao tác user-event và chỉ tự tua đồng hồ
-    // giả khi có biến toàn cục `jest`; Vitest không có nên user-event sẽ treo. Trỏ `jest` sang
-    // đồng hồ của Vitest trong riêng test này (gỡ ở afterEach).
-    vi.stubGlobal('jest', { advanceTimersByTime: vi.advanceTimersByTime });
+    // Đồng hồ giả không tự chạy: thời gian chỉ trôi khi test (và user-event) tua.
+    enableRtlFakeTimers();
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     await user.type(screen.getByRole('searchbox', { name: 'Tìm mã đơn hoặc tên khách' }), 'nguye');
 
@@ -156,8 +148,7 @@ describe('Orders: bộ lọc trên URL', () => {
     });
     expect(navigation.router.push).not.toHaveBeenCalled();
 
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
+    disableRtlFakeTimers();
     await waitFor(() => {
       expect(calls.list).toHaveLength(2);
     });

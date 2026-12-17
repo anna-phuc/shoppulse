@@ -1,6 +1,7 @@
 import { cleanup } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, vi } from 'vitest';
 
+import { disableRtlFakeTimers } from './fakeTimers';
 import { server } from './msw';
 import { resetNavigation } from './navigation';
 
@@ -53,6 +54,7 @@ afterEach(() => {
   cleanup();
   server.resetHandlers();
   resetNavigation();
+  disableRtlFakeTimers();
   window.localStorage.clear();
   for (const pair of document.cookie.split(';')) {
     const name = pair.split('=')[0]?.trim();
