@@ -52,6 +52,12 @@ describe('Inbox.module.css', () => {
     expect(rule(rules, 'button.backButton').getPropertyValue('display')).toBe('none');
   });
 
+  it('dòng dài không đẩy rộng khung: danh sách min-width 0, avatar không co (lỗi thấy ở 375 px)', () => {
+    const rules = loadSheet().cssRules;
+    expect(rule(rules, 'section.list').getPropertyValue('min-width')).toBe('0px');
+    expect(rule(rules, '.avatar').getPropertyValue('flex')).toBe('0 0 auto');
+  });
+
   it('dưới 1280 px: ẩn cột tóm tắt', () => {
     const rules = mediaRules(loadSheet(), '(max-width: 1279.98px)');
     expect(rule(rules, 'aside.summary').getPropertyValue('display')).toBe('none');

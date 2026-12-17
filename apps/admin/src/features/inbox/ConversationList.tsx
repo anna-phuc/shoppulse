@@ -41,7 +41,9 @@ const ConversationRow = memo(function ConversationRow({
           onSelect(conversation.customerId);
         }}
       >
-        <Avatar aria-hidden>{initialOf(conversation.customerName)}</Avatar>
+        <Avatar aria-hidden className={styles.avatar}>
+          {initialOf(conversation.customerName)}
+        </Avatar>
         <span className={styles.conversationText}>
           <span className={styles.conversationTop}>
             <Typography.Text strong={unreadByAdmin > 0} className={styles.ellipsis}>

@@ -77,7 +77,9 @@ export function ChatPane({
           aria-label="Quay lại danh sách"
           onClick={onBack}
         />
-        <Avatar aria-hidden>{initialOf(conversation.customerName)}</Avatar>
+        <Avatar aria-hidden className={styles.avatar}>
+          {initialOf(conversation.customerName)}
+        </Avatar>
         <h2>{conversation.customerName}</h2>
       </header>
       <div className={styles.messagesWrap}>
