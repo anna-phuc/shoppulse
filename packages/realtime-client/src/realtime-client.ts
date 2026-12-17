@@ -53,17 +53,18 @@ export class RealtimeClient {
   constructor(opts: RealtimeClientOptions, ioFactory: typeof io = io) {
     this.opts = opts;
     this.ackTimeoutMs = opts.ackTimeoutMs ?? LIMITS.ACK_TIMEOUT_MS;
-    const reconnection = { ...DEFAULT_RECONNECTION, ...opts.reconnection };
+    // `??` từng trường (không spread) để `{ delayMs: undefined }` vẫn dùng giá trị mặc định.
+    const reconnection = opts.reconnection;
     this.socket = ioFactory(opts.url, {
       // Không tự kết nối khi tạo: app gọi connect() khi đã có token (StrictMode an toàn).
       autoConnect: false,
       transports: ['websocket'],
       // Mỗi client có Manager riêng, không dùng chung với client khác cùng URL.
       forceNew: true,
-      reconnectionDelay: reconnection.delayMs,
-      reconnectionDelayMax: reconnection.maxDelayMs,
+      reconnectionDelay: reconnection?.delayMs ?? DEFAULT_RECONNECTION.delayMs,
+      reconnectionDelayMax: reconnection?.maxDelayMs ?? DEFAULT_RECONNECTION.maxDelayMs,
       // Jitter: nhiều client rớt cùng lúc sẽ không cùng dội lại server một lúc.
-      randomizationFactor: reconnection.randomization,
+      randomizationFactor: reconnection?.randomization ?? DEFAULT_RECONNECTION.randomization,
       // `auth` là HÀM: Socket.IO gọi nó ở MỖI handshake, nên lần kết nối lại nào cũng gửi token
       // mới nhất. Nếu truyền object, token bị chụp cố định lúc tạo socket.
       auth: (cb) => {
@@ -202,6 +203,15 @@ export class RealtimeClient {
   private handleDisconnect(reason: Socket.DisconnectReason): void {
     // `io client disconnect` do chính disconnect() gây ra: đã `idle`, không làm gì thêm.
     if (this.isStoppedByUser()) return;
+
+    // `io server disconnect`: server chủ động ngắt, ở ShopPulse là lúc access token hết hạn
+    // (D-030). Socket.IO KHÔNG tự kết nối lại với lý do này. Refresh TRƯỚC rồi mới kết nối lại,
+    // để handshake kế tiếp mang token mới thay vì thử lại bằng token cũ (test 10).
+    if (reason === 'io server disconnect') {
+      this.setStatus('reconnecting');
+      void this.refreshThenReconnect();
+      return;
+    }
 
     // `transport close` (server tắt, mạng đứt), `transport error`, `ping timeout`, `parse error`:
     // Socket.IO tự reconnect theo backoff. Báo `reconnecting` ngay; `attempt` sẽ tăng theo
