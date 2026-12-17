@@ -707,6 +707,10 @@ Bổ sung (T10), không đổi mục 1–5:
   `lastSeq`, handler `on()`, bộ đếm lỗi auth. `online` chỉ kết nối lại khi `offline` do trình
   duyệt hoặc do refresh `'unavailable'` (D-051 mục 6), không kết nối lại sau `disconnect()` hay
   `onAuthFailed()`.
+- Khi `online` tới (hoặc app gọi `connect()`), client kết nối bằng token **hiện có** (`getToken()`),
+  không refresh trước; chỉ refresh khi server từ chối (`UNAUTHORIZED` ở handshake hoặc
+  `io server disconnect`). Refresh đã thành công lúc còn offline → handshake mang token mới, không
+  refresh thêm; refresh trước đó `'unavailable'` → handshake token cũ bị từ chối → refresh.
 - Tab hiện lại sau khi ẩn **hơn** 30 000 ms (`VISIBILITY_SYNC_AFTER_MS`, hằng của package) và đang
   `connected` → `sync:since`; đang có sync chờ thì không gửi thêm.
 - `simulateOffline(ms)` trả `boolean`: `true` nếu đã bắt đầu, `false` nếu không làm gì (tắt vì

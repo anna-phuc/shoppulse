@@ -148,7 +148,15 @@ describe('4. online/offline của trình duyệt', () => {
     expect(onAuthFailed).not.toHaveBeenCalled();
   });
 
-  it('O2. offline trong lúc refresh đang chờ, refresh trả true → không handshake khi còn offline; online → kết nối bằng token mới, không refresh lại', async () => {
+  /**
+   * Quy tắc chung của O2 và U-b (D-052): khi `online` tới, client kết nối bằng token HIỆN CÓ
+   * (`getToken()`), không refresh trước; chỉ refresh khi server từ chối (`UNAUTHORIZED` ở
+   * handshake hoặc `io server disconnect`).
+   * - O2: refresh đã xong (token-2 còn hạn) → handshake token-2 được nhận, không refresh thêm.
+   * - U-b: refresh trước đó `'unavailable'` (token-1 đã hết hạn) → handshake token-1 bị từ chối →
+   *   refresh → handshake token-2 → connected.
+   */
+  it('O2. offline trong lúc refresh đang chờ, refresh trả true → không handshake khi còn offline; online → kết nối bằng token hiện có (token-2), không refresh thêm', async () => {
     const browser = installFakeBrowser();
     const server = await startServer({ tokens: ['token-1', 'token-2'] });
     const test = createTestClient(server);
@@ -372,7 +380,7 @@ describe("6. refresh trả 'unavailable' (D-051 mục 6)", () => {
     expect(server.handshakes).toHaveLength(1);
   });
 
-  it("U-b. sau 'unavailable', sự kiện online → refresh lại thành công, kết nối bằng token mới, sync giữ lastSeq", async () => {
+  it("U-b. sau 'unavailable', online → kết nối bằng token hiện có (hết hạn) → bị từ chối → refresh → connected bằng token mới; sync giữ lastSeq", async () => {
     const browser = installFakeBrowser();
     const server = await startServer({ tokens: ['token-1'] });
     const { client, refreshToken, onAuthFailed, setToken, e1 } =
@@ -391,7 +399,12 @@ describe("6. refresh trả 'unavailable' (D-051 mục 6)", () => {
     browser.goOnline();
     await waitForStatus(client, 'connected');
 
-    expect(server.handshakes.at(-1)).toEqual({ token: 'token-2', accepted: true });
+    // Quy tắc của O2/U-b: online kết nối bằng token hiện có, chỉ refresh khi bị từ chối.
+    expect(server.handshakes).toEqual([
+      { token: 'token-1', accepted: true },
+      { token: 'token-1', accepted: false },
+      { token: 'token-2', accepted: true },
+    ]);
     expect(refreshToken).toHaveBeenCalledTimes(2);
     expect(onAuthFailed).not.toHaveBeenCalled();
     // Không phải đường dừng: lastSeq còn nguyên, lần nối lại vẫn xin bù.
@@ -418,6 +431,9 @@ describe("6. refresh trả 'unavailable' (D-051 mục 6)", () => {
     for (let n = 2; n <= 4; n += 1) {
       browser.goOnline();
       await refreshCalls.nthCall(n);
+      // Cùng quy tắc với O2/U-b: kết nối bằng token hiện có trước, bị từ chối mới refresh.
+      expect(server.handshakes).toHaveLength(n);
+      expect(server.handshakes.at(-1)).toEqual({ token: 'token-1', accepted: false });
       await drainMicrotasks();
       await waitForStatus(client, 'offline');
       expect(onAuthFailed).not.toHaveBeenCalled();
@@ -431,7 +447,10 @@ describe("6. refresh trả 'unavailable' (D-051 mục 6)", () => {
     browser.goOnline();
     await refreshCalls.nthCall(5);
     await waitForStatus(client, 'connected');
-    expect(server.handshakes.at(-1)).toEqual({ token: 'token-2', accepted: true });
+    expect(server.handshakes.slice(-2)).toEqual([
+      { token: 'token-1', accepted: false },
+      { token: 'token-2', accepted: true },
+    ]);
     expect(onAuthFailed).not.toHaveBeenCalled();
   });
 });
