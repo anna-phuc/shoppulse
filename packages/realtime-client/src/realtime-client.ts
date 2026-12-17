@@ -39,6 +39,16 @@ export class RealtimeClient {
   private readonly statusListeners = new Set<StatusListener>();
   private currentStatus: ConnectionStatus = 'idle';
   private currentAttempt = 0;
+  /**
+   * Đã dùng lượt refresh kể từ lần kết nối thành công gần nhất chưa. Refresh xong mà handshake
+   * vẫn `UNAUTHORIZED` ("lỗi lần 2 liên tiếp") thì bỏ cuộc thay vì refresh mãi (4b).
+   */
+  private refreshUsed = false;
+  /**
+   * Tăng mỗi lần disconnect() thủ công. Việc bất đồng bộ (refreshToken) ghi lại giá trị lúc bắt
+   * đầu; xong mà giá trị đã khác nghĩa là người dùng đã ngắt trong lúc chờ → bỏ kết quả (10d).
+   */
+  private stopGeneration = 0;
 
   constructor(opts: RealtimeClientOptions, ioFactory: typeof io = io) {
     this.opts = opts;
@@ -81,11 +91,14 @@ export class RealtimeClient {
     ) {
       return;
     }
+    this.refreshUsed = false;
     this.setStatus('connecting');
     this.socket.connect();
   }
 
   disconnect(): void {
+    // Vô hiệu hoá mọi refresh đang chờ: khi nó xong sẽ thấy thế hệ đã đổi và không kết nối lại.
+    this.stopGeneration += 1;
     // Đặt `idle` TRƯỚC khi ngắt: sự kiện `disconnect` bắn đồng bộ trong `socket.disconnect()`,
     // handler thấy `idle` sẽ biết đây là ngắt thủ công và bỏ qua.
     this.setStatus('idle');
@@ -165,7 +178,12 @@ export class RealtimeClient {
 
   private listenToSocket(): void {
     this.socket.on('connect', () => {
+      // Kết nối thành công: chuỗi lỗi auth liên tiếp kết thúc, lần lỗi sau lại được refresh.
+      this.refreshUsed = false;
       this.setStatus('connected');
+    });
+    this.socket.on('connect_error', (err) => {
+      this.handleConnectError(err);
     });
     this.socket.on('disconnect', (reason) => {
       this.handleDisconnect(reason);
@@ -195,6 +213,63 @@ export class RealtimeClient {
 
     // Socket.IO không tự thử lại và ta cũng không có cách khôi phục: dừng hẳn.
     this.setStatus('offline');
+  }
+
+  /**
+   * Handshake thất bại. Lỗi do middleware server (`next(new Error(...))`) làm socket bị huỷ
+   * (`socket.active === false`): Socket.IO KHÔNG tự thử lại, phải tự gọi `socket.connect()`.
+   * Lỗi mạng thì `socket.active` vẫn `true` và Manager tự thử lại.
+   */
+  private handleConnectError(err: Error): void {
+    if (this.isStoppedByUser()) return;
+
+    if (err.message === 'UNAUTHORIZED') {
+      // Token hết hạn/không hợp lệ. Chỉ refresh MỘT lần; đã refresh mà vẫn bị từ chối thì
+      // refresh nữa cũng vô ích → báo app đăng xuất.
+      if (this.refreshUsed) {
+        this.failAuth();
+        return;
+      }
+      void this.refreshThenReconnect();
+      return;
+    }
+
+    // Lỗi mạng: Manager tự thử lại, `reconnect_attempt` sẽ cập nhật status/attempt.
+    if (this.socket.active) return;
+
+    // Server từ chối vì lý do khác (không phải auth): không có cách tự khôi phục.
+    this.setStatus('offline');
+  }
+
+  /**
+   * Refresh token rồi kết nối lại; `auth` là hàm nên handshake mới tự đọc token mới.
+   * Không reject: refresh ném lỗi được coi như trả `false`.
+   */
+  private async refreshThenReconnect(): Promise<void> {
+    this.refreshUsed = true;
+    const generation = this.stopGeneration;
+    let refreshed: boolean;
+    try {
+      refreshed = await this.opts.refreshToken();
+    } catch {
+      refreshed = false;
+    }
+
+    // Race (10d): disconnect() được gọi trong lúc refresh đang chờ. Người dùng đã muốn dừng, nên
+    // dù refresh trả `true` cũng không được kết nối lại hay báo lỗi auth; giữ nguyên `idle`.
+    if (generation !== this.stopGeneration) return;
+
+    if (refreshed) {
+      this.socket.connect();
+    } else {
+      this.failAuth();
+    }
+  }
+
+  /** Refresh thất bại: dừng hẳn (`offline`) rồi để app đăng xuất. */
+  private failAuth(): void {
+    this.setStatus('offline');
+    this.opts.onAuthFailed();
   }
 
   /** `idle` chỉ có trước connect() đầu tiên hoặc sau disconnect() thủ công. */
