@@ -1,0 +1,47 @@
+/**
+ * Thao tác chung trên giao diện: đăng nhập bằng nút "Dùng tài khoản demo" và chờ kết nối realtime.
+ * Chỉ chờ điều kiện (auto-wait của `expect`), không chờ theo thời gian.
+ */
+import type { Page } from '@playwright/test';
+
+import { expect } from './fixtures.ts';
+
+/** Badge kết nối của Admin ở trạng thái "Live" (`aria-live`, chữ trong Tag). */
+export const adminLive = (page: Page) => page.getByText('Live', { exact: true });
+
+/** Badge kết nối của Customer: `role="img"` với tên là trạng thái (D-117). */
+export const customerConnection = (page: Page, label = 'Đã kết nối') =>
+  page.getByRole('img', { name: label, exact: true });
+
+/** Đăng nhập Admin rồi về `target` (qua `?next=`), chờ socket "Live". */
+export async function loginAdmin(page: Page, target = '/admin'): Promise<void> {
+  await page.goto(`/admin/login?next=${encodeURIComponent(target)}`);
+  await page.getByRole('button', { name: 'Dùng tài khoản demo' }).click();
+  await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
+  await page.waitForURL((url) => `${url.pathname}${url.search}` === target);
+  await expect(adminLive(page)).toBeVisible();
+}
+
+/**
+ * Đăng nhập Customer rồi về `target` (qua `?next=`), chờ socket "Đã kết nối". Nút "Dùng tài khoản
+ * demo" của Customer điền và gửi luôn (khác Admin chỉ điền form).
+ */
+export async function loginCustomer(page: Page, target = '/orders'): Promise<void> {
+  await page.goto(`/login?next=${encodeURIComponent(target)}`);
+  await page.getByRole('button', { name: 'Dùng tài khoản demo' }).click();
+  await page.waitForURL((url) => `${url.pathname}${url.search}` === target);
+  await expect(customerConnection(page)).toBeVisible();
+}
+
+/** Card đơn trên Portal khách: `CardActionArea` là link, tiêu đề `h2` là "Đơn #<mã>". */
+export const customerOrderCard = (page: Page, code: string) =>
+  page
+    .getByRole('link')
+    .filter({ has: page.getByRole('heading', { name: new RegExp(`#${code}$`) }) });
+
+/** Dòng đơn trong bảng Orders của Admin. */
+export const adminOrderRow = (page: Page, code: string) =>
+  page.getByRole('row').filter({ has: page.getByText(code, { exact: true }) });
+
+/** Thời điểm hiện tại theo đồng hồ của Node (đo thời gian phản hồi, ghi vào annotation). */
+export const now = () => performance.now();
