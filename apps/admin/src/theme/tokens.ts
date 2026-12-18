@@ -42,8 +42,6 @@ const contrastToken: Record<ThemeMode, ThemeConfig['token']> = {
     colorLinkHover: '#c4c1ff',
     colorLinkActive: DARK_BRAND_TEXT,
     colorPrimaryText: DARK_BRAND_TEXT,
-    // Seed đỏ sáng hơn: algorithm tối ra #dc6966, 4,9:1 trên nền nổi (mặc định #dc4446: 3,9:1).
-    colorError: '#ff7875',
   },
 };
 
@@ -63,6 +61,8 @@ const tagToken: Record<ThemeMode, NonNullable<ThemeConfig['components']>['Tag']>
   },
   dark: {
     geekblue7: '#7f9ef3',
+    // "Mất kết nối": đỏ của theme tối trên nền đỏ tối chỉ 4,0:1.
+    colorError: '#f37370',
   },
 };
 
@@ -78,9 +78,15 @@ export const THEMES: Record<ThemeMode, ThemeConfig> = {
     components: {
       Menu: { itemSelectedColor: DARK_BRAND_TEXT },
       Tag: tagToken.dark,
-      // Nền đỏ của nút danger chính đủ sáng để chữ trắng không còn đọc được (3,4:1): dùng chữ tối, như AntD
-      // tự chọn cho Tag solid trên nền sáng.
-      Button: { dangerColor: 'rgba(0, 0, 0, 0.88)' },
+      // Nút danger ("Huỷ đơn" trong Drawer): đỏ của theme tối #dc4446 chỉ 3,9:1 trên nền nổi. Đỏ sáng hơn (bảng
+      // màu tối của seed #ff7875) đạt 4,9:1; trên nền đỏ đó chữ trắng chỉ 3,4:1 nên nút danger chính dùng chữ
+      // tối, như AntD tự chọn cho Tag solid trên nền sáng. Chỉ trong `Button`: màu đỏ của chỗ khác giữ nguyên.
+      Button: {
+        colorError: '#dc6966',
+        colorErrorHover: '#e89590',
+        colorErrorActive: '#ad5553',
+        dangerColor: 'rgba(0, 0, 0, 0.88)',
+      },
     },
   },
 };

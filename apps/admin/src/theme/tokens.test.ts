@@ -79,11 +79,15 @@ describe('theme tokens', () => {
 
     it.each(THEME_MODES)('%s: đỏ (nút danger, Tag "Mất kết nối")', (mode) => {
       const t = theme.getDesignToken(THEMES[mode]);
-      for (const bg of [t.colorBgContainer, t.colorBgElevated, t.colorErrorBg]) {
-        expect(contrastRatio(t.colorError, bg)).toBeGreaterThanOrEqual(AA);
+      const button = THEMES[mode].components?.Button;
+      const buttonRed = button?.colorError ?? t.colorError;
+      for (const bg of [t.colorBgContainer, t.colorBgElevated]) {
+        expect(contrastRatio(buttonRed, bg)).toBeGreaterThanOrEqual(AA);
       }
-      const dangerText = THEMES[mode].components?.Button?.dangerColor ?? t.colorTextLightSolid;
-      expect(contrastRatio(dangerText, t.colorError)).toBeGreaterThanOrEqual(AA);
+      const dangerText = button?.dangerColor ?? t.colorTextLightSolid;
+      expect(contrastRatio(dangerText, buttonRed)).toBeGreaterThanOrEqual(AA);
+      const tagRed = THEMES[mode].components?.Tag?.colorError ?? t.colorError;
+      expect(contrastRatio(tagRed, t.colorErrorBg)).toBeGreaterThanOrEqual(AA);
     });
 
     it.each(THEME_MODES)('%s: placeholder trên nền ô nhập', (mode) => {

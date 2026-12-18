@@ -1756,7 +1756,7 @@ Bổ sung (T10), không đổi mục 1–5:
   - Admin `theme/tokens.ts`, mỗi theme một bộ: chữ mô tả/cấp 3 (0,45 → 0,58 sáng, 0,55 tối), placeholder, link
     (sáng: màu thương hiệu; tối: tint sáng, vì algorithm tối giữ màu thương hiệu tối, đủ cho nền nút chữ trắng
     nhưng không đủ cho chữ), `colorPrimaryText` tối (logo dùng token này thay `colorPrimary`), mục menu đang chọn
-    tối, đỏ (`#cf1322` sáng; seed sáng hơn ở tối, nút danger chính tối dùng chữ tối), màu chữ `Tag` (preset và
+    tối, đỏ (`#cf1322` sáng; ở tối chỉ đổi trong `Button` và `Tag`: đỏ sáng hơn, nút danger chính dùng chữ tối), màu chữ `Tag` (preset và
     trạng thái, chỉ trong `Tag`). Test `tokens.test` tính tỉ lệ tương phản từ `theme.getDesignToken`.
   - Admin `AccountMenu`: `aria-label` chứa email đang hiện (WCAG 2.5.3).
   - Customer: `contrastThreshold: 4.5` (MUI chọn chữ tối khi chữ trắng < 4,5:1: Chip info/warning); Fab chat chỉ
