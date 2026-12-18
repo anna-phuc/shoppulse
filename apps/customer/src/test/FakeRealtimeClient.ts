@@ -89,7 +89,10 @@ export class FakeRealtimeClient implements RealtimeClientLike {
    * Phát một sự kiện server → client tới mọi handler đã đăng ký cho `event`, theo thứ tự đăng ký. Không
    * lọc version, không bỏ trùng `seq` (việc đó của app/realtime-client).
    */
-  emitEvent<E extends ServerEventName>(event: E, envelope: ServerEnvelope<ServerEventPayloads[E]>): void {
+  emitEvent<E extends ServerEventName>(
+    event: E,
+    envelope: ServerEnvelope<ServerEventPayloads[E]>,
+  ): void {
     for (const { cb } of [...(this.handlers.get(event) ?? [])]) cb(envelope);
   }
 

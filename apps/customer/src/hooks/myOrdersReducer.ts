@@ -1,4 +1,9 @@
-import { orderGroupOf, type MeOrdersResponse, type Order, type OrderGroup } from '@shoppulse/shared-types';
+import {
+  orderGroupOf,
+  type MeOrdersResponse,
+  type Order,
+  type OrderGroup,
+} from '@shoppulse/shared-types';
 
 import { compareNewestFirst, isNewer, mergeOrder } from './orderEvents';
 
@@ -125,7 +130,10 @@ export function myOrdersReducer(state: MyOrdersState, action: MyOrdersAction): M
         leaving: false,
       }));
       // Hold-and-replay: ảnh chụp có thể được đọc trước khi các sự kiện này commit.
-      const items = state.held.reduce((acc, event) => applyOrderEvent(acc, event, context), snapshot);
+      const items = state.held.reduce(
+        (acc, event) => applyOrderEvent(acc, event, context),
+        snapshot,
+      );
       return {
         ...state,
         status: 'ready',

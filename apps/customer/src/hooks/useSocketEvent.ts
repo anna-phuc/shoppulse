@@ -1,11 +1,7 @@
 'use client';
 
 import type { ServerEventHandler } from '@shoppulse/realtime-client';
-import type {
-  ServerEnvelope,
-  ServerEventName,
-  ServerEventPayloads,
-} from '@shoppulse/shared-types';
+import type { ServerEnvelope, ServerEventName, ServerEventPayloads } from '@shoppulse/shared-types';
 import { useEffect, useLayoutEffect, useRef } from 'react';
 
 import { useSocket } from '@/contexts/SocketContext';
