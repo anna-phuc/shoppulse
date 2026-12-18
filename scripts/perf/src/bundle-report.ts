@@ -1,0 +1,111 @@
+/**
+ * First-load JS theo route của Admin và Customer (T21, D-124), từ bản build hiện có trong `.next`
+ * (`route-bundle-stats.json` của Next 16). Thô, gzip (mức 9) và brotli tính từng chunk bằng `node:zlib`.
+ *
+ * Build trước bằng `pnpm -F @shoppulse/perf build` (bản giống deploy: Admin có demo tools). Xem module
+ * nào nằm ở đâu: `pnpm -F @shoppulse/admin exec next analyze` (Turbopack, có sẵn trong Next 16).
+ *
+ *   node src/bundle-report.ts [--compare results/<file>-bundle.json]
+ */
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { parseArgs } from 'node:util';
+import { brotliCompressSync, gzipSync } from 'node:zlib';
+
+import {
+  buildBundleReport,
+  compareReports,
+  kb,
+  parseRouteBundleStats,
+  signedKb,
+  type BundleReport,
+  type ChunkSize,
+} from './lib/bundle.ts';
+import { REPO_ROOT, RESULTS_DIR } from './lib/env.ts';
+import { gitState, readBuildMarker } from './lib/machine.ts';
+import { table } from './lib/markdown.ts';
+
+const { values } = parseArgs({ options: { compare: { type: 'string' } } });
+
+function reportFor(app: 'admin' | 'customer'): BundleReport {
+  const appDir = path.join(REPO_ROOT, 'apps', app);
+  const statsFile = path.join(appDir, '.next/diagnostics/route-bundle-stats.json');
+  if (!existsSync(statsFile)) {
+    throw new Error(
+      `Không có ${path.relative(REPO_ROOT, statsFile)}. Chạy pnpm -F @shoppulse/perf build trước. Nếu bản Next mới đổi tên file này, dùng "next analyze --output" rồi "next analyze export".`,
+    );
+  }
+  const stats = parseRouteBundleStats(JSON.parse(readFileSync(statsFile, 'utf8')));
+  const cache = new Map<string, ChunkSize>();
+  return buildBundleReport(app, stats, (chunkPath) => {
+    let size = cache.get(chunkPath);
+    if (!size) {
+      const buf = readFileSync(path.join(appDir, chunkPath));
+      size = {
+        raw: buf.length,
+        gzip: gzipSync(buf, { level: 9 }).length,
+        brotli: brotliCompressSync(buf).length,
+      };
+      cache.set(chunkPath, size);
+    }
+    return size;
+  });
+}
+
+const reports = [reportFor('admin'), reportFor('customer')];
+const marker = readBuildMarker();
+const git = gitState();
+const stamp = new Date().toISOString().replaceAll(':', '-');
+
+const sections = reports.map(
+  (report) => `### ${report.app === 'admin' ? 'Admin' : 'Customer'}
+
+${table(
+  ['Route', 'Chunk', 'Thô (KB)', 'Gzip (KB)', 'Brotli (KB)', 'Riêng route, thô (KB)'],
+  report.routes.map((r) => [
+    r.route,
+    String(r.chunks),
+    kb(r.raw),
+    kb(r.gzip),
+    kb(r.brotli),
+    kb(r.ownRaw),
+  ]),
+)}
+
+Dùng chung cho mọi route: ${String(report.shared.chunks)} chunk, ${kb(report.shared.raw)} KB thô / ${kb(report.shared.gzip)} KB gzip / ${kb(report.shared.brotli)} KB brotli.`,
+);
+
+let compareSection = '';
+if (values.compare) {
+  const before = (JSON.parse(readFileSync(values.compare, 'utf8')) as { reports: BundleReport[] })
+    .reports;
+  const deltas = compareReports(before, reports);
+  compareSection = `\n## So với ${path.basename(values.compare)}\n\n${table(
+    ['App', 'Route', 'Thô trước', 'Thô sau', 'Δ thô', 'Gzip trước', 'Gzip sau', 'Δ gzip'],
+    deltas.map((d) => [
+      d.app,
+      d.route,
+      d.rawBefore === null ? '–' : kb(d.rawBefore),
+      d.rawAfter === null ? '–' : kb(d.rawAfter),
+      signedKb(d.rawBefore, d.rawAfter),
+      d.gzipBefore === null ? '–' : kb(d.gzipBefore),
+      d.gzipAfter === null ? '–' : kb(d.gzipAfter),
+      signedKb(d.gzipBefore, d.gzipAfter),
+    ]),
+  )}\n`;
+}
+
+const md = `# Bundle ${stamp}
+
+- Nguồn: \`.next/diagnostics/route-bundle-stats.json\` (Next 16, Turbopack). "First load" = mọi chunk JS route cần lúc tải đầu. Next ≤ 15 in cột này đã nén gzip; ở đây ghi cả thô, gzip (mức 9) và brotli.
+- Build: ${marker ? `${marker.profile ? 'CÓ --profile (không phải bản deploy)' : 'giống deploy'}, demo tools, ${marker.builtAt}, git ${marker.gitHead}${marker.gitDirty ? ' (dirty)' : ''}` : 'không rõ (không phải build của @shoppulse/perf)'}; git lúc đo ${git.head}${git.dirty ? ' (dirty)' : ''}
+
+${sections.join('\n\n')}
+${compareSection}`;
+
+mkdirSync(RESULTS_DIR, { recursive: true });
+const base = path.join(RESULTS_DIR, `${stamp}-bundle`);
+writeFileSync(`${base}.json`, `${JSON.stringify({ marker, git, reports }, null, 2)}\n`);
+writeFileSync(`${base}.md`, md);
+console.log(md);
+console.log(`[perf] Kết quả: ${base}.md và .json (dùng .json cho --compare lần sau)`);
