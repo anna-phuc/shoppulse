@@ -1,0 +1,71 @@
+/**
+ * Điều kiện đo ghi kèm mỗi file kết quả (D-124): máy, nguồn điện, Node, git, bản build.
+ */
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import { REPO_ROOT, RESULTS_DIR } from './env.ts';
+
+export const BUILD_MARKER = path.join(RESULTS_DIR, '.last-build.json');
+
+export type BuildMarker = {
+  profile: boolean;
+  builtAt: string;
+  gitHead: string;
+  gitDirty: boolean;
+  demoTools: boolean;
+};
+
+function run(command: string, args: string[]): string | null {
+  try {
+    return execFileSync(command, args, {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+  } catch {
+    return null;
+  }
+}
+
+export function gitState(): { head: string; dirty: boolean } {
+  const head = run('git', ['-C', REPO_ROOT, 'rev-parse', '--short', 'HEAD']) ?? 'unknown';
+  const status = run('git', ['-C', REPO_ROOT, 'status', '--porcelain']) ?? '';
+  return { head, dirty: status !== '' };
+}
+
+export function readBuildMarker(): BuildMarker | null {
+  if (!existsSync(BUILD_MARKER)) return null;
+  return JSON.parse(readFileSync(BUILD_MARKER, 'utf8')) as BuildMarker;
+}
+
+export type Machine = {
+  model: string | null;
+  cpu: string;
+  cores: number;
+  memoryGb: number;
+  os: string;
+  /** Dòng đầu của `pmset -g batt` (macOS): đang cắm sạc hay chạy pin. */
+  power: string | null;
+  lowPowerMode: boolean | null;
+  node: string;
+};
+
+export function machineInfo(): Machine {
+  const isMac = process.platform === 'darwin';
+  const lowPower = isMac ? run('pmset', ['-g']) : null;
+  const match = lowPower?.match(/lowpowermode\s+(\d)/);
+  return {
+    model: isMac ? run('sysctl', ['-n', 'hw.model']) : null,
+    cpu: os.cpus()[0]?.model ?? 'unknown',
+    cores: os.cpus().length,
+    memoryGb: Math.round(os.totalmem() / 1024 ** 3),
+    os: isMac
+      ? `macOS ${run('sw_vers', ['-productVersion']) ?? ''}`
+      : `${os.type()} ${os.release()}`,
+    power: isMac ? (run('pmset', ['-g', 'batt'])?.split('\n')[0] ?? null) : null,
+    lowPowerMode: match ? match[1] === '1' : null,
+    node: process.version,
+  };
+}
