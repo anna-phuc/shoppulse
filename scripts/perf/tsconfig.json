@@ -1,0 +1,9 @@
+{
+  "extends": "@shoppulse/config/tsconfig.node.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM"],
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true
+  },
+  "include": ["src", "*.config.ts"]
+}
