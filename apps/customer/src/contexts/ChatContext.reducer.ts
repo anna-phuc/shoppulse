@@ -11,6 +11,14 @@ export type OutboxEntry = {
   status: 'sending' | 'failed';
 };
 
+/**
+ * Thông báo cho live region (trình đọc màn hình): tin mới của shop, hoặc một tin gửi lỗi. `seq` tăng mỗi lần để
+ * UI phân biệt hai thông báo giống chữ. Tin tải từ lịch sử không được đọc.
+ */
+export type ChatNotice =
+  | { seq: number; kind: 'shopMessage'; text: string }
+  | { seq: number; kind: 'sendFailed' };
+
 /** `idle` = chưa tải (lười); `loading`; `ready`; `error`. */
 export type LoadStatus = 'idle' | 'loading' | 'ready' | 'error';
 
@@ -58,6 +66,7 @@ export type ChatState = {
   pageVisible: boolean;
   /** Có tin của shop cần báo `chat:read`; provider gửi khi đã kết nối rồi dispatch `readSent`. */
   readPending: boolean;
+  liveNotice: ChatNotice | null;
 };
 
 export type ChatAction =
@@ -111,6 +120,7 @@ export const initialChatState: ChatState = {
   shopReadAt: null,
   pageVisible: true,
   readPending: false,
+  liveNotice: null,
 };
 
 /** Khách đang nhìn hội thoại: widget mở và tab đang hiện. Tin của shop tới lúc này là đã đọc. */
@@ -196,8 +206,12 @@ function receiveMessage(state: ChatState, message: Message): ChatState {
     conversationId: state.conversationId ?? message.conversationId,
   };
   if (messages !== state.messages && message.sender === 'admin') {
-    // Tin của shop tắt "đang gõ" ngay (như T15).
-    next = { ...next, typingFromShop: false };
+    // Tin của shop tắt "đang gõ" ngay (như T15) và được đọc lên.
+    next = {
+      ...next,
+      typingFromShop: false,
+      liveNotice: { seq: (state.liveNotice?.seq ?? 0) + 1, kind: 'shopMessage', text: message.text },
+    };
     // Chưa có ảnh chụp hội thoại → đếm mọi tin; `conversationLoaded` sẽ tính lại từ đầu.
     const counted =
       message.readAt === null &&
@@ -349,7 +363,10 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       // Không còn mục: tin thật đã tới (sự kiện trước, ack hết giờ sau) → giữ tin đã gửi, không báo lỗi.
       const index = state.outbox.findIndex((entry) => entry.clientId === action.clientId);
       if (index === -1 || state.outbox[index]?.status === 'failed') return state;
-      return setOutboxStatus(state, index, 'failed');
+      return {
+        ...setOutboxStatus(state, index, 'failed'),
+        liveNotice: { seq: (state.liveNotice?.seq ?? 0) + 1, kind: 'sendFailed' },
+      };
     }
     case 'sendDiscarded':
       if (
