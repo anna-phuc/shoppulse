@@ -4,7 +4,7 @@ A real-time sales dashboard: orders, KPIs, inventory and chat stream live over S
 
 <!-- Demo GIF (docs/demo.gif) will be added here after deployment. -->
 
-**Live demo: coming in the next commit.**
+**Live demo (Admin): <https://shoppulseanna.vercel.app/admin>**
 Demo account: `admin@shoppulse.dev` / `Admin@12345`, or click **"Dùng tài khoản demo"** (Use demo account) on the sign-in page.
 
 ## Try it in 1 minute
