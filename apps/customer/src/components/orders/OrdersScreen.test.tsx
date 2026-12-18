@@ -11,6 +11,7 @@ import { http, HttpResponse } from 'msw';
 import { Profiler } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
+import { LOCALE_STORAGE_KEY } from '@/i18n/localeStore';
 import { onlyFakeClient } from '@/test/FakeRealtimeClient';
 import { currentUrl, setLocation } from '@/test/navigation';
 import { api, deferred, sessionBody, server } from '@/test/msw';
@@ -229,6 +230,17 @@ describe('OrdersScreen: trạng thái tải', () => {
     expect(within(link).getByText('3 sản phẩm')).toBeTruthy();
     expect(within(link).getByText(/420\.000/)).toBeTruthy();
     expect(within(link).getByText('Chờ xác nhận')).toBeTruthy();
+  });
+
+  it('tiếng Anh: số ít/số nhiều của số sản phẩm', async () => {
+    window.localStorage.setItem(LOCALE_STORAGE_KEY, 'en');
+    const single = makeOrder(7, {
+      items: [{ productId: 'p_1', name: 'Áo thun', qty: 1, price: 150_000, cost: 90_000 }],
+      total: 150_000,
+    });
+    await showOrders({ processing: [single, makeOrder(6)] });
+    expect(within(await findCard('SP7')).getByText('1 item')).toBeTruthy();
+    expect(within(card('SP6')).getByText('3 items')).toBeTruthy();
   });
 
   it('đang tải → Skeleton; rỗng → câu thân thiện theo tab', async () => {

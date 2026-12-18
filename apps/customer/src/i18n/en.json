@@ -46,6 +46,7 @@
   "orders.status.delivered": "Delivered",
   "orders.status.cancelled": "Cancelled",
   "orders.code": "Order #{code}",
+  "orders.itemCountOne": "1 item",
   "orders.itemCount": "{count} items",
   "orders.placedAt": "Placed {date}",
   "orders.total": "Total",

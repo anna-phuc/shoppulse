@@ -17,6 +17,7 @@ import { StatusChip } from './StatusChip';
 export function OrderCard({ order }: { order: Order }) {
   const t = useT();
   const format = useOrderFormat();
+  const count = itemCount(order);
   return (
     <Card data-order-id={order.id}>
       <CardActionArea component={Link} href={`/orders/${encodeURIComponent(order.id)}`}>
@@ -47,7 +48,7 @@ export function OrderCard({ order }: { order: Order }) {
             }}
           >
             <Typography variant="body2">
-              {t('orders.itemCount', { count: itemCount(order) })}
+              {t(count === 1 ? 'orders.itemCountOne' : 'orders.itemCount', { count })}
             </Typography>
             <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
               {format.money(order.total)}

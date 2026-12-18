@@ -46,6 +46,7 @@
   "orders.status.delivered": "Đã giao",
   "orders.status.cancelled": "Đã huỷ",
   "orders.code": "Đơn #{code}",
+  "orders.itemCountOne": "1 sản phẩm",
   "orders.itemCount": "{count} sản phẩm",
   "orders.placedAt": "Đặt lúc {date}",
   "orders.total": "Tổng tiền",
