@@ -1662,3 +1662,50 @@ Bổ sung (T10), không đổi mục 1–5:
   sửa, được canh bằng `fixtures.schema.test.ts` (chạy chúng qua schema shared-types).
 - **Selector E2E** theo role/label; chỉ đọc class MUI/AntD (`Mui-active`, `.ant-select`) ở chỗ component thư
   viện không có role cho trạng thái đó, ghi lý do tại chỗ. Không thêm `data-testid` nào vào code app.
+
+## D-123 – Lần tải đầu lỗi thì tự tải lại khi socket về `connected` (PR `feat/reload-on-reconnect`)
+- **Bối cảnh:** TEST-PLAN §6 (T20). Mở trang khi đang offline hoặc server Railway đang ngủ, lần tải đầu của danh
+  sách lỗi; sau khi nối lại, trang vẫn ở "Không tải được…" + "Thử lại" dù socket đã "Live".
+- **Quy tắc chung (Admin và Customer):**
+  - Kích hoạt khi trạng thái realtime chuyển từ khác `connected` sang `connected`: lần nối đầu của phiên
+    (`connecting → connected`, ca server đang ngủ), sau `offline` hoặc `reconnecting`. Không theo `online` của
+    trình duyệt: server ngủ không phát `offline`; socket `connected` nghĩa là server đã trả lời và token dùng được.
+  - Chỉ tải lại phần **lỗi lần đầu**: lần tải gần nhất lỗi và **chưa từng có dữ liệu**. Đã có dữ liệu (kể cả khi
+    lần tải lại nền lỗi: Admin "đang hiện dữ liệu cũ", Customer cảnh báo nhẹ) → không đụng. Đang tải → không đụng.
+  - Một lần mỗi lần chuyển sang `connected`. Tải lại lỗi tiếp thì chờ lần nối sau hoặc "Thử lại"; không tự thử lại
+    khi vẫn `connected` (tránh vòng lặp khi server lỗi kéo dài).
+- **Admin** (`store/realtime/reloadOnReconnect.ts`, đăng ký trong `registerRealtimeListeners`): listener với
+  `predicate` so `previous.connection.status`. Entry `rejected`, `data === undefined`, còn subscription
+  (`api.util.getMiddlewareState().getSubscriptionCount`, API công khai của RTK 2.16) →
+  `initiate(arg, { subscribe: false, forceRefetch: true })`. Không dùng `refetchOnReconnect` của RTK: nó tải lại
+  **mọi** query còn subscription (kể cả đã có dữ liệu, việc của `sync:since`) và theo `online` của trình duyệt.
+  - **Bảng endpoint tường minh** (`RELOADERS`, 8 endpoint query/infiniteQuery), mỗi dòng có kiểu riêng: `api` gốc
+    khai báo `endpoints: () => ({})` nên tra theo tên sẽ phải ép kiểu. Test nạp mọi file có `injectEndpoints`
+    trong `src` rồi so với `api.endpoints` lúc chạy: thêm endpoint mà quên khai thì đỏ.
+  - `getMessages` (infinite) tải lại từ `initialPageParam` như lần đầu; sự kiện chat tới lúc đang tải vẫn do
+    listener D-057 giữ và áp lại.
+- **Customer:** `SocketApi.subscribeReconnect(cb)` (trong `SocketController`, tự nhớ trạng thái trước vì
+  `onStatusChange` báo cả khi chỉ `attempt` đổi) và hook `useReconnected` (cùng khuôn `useResyncRequired`).
+  `useMyOrders`/`useOrder`: `status === 'error'` → `reloadRequested` (về `loading` như "Thử lại"; `notFound` của
+  404/400 là kết quả, không tải lại). `ChatProvider`: hội thoại hoặc trang tin mới nhất `error` → `retryLoad`
+  (chỉ phần lỗi; trang tin cũ hơn lỗi thì đã có tin, không đụng). Reducer không đổi.
+  - **Không render lại khi mạng chập chờn (D-117):** hook không đọc `ConnectionStatusContext`; callback đi qua
+    `SocketContext` (value không đổi) và chỉ dispatch khi có phần lỗi (điều kiện đọc từ state đã commit qua ref
+    của `useLatest`), nên danh sách đã có dữ liệu không render lần nào khi nối lại. Không dựa vào bail-out của
+    `useReducer` (React vẫn gọi lại hàm component). Khe "REST đầu ↔ kết nối đầu" của D-120 với danh sách đã có
+    dữ liệu vẫn không xử lý (ngoài phạm vi: đã có dữ liệu thì không đụng).
+- **Tương tác:** nối lại có `lastSeq > 0` thì `sync:since` chạy song song với request tải lại; sự kiện bù tới lúc
+  request đang chạy: Customer hold-and-replay (D-120) / gộp trang (D-121); Admin entry lỗi lần đầu không có `data`
+  nên listener vá cache bỏ qua, ảnh chụp REST là bản đầy đủ. `sync:since` lỗi → `resyncRequired`: Admin
+  `invalidateTags` gặp request đang chạy thì RTK không gửi thêm; Customer `reloadRequested` huỷ request của ta và
+  gửi request mới (tối đa 1 request thừa, đã huỷ). D-116/D-119 không đổi: socket chỉ kết nối sau `authenticated`.
+  Request tải lại đi qua `baseQueryWithReauth`/`apiFetch` (mutex refresh D-104, D-045).
+- **Giới hạn chấp nhận (cố vấn duyệt):** request lần đầu còn **đang chạy** lúc socket về `connected` rồi mới lỗi
+  thì không có lần `connected` nào sau đó → người dùng vẫn bấm "Thử lại" như trước. Không thêm cơ chế tự thử lại,
+  vì dễ thành vòng lặp khi server lỗi kéo dài.
+- **Test:** Admin `reloadOnReconnect.test.tsx`; Customer thêm vào `OrdersScreen.test`, `OrderDetailScreen.test`,
+  `ChatContext.test`, `socket.test`, `renderCount.test`. Ca "không request thừa" dùng sentinel: một query khác lỗi
+  lần đầu trong cùng cây (Admin `getOrder`, Customer hội thoại chat) được tải lại thì lượt nối đó đã chạy xong;
+  Admin còn kiểm đồng bộ `getRunningQueriesThunk` ngay sau dispatch. E2E `offline-recovery.spec.ts` (project
+  `parallel`): giữ `GET /orders` đầu, offline, cho request lỗi mạng, online → bảng tự hiện, đúng 1 request tải lại.
+  Mutation: TEST-PLAN §5.5.

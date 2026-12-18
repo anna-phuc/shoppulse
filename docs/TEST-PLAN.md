@@ -262,6 +262,23 @@ Kết quả lần chạy cuối, mỗi mutant chạy riêng rồi khôi phục, 
 | --- | --- | --- |
 | CV-M1 | Ngưỡng lines 70 → 100 | Bắt: `realtime-client` thoát mã 1 ("Coverage for lines (99.41%) does not meet global threshold (100%)"); `shared-types` vẫn xanh vì đã 100%. Khôi phục 70 |
 
+### 5.5 Mutation của D-123 (tải lại khi nối lại)
+
+Mỗi mutant sửa tạm, chạy test liên quan, `git checkout -- <file>`, `git status` sạch giữa các lần.
+
+| # | Mutant | Test bắt | Kết quả |
+| --- | --- | --- | --- |
+| AM1 | Admin: listener không tải lại gì | `reloadOnReconnect.test`: 503 → nối đầu; lỗi mạng → nối lại; sentinel của "đã có dữ liệu", "không còn ai xem", "một lần mỗi lần nối" | Bắt (5 test) |
+| AM2 | Admin: tải lại mọi entry còn subscription không đang chạy (bỏ điều kiện `rejected` + chưa có `data`) | "đã có dữ liệu → không request thừa" (request `getOrders` đang bay ngay sau dispatch) | Bắt. Test "không còn ai xem" đỏ theo do request thừa của test trước rơi vào handler của nó; chạy riêng thì xanh |
+| AM3 | Admin: bỏ kiểm subscription | "entry lỗi nhưng không còn ai xem → không tải lại" | Bắt. Test "một lần mỗi lần nối" đỏ theo (request thừa của test trước); chạy riêng thì xanh |
+| CM1a | Customer `useMyOrders` không tải lại khi nối lại | `OrdersScreen.test`: 503 → nối đầu; lỗi mạng → nối lại | Bắt (2 test) |
+| CM1b | Customer `useOrder` không tải lại khi nối lại | `OrderDetailScreen.test`: 503 → nối lại | Bắt |
+| CM1c | Customer chat không `retryLoad` khi nối lại | `ChatContext.test` (2 test) + 3 test dùng hội thoại làm sentinel | Bắt (5 test) |
+| CM2 | Customer `useMyOrders` tải lại cả khi đã có dữ liệu (bỏ điều kiện `error`) | "đã có danh sách → không request thừa", "tải lại nền lỗi → không tải lại", 2 test đếm render, "lỗi mạng → nối lại" (nối lúc đang tải huỷ request đầu) | Bắt (5 test) |
+| CM3 | Customer `useReconnected` đọc `useConnectionStatus()` thay vì `subscribeReconnect` | `renderCount.test` (useMyOrders + useOrder đã có dữ liệu, mạng chập chờn → 0 render) và test đếm render có sẵn của `OrdersScreen` | Bắt (2 test) |
+| CM4 | Customer `useOrder` tải lại cả `notFound` | `OrderDetailScreen.test`: 404 → nối lại không tải lại | Bắt |
+| E-M12 | Admin như AM1, build lại Admin, chạy E2E D-123 | `offline-recovery.spec.ts` "D-123" | Bắt: dòng đơn không hiện, bảng giữ trạng thái lỗi |
+
 ## 6. Bug tìm được trong T20
 
 Không tìm thấy lỗi trong code ứng dụng. Mọi test E2E và case QC xanh trên code hiện tại; các mutant sống đều có
@@ -277,6 +294,9 @@ Quan sát (đã ghi vào D-122, không phải lỗi so với SPEC):
   không có cache để vá. Đã tái hiện có chủ đích (giữ `GET /orders` 1,5 giây rồi offline) và sửa test: chờ dòng
   có mã đơn. Về phía app: lần tải đầu lỗi khi offline thì sau khi nối lại bảng không tự tải lại (vẫn ở trạng thái
   lỗi, có nút "Thử lại"). Cố vấn đã quyết đây là **cải tiến sẽ làm ở PR `feat/reload-on-reconnect` (D-123)**;
-  PR T20 không sửa code app.
+  PR T20 không sửa code app. **Đã sửa ở D-123:** socket về `connected` thì app tự tải lại các request lỗi lần
+  đầu (Admin mọi query RTK, Customer đơn hàng và chat); E2E "D-123" trong `offline-recovery.spec.ts` tái hiện đúng
+  kịch bản này (giữ `GET /orders` đầu, offline, request lỗi mạng, online → bảng tự hiện, không bấm nút). Mutation
+  ở §5.5.
 - C6 từng đỏ khi chạy `--repeat-each=6 --workers=3`: trong 10 giây chờ, các test song song tạo hơn 18 đơn và đẩy
   2 đơn của C6 ra khỏi 20 dòng đầu. Sửa test: tìm theo mã đơn.
