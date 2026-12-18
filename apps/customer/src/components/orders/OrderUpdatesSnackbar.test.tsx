@@ -32,6 +32,14 @@ function advance(ms: number) {
 }
 
 /**
+ * Cho thời gian trôi trong lúc một Snackbar đang hiện, chia nhiều bước `act`: nếu Snackbar đóng sớm hơn
+ * 4 giây, hiệu ứng đóng kịp chạy xong trong các bước sau và cái kế tiếp hiện ra (test thấy ngay).
+ */
+function advanceShown(ms: number) {
+  for (let left = ms; left > 0; left -= 1_000) advance(Math.min(1_000, left));
+}
+
+/**
  * Hết 4 giây rồi chờ hiệu ứng đóng chạy xong (Grow của MUI < 500 ms). Hai bước `act` riêng: cập nhật state
  * trong một `act` chỉ được React áp khi `act` kết thúc, nên hẹn giờ của bước sau bắt đầu từ mốc đó.
  */
@@ -51,14 +59,14 @@ describe('OrderUpdatesSnackbar', () => {
     );
 
     expect(notices()).toEqual(['Đơn #SP1 đã chuyển sang Đã xác nhận']);
-    advance(SNACKBAR_MS - 1);
+    advanceShown(SNACKBAR_MS - 1);
     expect(notices()).toEqual(['Đơn #SP1 đã chuyển sang Đã xác nhận']);
     advance(1);
     // Đang đóng: cái kế chưa được mở.
     expect(notices()).toEqual(['Đơn #SP1 đã chuyển sang Đã xác nhận']);
     advance(500);
     expect(notices()).toEqual(['Đơn #SP2 đã chuyển sang Đang giao']);
-    advance(SNACKBAR_MS - 1);
+    advanceShown(SNACKBAR_MS - 1);
     expect(notices()).toEqual(['Đơn #SP2 đã chuyển sang Đang giao']);
     advance(1);
     expect(notices()).toEqual(['Đơn #SP2 đã chuyển sang Đang giao']);
