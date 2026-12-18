@@ -13,6 +13,7 @@
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
     "test:projects": "vitest run",
+    "test:e2e": "pnpm -F @shoppulse/e2e test:e2e",
     "db:reset": "pnpm -F @shoppulse/server db:reset",
     "format": "prettier --write .",
     "format:check": "prettier --check ."

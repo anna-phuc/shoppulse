@@ -1,0 +1,282 @@
+# ShopPulse – Test plan
+
+Tài liệu này trả lời ba câu hỏi: mỗi tiêu chí nghiệm thu trong SPEC được test nào kiểm, test có thật sự bắt
+được lỗi không (mutation), và còn gì chưa phủ, vì sao. Viết ở T20; quyết định liên quan ở D-122.
+
+## 1. Chiến lược
+
+| Lớp | Công cụ | Kiểm gì | Không kiểm gì |
+| --- | --- | --- | --- |
+| Unit | Vitest | Reducer/slice, `canTransition`, batcher, `version`, `sync:since`, schema Zod, logic thuần của client realtime | Giao diện, mạng thật |
+| Component | Vitest + React Testing Library + MSW | Màn hình và component với REST giả (MSW) và client realtime giả (`FakeRealtimeClient`): lọc, phân trang, optimistic, chat, render count | Trình duyệt thật (CSS, layout, Web Locks, cookie thật, `onerror` của ảnh) |
+| Integration server | Vitest + supertest + socket.io-client thật (D-022) | REST, quyền, room, `sync:since`, simulator, rate limit trên DB SQLite tạm | Giao diện |
+| E2E | Playwright 1.66 (Chromium) | 3 luồng chính của SPEC + 13 case QC trên bản production build, 2 app + server thật | Hiệu năng, Lighthouse (T21), visual regression |
+| Mutation | Thủ công theo PR | Cố ý làm hỏng code, chạy test liên quan, test phải đỏ | – |
+| Coverage | `@vitest/coverage-v8` | `realtime-client`, `shared-types`: ngưỡng 70% lines, CI đỏ nếu dưới | Không đuổi coverage cho component thuần giao diện (SPEC Testing) |
+
+### Số test
+
+| Package | Trước T20 | Sau T20 |
+| --- | --- | --- |
+| shared-types | 210 | 210 |
+| realtime-client | 130 | 130 |
+| server | 422 | 438 |
+| admin | 547 | 581 |
+| customer | 218 | 246 |
+| **Tổng Vitest** | **1 527** | **1 605** |
+| E2E (Playwright) | 0 | 16 (3 luồng + 13 case QC) |
+
+Coverage đo ở T20: `realtime-client` 99,41% lines (337/339), `shared-types` 100% (79/79).
+
+### Chạy
+
+```bash
+pnpm test                      # Vitest mọi package (turbo)
+pnpm -F @shoppulse/realtime-client test   # kèm bảng coverage + ngưỡng 70%
+pnpm test:e2e                  # build bản E2E + Playwright (xem e2e/README.md)
+```
+
+## 2. Bảng phủ tiêu chí nghiệm thu
+
+Trạng thái: **Phủ** = có test tự động kiểm đúng tiêu chí; **Một phần** = phủ phần kiểm được, phần còn lại có lý
+do; **Chưa phủ** = không có test tự động, có lý do và nơi xử lý.
+
+### App 1 – Admin
+
+| Tiêu chí (SPEC) | Test | Lớp | Trạng thái |
+| --- | --- | --- | --- |
+| A1 Đơn mới trên Overview và Orders ≤ 1 s, không reload | `OverviewPage.realtime`, `OrdersPage.realtime` (chèn đầu, highlight), `realtimeListeners`; server `socket-simulator`; **E2E C1** (đo ≤ 1 000 ms trên cả Overview và Orders), Luồng 3 | Component + E2E | Phủ |
+| A2 Đang ở trang 3, đơn mới không làm bảng nhảy; banner đếm đúng | `OrdersPage.realtime` › trang 2 → bảng không đổi + banner, `newOrdersSlice`; **E2E C5** (trang 2 + mất mạng: dòng đầu giữ nguyên, "Có 3 đơn mới", "Xem" về trang 1) | Component + E2E | Phủ |
+| A3 Bộ lọc giữ sau F5 và khi copy link sang tab khác | `OrdersPage.test` (1), (7), `orderFilters.test`; **E2E C4** (F5 thật qua cookie refresh, link mở ở phiên khác) | Component + E2E | Phủ |
+| A4 Hai tab cùng đổi 1 đơn → `CONFLICT`, hoàn tác, cảnh báo | `OrdersPage.optimistic` (2), `OrdersPage.test` (5); server `socket-orders` "hai admin cùng version"; **E2E C3** (2 tab thật, tab B giữ version cũ) | Component + Integration + E2E | Phủ |
+| A5 `burst`: cuộn mượt, Profiler cho thấy số render giảm (số đo vào README) | – | – | Chưa phủ: đo hiệu năng là việc của **T21** (Profiler, số đo thật trong README). Không phải tiêu chí pass/fail tự động được |
+| A6 "Giả lập mất mạng 10 giây": vàng → xanh, đơn lúc mất mạng xuất hiện | `SettingsPage.demoTools`, realtime-client `network`/`sync`, `ConnectionBadge`; **E2E C6** (đúng nút 10 s, `sync:since` bù 2 đơn), Luồng 3 (offline của trình duyệt) | Unit + Component + E2E | Phủ |
+| A7 Chat: tin hiện ngay, "đang gõ" tắt sau 3 s, cuộn lên không giật | `ChatPane.send`, `useTypingEmitter`, `ChatPane.scroll`, `messageCache`; **E2E C8** ("Khách đang gõ…" qua socket thật, tắt trong 5 s) | Component + E2E | Phủ. Phần "không giật" đo bằng `scrollTop` trong jsdom (`ChatPane.scroll`); cảm nhận mượt thật thuộc T21 |
+| A8 Dark mode đổi toàn bộ AntD, không nhấp nháy khi tải | `ThemeProvider.test`, `SettingsPage.appearance`, `uiState` | Component | Một phần: "không nhấp nháy" cần đo khung hình đầu tiên trong trình duyệt thật; case QC **C12 kiểm tay** (mục 4) |
+
+### App 2 – Customer
+
+| Tiêu chí (SPEC) | Test | Lớp | Trạng thái |
+| --- | --- | --- | --- |
+| C1 Admin đổi trạng thái → đúng khách đổi Chip/Stepper + Snackbar ≤ 1 s; khách khác không nhận | `OrdersScreen.test`, `OrderDetailScreen.test`, `OrderUpdatesSnackbar.test`; server `socket-orders` "khách khác không nhận"; **E2E Luồng 1** (Chip + Snackbar ≤ 2 s), **C2** (khách demo không nhận đơn của khách khác, cả UI lẫn frame WebSocket), **C2b** (Stepper) | Component + Integration + E2E | Phủ. Ngưỡng E2E là 2 s (T20 nới cho máy CI); số đo thật ghi trong annotation của report |
+| C2 Tin chat mới: `AppBar` và danh sách đơn không re-render | `ChatWidget.renderCount`, `contexts/renderCount` | Component | Phủ |
+| C3 Mạng chập chờn: chỉ huy hiệu re-render | `contexts/renderCount` › useSocket, `OrdersScreen.test` › "mạng chập chờn…", `ChatWidget.renderCount`, **`ConnectionBadge.test`** (mới) | Component | Phủ |
+| C4 Dark mode và ngôn ngữ giữ sau F5, không nhấp nháy | `ThemeModeContext.test`, `locale.test` (F5 giữ English, hydrate), **`ConnectionBadge.test`/`StatusChip.test`** (nhãn tiếng Anh) | Component | Một phần: "không nhấp nháy" cần trình duyệt thật → C12 kiểm tay; Lighthouse T21 |
+| C5 Chuyển trang khi mở chat: tin và nháp còn | `ChatWidget.navigation.test` | Component | Phủ |
+| C6 Lighthouse mobile a11y ≥ 90, dùng tốt ở 360 px | **E2E C11** (360 px: không cuộn ngang ở danh sách và chat, BottomNavigation, Fab không che Snackbar) | E2E | Một phần: điểm Lighthouse là **T21** |
+
+### Yêu cầu phi chức năng
+
+| Yêu cầu | Test | Trạng thái |
+| --- | --- | --- |
+| Testing: E2E 3 luồng (2 context, chat 2 chiều, `setOffline`) | E2E Luồng 1, 2, 3 | Phủ |
+| Testing: coverage ~70% `realtime-client` | Ngưỡng `lines: 70` trong `vitest.config.ts`, CI đỏ nếu dưới | Phủ |
+| Bảo mật: token trong bộ nhớ, refresh cookie `httpOnly` | `sessionRefresher`, `authApi`, server `auth`; **E2E C10, C10b** (cookie thật, 2 app cùng trình duyệt, Web Locks thật) | Phủ |
+| Bảo mật: quyền ở REST và từng sự kiện socket; `customerId` từ token | Server `orders`, `socket-*`, `chat.test`; E2E C2 | Phủ |
+| Bảo mật: chat text thuần, ≤ 1 000 ký tự | Composer (2 app), server `chat.test`, factory test; **E2E C9** (HTML của khách hiện dạng chữ, `onerror` không chạy) | Phủ |
+| Bảo mật: endpoint E2E không tồn tại ngoài E2E | `e2e-routes.test` (404 khi không đặt / `false` / `1` / `TRUE`; production + E2E bị từ chối) | Phủ |
+| A11y: Chip/Tag luôn có chữ | **`StatusChip.test`, `OrderStatusTag.test`** (6 trạng thái), `OrderStatusSteps.test` | Phủ |
+| A11y: live region, bàn phím, focus khi đóng Drawer, `prefers-reduced-motion` | Test component của T13–T19 (`LiveRegion`, Drawer, `reducedMotion`) | Phủ ở jsdom; Lighthouse T21 |
+| Tình huống realtime (backoff, heartbeat, `sync:since`, token hết hạn, offline, tab ẩn, StrictMode, batch, `version`) | realtime-client (130 test), server `socket-sync`, `token-expiry`; E2E Luồng 3, C5, C6 | Phủ |
+| Hiệu năng (Profiler, bundle, Lighthouse) | – | Chưa phủ: **T21** |
+
+## 3. Test bổ sung trong T20
+
+- **Component**:
+  - Customer `ConnectionBadge.test` (5 trạng thái → tên truy cập, chữ hiện ra `aria-hidden`, tiếng Anh);
+  - Customer `StatusChip.test` (6 trạng thái có chữ + icon, 6 nhãn khác nhau, tiếng Anh);
+  - Admin `OrderStatusTag.test` (6 trạng thái, spinner "Đang cập nhật" khi `saving`);
+  - Admin `OrderStatusSteps.test` thêm bước hiện tại theo từng trạng thái và bước lỗi của đơn huỷ.
+- **MSW**: `src/test/msw/` (`index.ts` giữ export cũ, `factories.ts` dựng dữ liệu rồi `schema.parse`,
+  `handlers.ts`). `fixtures.schema.test.ts` chạy mọi fixture cũ qua schema shared-types.
+- **Server**: `e2e-routes.test` cho endpoint và cờ `E2E`.
+- **E2E** (`e2e/`):
+
+| Test | File | Kiểm gì |
+| --- | --- | --- |
+| Luồng 1 | `order-status-sync.spec.ts` | Admin xác nhận đơn `pending` → Chip + Snackbar của khách ≤ 2 s |
+| Luồng 2 | `serial/chat.spec.ts` | Khách gửi → Admin có badge + tin; Admin trả lời → Fab khách "1 tin chưa đọc" khi widget đóng; khách mở → "Đã xem" |
+| Luồng 3 | `offline-recovery.spec.ts` | `setOffline` → 3 đơn → online: socket cũ đóng, socket mới gửi `sync:since`, 3 đơn hiện đúng 1 lần (sentinel) |
+| C1 | `orders-qc.spec.ts` | Đơn mới ≤ 1 s trên Overview và Orders |
+| C2 | `orders-qc.spec.ts` | Khách demo không nhận cập nhật đơn của khách khác (UI và frame WebSocket), sentinel là đơn của mình |
+| C2b | `orders-qc.spec.ts` | Stepper trang chi tiết đổi bước hiện tại theo `order:updated` |
+| C3 | `orders-qc.spec.ts` | 2 tab Admin, tab B giữ version cũ → `CONFLICT`, cảnh báo, hoàn tác, trạng thái server |
+| C4 | `orders-qc.spec.ts` | Bộ lọc giữ sau F5 và qua link ở phiên khác |
+| C5 | `serial/new-orders-banner.spec.ts` | Mất mạng ở trang 2 → không nhảy, "Có 3 đơn mới", "Xem" về trang 1 |
+| C6 | `offline-recovery.spec.ts` | Nút "Giả lập mất mạng 10 giây" → vàng → Live, `sync:since` bù đơn |
+| C7 | `serial/chat.spec.ts` | Mất ack của `chat:send` → "Gửi lỗi" → "Gửi lại" cùng `clientId` → Admin đúng 1 tin |
+| C8 | `serial/chat.spec.ts` | "Khách đang gõ…" hiện và tắt |
+| C9 | `serial/chat.spec.ts` | `<img onerror>` của khách hiện dạng chữ ở Admin, không chạy |
+| C10 | `session.spec.ts` | Admin + Customer cùng một trình duyệt: F5 cả hai vẫn đăng nhập; đăng xuất Customer không đụng Admin |
+| C10b | `session.spec.ts` | 2 tab Admin F5 cùng lúc: mỗi tab đúng 1 refresh 200, không tab nào bị đăng xuất |
+| C11 | `serial/mobile.spec.ts` | Customer 360 px |
+
+Độc lập và song song: project `parallel` chạy song song (mỗi test tự tạo đơn qua `POST /__e2e/orders`, chỉ
+khẳng định theo mã đơn của mình, phủ định luôn sau sentinel). Project `serial` (`workers: 1`, chạy sau
+`parallel`) chứa các test dùng chung hội thoại chat của tài khoản khách duy nhất và C5 (banner đếm mọi đơn mới).
+Lý do chi tiết ở D-122.
+
+## 4. Không phủ tự động và lý do
+
+| Mục | Lý do | Ở đâu thay thế |
+| --- | --- | --- |
+| A5 hiệu năng `burst`, Profiler, bundle, Lighthouse (C6) | Là phép đo để ghi vào README, không phải điều kiện pass/fail ổn định trên CI | T21 |
+| C12 – Dark mode Admin không nhấp nháy khi tải (**kiểm tay**) | Phải đọc màu nền ở khung hình đầu tiên, trước hydrate; thời điểm đọc trong Playwright phụ thuộc tốc độ máy nên dễ flaky, cho kết quả xanh/đỏ không đáng tin. Cách kiểm tay: đặt dark mode, F5 với DevTools Performance (CPU 4× chậm), xem các khung hình đầu không có nền trắng. Logic chọn theme trước hydrate (cookie đọc ở server, D-042, D-118) đã có test component | Kiểm tay trước mỗi bản demo |
+| C13 – Customer đổi English, F5 giữ English | Trùng `locale.test` (F5 giữ English, `<html lang="en">`), giá trị thêm thấp | `locale.test` |
+| Resync khi mất mạng > 1 000 sự kiện (D-039) ở E2E | Cần burst dài trên server thật; logic đã phủ ở realtime-client `sync` và server `socket-sync` | Unit + Integration |
+| Access token hết hạn giữa phiên ở E2E | Server dùng giờ thật, 15 phút | Server `token-expiry`, realtime-client `auth` |
+| Hai khách thật nhận/không nhận cùng lúc | Seed chỉ có 1 tài khoản khách đăng nhập được; C2 kiểm chiều "khách demo không nhận đơn người khác" | Server `socket-orders` |
+| Visual regression, test tải | Ngoài phạm vi T20 | – |
+
+## 5. Mutation
+
+Cách làm (từ T05, PR #8): sửa tạm một chỗ trong code, chạy test liên quan, test phải đỏ; khôi phục bằng
+`git checkout -- <file>` và kiểm `git status` sạch giữa các lần. Mutant **tương đương** là mutant không đổi hành vi
+quan sát được, nên không test nào bắt được; mỗi mutant tương đương có lời giải thích.
+
+### 5.1 Tổng hợp PR #8 – #36
+
+| PR | Phạm vi | Mutant | Bị bắt | Tương đương / chấp nhận | Ghi chú |
+| --- | --- | --- | --- | --- | --- |
+| #8 | T05 server realtime | 23 | 20 | 3 | M6 sống lần đầu, không tương đương → thêm test; test F5 tích hợp bị race (lọt M1 1/6) → chờ `disconnect` phía server |
+| #10 | T06 simulator | 44 (24 + 20) | 44 | 0 | 3 sống vòng 1 (M9, M12, M18), B5 sống vòng 2 → đều thêm test |
+| #11 | T07 login Admin | 9 + nhóm `safeNext` (PR không ghi số) | tất cả | 0 | **Bug thật** ở `safeNext` |
+| #12 | presence | 3 | 3 | 0 | |
+| #14 | T08 Orders | 36 (23 + 13) | 36 | 0 | M15 lộ **bug thật**; 6 sống vòng 2 → 4 test mới |
+| #15 | T23 audience | 22 | 22 | 0 | |
+| #17 | T09 realtime-client | 3 vòng: 40 / 52 / 21 | vòng 3: 14/21 | 7 ở vòng 3 (3 tương đương, 4 gần tương đương) + code phòng thủ ở vòng 2 | Mutant sống dẫn tới **bug thật** T1–T3 |
+| #19 | D-108 | 1 | 1 | 0 | |
+| #20 | T10 realtime-client | 52 + 6 (vòng 2b) | 46/52 sau vòng 2; 6/6 vòng 2b | 6 | 17 sống vì thiếu test → viết test; vòng 2b kiểm cách sửa **O2b** |
+| #21 | T11 | 11 | 11 | 0 | |
+| #22 | T14 | 9 | 9 | 0 | |
+| #23 | T12 optimistic | 7 | 7 | 0 | (d) sống lần đầu → **bug thật** |
+| #24 | shell 375 px | 5 | 5 | 0 | |
+| #25 | T13 | 8 | 8 | 0 | Mutant (b) lộ refetch rò giữa các test → sửa test |
+| #26 | UI fixes, D-112 | 6 | 6 | 0 | M2 chỉ bắt được khi render lại cha trước hydrate |
+| #27 | D-111 | 4 | 4 | 0 | |
+| #28 | T15 | 16 | 16 | 0 (M3 tương đương ở UI, unit bắt) | M3b sống lần đầu → thêm test |
+| #29 | T16 | 21 | 21 | 0 | |
+| #30 | D-116 | 4 | 4 | 0 | |
+| #31 | T22A Docker | 10 | 10 | 0 | 1 mutant kiểm tay (`set -e` trong entrypoint) |
+| #32 | T17 | 17 | 17 | 0 | M9 sống lần đầu (StrictMode không chạy đôi trong cây app) → thêm ca |
+| #33 | D-110 | 6 (3 × 2 app) | 6 | 0 | |
+| #34 | T18 | 23 | 23 | 0 | M9 sống lần đầu (bước `act` quá thô) → sửa test |
+| #36 | T19 | 24 | 24 | 0 | |
+
+PR #9, #13, #16, #18, #35 chỉ có tài liệu nên không có mutation. PR #1–#7 trước khi có quy trình này.
+
+**Tổng** (các PR có số một vòng, không tính #11, #17, #20): **300 mutant, 297 bị bắt, 3 tương đương** (đều ở
+#8). Cộng thêm: #11 (≥ 10, bắt hết), #17 (113 lượt qua 3 vòng, còn 7 được chấp nhận), #20 (58 lượt, 6 tương
+đương).
+
+### 5.2 Mutant tương đương và chấp nhận
+
+- **#8 (T05)**:
+  - token rỗng: `verifyAccessToken('')` vốn đã từ chối, bỏ kiểm tra riêng không đổi hành vi;
+  - M4 bỏ `return` sau khi huỷ hẹn giờ: nhánh sau đó không làm gì thêm;
+  - M5 bỏ bước kiểm lại số admin: bước này chỉ để phòng thủ, kịch bản đã bị hẹn giờ che.
+- **#17 (T09)**, vòng 3:
+  - N06 bỏ huỷ timer trong `startStableTimer`: trước `connect` luôn có `handleDisconnect`, hàm này đã huỷ timer;
+  - S2 bỏ `clearStableTimer` trong `stop()`: `handleDisconnect` đã huỷ đồng bộ, `failAuth` không chạy khi đang kết
+    nối;
+  - C2b dời bước đặt lại bộ đếm ra sau `setStatus`: không có quan sát nào ở giữa;
+  - gần tương đương D1 (`stop()` trước `socket.disconnect()`: ack trong buffer báo `ACK_TIMEOUT` ngay thay vì đợi,
+    cùng kết quả, ghi ở D-050), D2/F1/F2 (báo status hoặc gọi `onAuthFailed` trước `stop()`: handshake bất đồng
+    bộ nên `connect()` trong callback không kịp gửi bù);
+  - vòng 2 chấp nhận là code phòng thủ có comment: M07, M12, M14, M15 (Socket.IO/Manager tự chặn hoặc nhánh
+    không tới được), M35 (`forceNew`, giữ cho rõ ý), M40, N12, N19, N28 (chỉ có tác dụng khi chính
+    `onListenerError` ném lỗi), N31 (chính là cách sửa T1).
+- **#20 (T10)**: M02 (đúng theo spec), M16, M20, M21, M32 (không quan sát được trong Node), M38. Chi tiết:
+  `packages/realtime-client/IMPLEMENTATION-NOTES.md`, phần T10.
+- **#28 (T15)**: M3 tương đương ở mức giao diện, lớp unit bắt.
+
+### 5.3 Năm lần mutation lộ bug thật
+
+1. **#11 `safeNext` (T07)**: mutant đầu tiên sống sót. Hàm kiểm tra chuỗi thô nhưng trả đường dẫn đã chuẩn hoá,
+   nên `/admin/../../x` và `/admin/%2e%2e/customer` thoát khỏi `/admin`. Viết test đỏ trước, sửa ở `111c785`.
+2. **#14 chọn hàng loạt (T08)**: M15 (đổi trang không bỏ chọn) sống; sửa test cho quay lại trang 1 thì lộ lựa
+   chọn cũ quay lại → sửa code.
+3. **#17 T1–T3 (T09)**: mutant sống dẫn tới 3 lỗi: `connect()` báo `connecting` trước khi mở socket; listener gọi
+   `disconnect()` khi thấy `reconnecting` lúc client vẫn refresh; `failAuth` không xoá `sendBuffer`. Sửa ở vòng code 3.
+4. **#20 O2b (T10)**: vòng 2 viết test cho 17 mutant sống và lỗi review; vòng 2b kiểm 6 mutant trên code đã sửa
+   (guard `refreshInFlight`, `socket.disconnect()` trong `failAuth`, …), 6/6 bị bắt.
+5. **#23 khoá nút (T12)**: mutant (d) bỏ khoá nút khi `saving` sống. `isLoading` chỉ thuộc instance
+   `OrderActions` hiện tại; đóng rồi mở lại Drawer khi đơn còn chờ server thì nút mở khoá. Thêm test `fd3e717`.
+
+### 5.4 Mutation của T20
+
+Kết quả lần chạy cuối, mỗi mutant chạy riêng rồi khôi phục, `git status` sạch giữa các lần.
+
+**Server (Vitest, `e2e-routes.test` + `env.test`)**
+
+| # | Mutant | Kết quả |
+| --- | --- | --- |
+| S-M1 | Gắn `/__e2e` vô điều kiện | Bắt (4 test: không đặt / `false` / `1` / `TRUE` → 404) |
+| S-M2 | Cờ bật khi `E2E` truthy bất kỳ | Bắt (5 test) |
+| S-M3 | Bỏ chặn `production + E2E` | Bắt |
+| S-M4 | Ghi đơn thẳng bằng Prisma (bỏ `OrdersService`) | Bắt ("trừ kho, phát `order:created`…") |
+| S-M5 | Bỏ giới hạn `count` | Bắt ("count 11 → 400") |
+| S-M6 | Bỏ qua `customerEmail`, lấy khách đầu tiên | Bắt (2 test) |
+| S-M7 | Nới giới hạn đăng nhập cả khi không E2E | Bắt (2 test: hàm và lần đăng nhập thứ 6 → 429) |
+
+**E2E (sửa code app, build lại app liên quan, chạy spec)**
+
+| # | Mutant | Test | Kết quả |
+| --- | --- | --- | --- |
+| E-M1 | Customer `useMyOrders` bỏ qua `order:updated` | Luồng 1 | Bắt: Chip không đổi |
+| E-M2 | realtime-client bỏ `socket.disconnect()` khi trình duyệt báo `offline` | Luồng 3 | Bắt: không có socket mới sau khi online (chứng minh test không xanh nhờ Chromium giữ rồi giao bù message) |
+| E-M3 | realtime-client không gửi `sync:since` khi nối lại | Luồng 3 | Bắt: "socket phải gửi sync:since" |
+| E-M4 | Admin bỏ kiểm "đơn đã có trong trang" khi nhận `order:created` | Luồng 3 | **Sống**. Trong kịch bản này không có bản trùng nào được gửi tới: `sync:since` chỉ trả sự kiện có `seq` lớn hơn `lastSeq`, và không có lần tải REST nào chồng lên các sự kiện đó, nên kiểm trùng không có việc để làm. Lớp unit bắt mutant này: `realtimeListeners` (1b) và `OverviewPage.realtime` "15 order:created … kèm một lô gửi lại trùng" (2 test đỏ). Sentinel của Luồng 3 vẫn giữ: nếu server hay client gửi trùng thật, test đếm được |
+| E-M5 | Customer mở widget không gửi `chat:read` | Luồng 2 | Bắt: không có "Đã xem" |
+| E-M6 | Admin không tăng `unreadByAdmin` khi có `chat:message` | Luồng 2 | Bắt: không có "tin chưa đọc" |
+| E-M7 | Admin bỏ hoàn tác optimistic khi lỗi (`revertOptimisticStatus`) | C3 | **Sống, chấp nhận là tương đương ở mức E2E** (cố vấn duyệt): E-M7 tương đương qua UI vì server luôn trả `details.current` khi CONFLICT (`apps/server/src/modules/orders/orders.service.ts`), `orderSaved(current)` ghi đè trạng thái lạc quan trong cùng tick (D-054); lớp component bắt (8 test); E-M7b bắt ở C3. |
+| E-M7b | Admin bỏ toàn bộ xử lý `CONFLICT` (không hoàn tác, không ghi bản server) | C3 | Bắt: tab B vẫn "Đã huỷ" |
+| E-M8 | Customer "Gửi lại" dùng `clientId` mới | C7 | Bắt: 2 tin ở cả Admin và widget khách |
+| E-M9 | Admin render tin bằng `dangerouslySetInnerHTML` | C9 | Bắt: không còn chuỗi HTML dạng chữ |
+| E-M10 | Admin bỏ Web Locks quanh refresh (D-110) | C10b (`--repeat-each 3`) | Bắt 3/3: tab bị đăng xuất, không về "Live" |
+| E-M11 | Customer trang chi tiết bỏ qua `order:updated` (Stepper không đổi) | C2b | Bắt: bước "Đóng gói" không thành bước hiện tại |
+
+**Component và factory mới**
+
+| # | Mutant | Kết quả |
+| --- | --- | --- |
+| CB-M1 | `ConnectionBadge` bỏ `aria-label` | **Sống, tương đương**: `Tooltip` của MUI tự gắn `aria-label={title}` cho phần tử con khi `title` là chuỗi, nên tên truy cập vẫn đúng |
+| CB-M2 | Chữ trạng thái không `aria-hidden` | Bắt (5 test) |
+| CB-M3 | Bỏ số lần thử trong nhãn | Bắt (3 test) |
+| SC-M1 | `cancelled` dùng nhãn của `pending` | Bắt (2 test) |
+| SC-M2 | `StatusChip` bỏ icon | Bắt (6 test) |
+| SC-M3 | Hiện khoá i18n thay vì chữ | Bắt (7 test) |
+| OT-M1 | Spinner hiện cả khi `saving={false}` | Bắt |
+| OT-M2 | Spinner không có `aria-label` | Bắt |
+| OT-M3 | Đang lưu thì mất chữ trạng thái | Bắt |
+| OS-M1 | Bước hiện tại lệch 1 | Bắt (5 test) |
+| OS-M2 | Đơn huỷ không có bước lỗi | Bắt |
+| OS-M3 | Bước huỷ mang thời điểm tạo | Bắt |
+| F-M1 | Admin `makeOrder` bỏ `parse` | Bắt (4 test) |
+| F-M2 | Customer `makeMessage` bỏ `parse` | Bắt (2 test) |
+| F-M3 | `makeOrderListItem` bỏ kiểm `customerName` | Bắt |
+
+**Coverage**
+
+| # | Mutant | Kết quả |
+| --- | --- | --- |
+| CV-M1 | Ngưỡng lines 70 → 100 | Bắt: `realtime-client` thoát mã 1 ("Coverage for lines (99.41%) does not meet global threshold (100%)"); `shared-types` vẫn xanh vì đã 100%. Khôi phục 70 |
+
+## 6. Bug tìm được trong T20
+
+Không tìm thấy lỗi trong code ứng dụng. Mọi test E2E và case QC xanh trên code hiện tại; các mutant sống đều có
+giải thích ở mục 5.4.
+
+Quan sát (đã ghi vào D-122, không phải lỗi so với SPEC):
+
+- Khi context đang `setOffline(true)`, Chromium không báo sự kiện `close` của WebSocket mà trang đã tự đóng; sự
+  kiện tới sau khi online lại.
+- Luồng 3 từng đỏ 1 lần trong khoảng 20 lượt chạy. Nguyên nhân ở test: test đi offline khi `GET /orders` của
+  trang 1 còn đang chạy (AntD render một dòng giữ chỗ lúc tải, nên "dòng 1 hiện ra" chưa có nghĩa là đã tải
+  xong). Request lỗi, bảng hiện "Không tải được danh sách đơn." + "Thử lại", và sự kiện bù sau khi nối lại
+  không có cache để vá. Đã tái hiện có chủ đích (giữ `GET /orders` 1,5 giây rồi offline) và sửa test: chờ dòng
+  có mã đơn. Về phía app: lần tải đầu lỗi khi offline thì sau khi nối lại bảng không tự tải lại (vẫn ở trạng thái
+  lỗi, có nút "Thử lại"). Cố vấn đã quyết đây là **cải tiến sẽ làm ở PR `feat/reload-on-reconnect` (D-123)**;
+  PR T20 không sửa code app.
+- C6 từng đỏ khi chạy `--repeat-each=6 --workers=3`: trong 10 giây chờ, các test song song tạo hơn 18 đơn và đẩy
+  2 đơn của C6 ra khỏi 20 dòng đầu. Sửa test: tìm theo mã đơn.

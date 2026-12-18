@@ -72,6 +72,14 @@ const envSchema = z.object({
     .int({ error: 'phải là số nguyên' })
     .min(0, { error: 'phải từ 0 đến 3' })
     .max(3, { error: 'phải từ 0 đến 3' }),
+  /**
+   * Bật endpoint chỉ dành cho E2E (`POST /__e2e/orders`, T20). Chỉ đúng chuỗi `true` mới bật; giá trị
+   * khác (`1`, `false`, rỗng) coi như tắt. Không được bật cùng `NODE_ENV=production` (D-122).
+   */
+  E2E: z
+    .unknown()
+    .transform((value) => (value === 'true' ? (true as const) : undefined))
+    .optional(),
 });
 
 export type Env = z.output<typeof envSchema>;
@@ -88,6 +96,7 @@ const ENV_KEYS = [
   'ALLOWED_ORIGINS',
   'SIMULATOR_MODE',
   'TRUST_PROXY_HOPS',
+  'E2E',
 ] as const;
 
 /**
@@ -111,6 +120,11 @@ export function parseEnv(source: EnvSource): ParseEnvResult {
   raw.TRUST_PROXY_HOPS ??= DEV_DEFAULTS.TRUST_PROXY_HOPS;
   // Test không bao giờ chạy simulator, kể cả khi máy dev có đặt SIMULATOR_MODE.
   raw.SIMULATOR_MODE = raw.NODE_ENV === 'test' ? 'paused' : (raw.SIMULATOR_MODE ?? 'normal');
+
+  // Endpoint E2E tạo dữ liệu không cần đăng nhập: không bao giờ được có trên server thật (D-122).
+  if (raw.NODE_ENV === 'production' && raw.E2E === 'true') {
+    return { ok: false, errors: ['E2E: không được bật khi NODE_ENV=production'] };
+  }
 
   const result = envSchema.safeParse(raw);
   if (result.success) {

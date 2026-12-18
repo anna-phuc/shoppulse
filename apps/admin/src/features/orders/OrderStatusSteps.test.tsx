@@ -58,4 +58,41 @@ describe('OrderStatusSteps', () => {
       '',
     ]);
   });
+
+  /** Tiêu đề bước đang ở (AntD đánh dấu bằng class `-active`; Steps không có role/aria-current). */
+  const activeTitle = (container: HTMLElement) =>
+    container.querySelector('.ant-steps-item-active .ant-steps-item-title')?.textContent;
+  const titlesOf = (container: HTMLElement) =>
+    [...container.querySelectorAll('.ant-steps-item-title')].map((title) => title.textContent);
+
+  it.each<[OrderStatus, string]>([
+    ['pending', 'Chờ xác nhận'],
+    ['confirmed', 'Đã xác nhận'],
+    ['packing', 'Đang đóng gói'],
+    ['shipping', 'Đang giao'],
+    ['delivered', 'Đã giao'],
+  ])('%s: 5 bước, bước hiện tại là "%s", các bước trước đã xong', (status, label) => {
+    const { container } = render(
+      <OrderStatusSteps order={{ status, createdAt: CREATED, updatedAt: UPDATED }} />,
+    );
+    expect(titlesOf(container)).toHaveLength(5);
+    expect(activeTitle(container)).toBe(label);
+    const items = [...container.querySelectorAll('.ant-steps-item')];
+    const current = items.findIndex((item) => item.classList.contains('ant-steps-item-active'));
+    for (const item of items.slice(0, current)) {
+      expect(item.classList.contains('ant-steps-item-finish')).toBe(true);
+    }
+    expect(container.querySelector('.ant-steps-item-error')).toBeNull();
+  });
+
+  it('cancelled: chỉ 2 bước "Chờ xác nhận" → "Đã huỷ", bước huỷ là lỗi và mang thời điểm cập nhật', () => {
+    const { container } = render(
+      <OrderStatusSteps order={{ status: 'cancelled', createdAt: CREATED, updatedAt: UPDATED }} />,
+    );
+    expect(titlesOf(container)).toEqual(['Chờ xác nhận', 'Đã huỷ']);
+    expect(activeTitle(container)).toBe('Đã huỷ');
+    const error = container.querySelector('.ant-steps-item-error');
+    expect(error?.querySelector('.ant-steps-item-title')?.textContent).toBe('Đã huỷ');
+    expect(stepContents(container)).toEqual(['08:00:00 15/12/2026', '10:30:00 15/12/2026']);
+  });
 });

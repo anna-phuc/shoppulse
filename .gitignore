@@ -11,6 +11,8 @@ next-env.d.ts
 # tooling
 .turbo/
 coverage/
+test-results/
+playwright-report/
 
 # env & local data (never commit)
 .env

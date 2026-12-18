@@ -5,6 +5,7 @@ import { serverRootFrom } from './config/paths.js';
 import { createPrismaClient } from './db/client.js';
 import { resolveSqliteUrl } from './db/sqlite-url.js';
 import { createApp } from './app.js';
+import { loginRateLimitFor } from './e2e/login-rate-limit.js';
 
 const parsed = parseEnv(process.env);
 if (!parsed.ok) {
@@ -17,7 +18,14 @@ const { env } = parsed;
 const serverRoot = serverRootFrom(import.meta.dirname);
 const prisma = createPrismaClient(resolveSqliteUrl(env.DATABASE_URL, serverRoot));
 
-const { app, attachRealtime, simulator } = createApp({ prisma, env });
+if (env.E2E === true) {
+  console.warn('E2E endpoints enabled: POST /__e2e/orders (chỉ dùng cho test E2E, D-122)');
+}
+const { app, attachRealtime, simulator } = createApp({
+  prisma,
+  env,
+  loginRateLimit: loginRateLimitFor(env),
+});
 const server = createServer(app);
 const realtime = attachRealtime(server);
 
