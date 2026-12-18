@@ -6,6 +6,7 @@ import { eventsReceived, resyncRequired } from '@/socket/socketActions';
 import type { RootState } from '@/store';
 
 import { patchOrderDetail, patchOrdersPage } from './ordersCachePatch';
+import { registerReloadOnReconnect } from './reloadOnReconnect';
 
 /** Ghi đè `data`, giữ nguyên trạng thái request và hẹn giờ dọn cache của entry đang có. */
 const UPSERT_OPTIONS = { keepRequestState: true, keepUnusedDataTimer: true } as const;
@@ -58,4 +59,7 @@ export function registerRealtimeListeners(startListening: TypedStartListening<Ro
       dispatch(api.util.invalidateTags(['Order', 'Kpi', 'Product', 'Conversation', 'Message']));
     },
   });
+
+  // Lần tải đầu lỗi → tải lại khi socket về `connected` (D-123).
+  registerReloadOnReconnect(startListening);
 }
