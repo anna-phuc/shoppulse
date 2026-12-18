@@ -7,7 +7,7 @@ import Fab from '@mui/material/Fab';
 import Paper from '@mui/material/Paper';
 import type { Theme } from '@mui/material/styles';
 import useMediaQuery from '@mui/material/useMediaQuery';
-import { useId, useLayoutEffect, useRef, type KeyboardEvent } from 'react';
+import { useCallback, useId, useLayoutEffect, useRef, type KeyboardEvent } from 'react';
 
 import { useChatDispatch, useChatState } from '@/contexts/ChatContext';
 import { useT } from '@/contexts/LocaleContext';
@@ -59,8 +59,16 @@ export function ChatWidget() {
   const returnTo = useRef<HTMLElement | null>(null);
   const wasOpen = useRef(open);
 
+  const restoreFocus = useCallback(() => {
+    const target = returnTo.current?.isConnected ? returnTo.current : fabRef.current;
+    returnTo.current = null;
+    target?.focus();
+  }, []);
+
   // Layout effect của widget chạy trước effect (passive) focus ô nhập của Composer, nên lúc mở
-  // `document.activeElement` vẫn là phần tử đã mở widget.
+  // `document.activeElement` vẫn là phần tử đã mở widget. Đóng: panel desktop gỡ ngay nên trả focus ngay; Drawer
+  // mobile còn chạy hiệu ứng đóng và Modal còn làm trơ (`inert`/`aria-hidden`) phần còn lại của trang, nên trả
+  // focus ở `onExited`.
   useLayoutEffect(() => {
     if (open === wasOpen.current) return;
     wasOpen.current = open;
@@ -69,10 +77,8 @@ export function ChatWidget() {
       returnTo.current = active instanceof HTMLElement && active !== document.body ? active : null;
       return;
     }
-    const target = returnTo.current?.isConnected ? returnTo.current : fabRef.current;
-    returnTo.current = null;
-    target?.focus();
-  }, [open]);
+    if (desktop) restoreFocus();
+  }, [open, desktop, restoreFocus]);
 
   const onPanelKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'Escape') return;
@@ -141,6 +147,7 @@ export function ChatWidget() {
           // Tự trả focus (effect ở trên) để hai nhánh cùng một luật.
           disableRestoreFocus
           slotProps={{
+            transition: { onExited: restoreFocus },
             paper: {
               id: panelId,
               role: 'dialog',
