@@ -38,5 +38,10 @@ describe('theme tokens', () => {
         expect(contrastRatio(t.colorTextTertiary, bg)).toBeGreaterThanOrEqual(AA);
       }
     });
+
+    it.each(THEME_MODES)('%s: placeholder trên nền ô nhập', (mode) => {
+      const t = theme.getDesignToken(THEMES[mode]);
+      expect(contrastRatio(t.colorTextPlaceholder, t.colorBgContainer)).toBeGreaterThanOrEqual(AA);
+    });
   });
 });
