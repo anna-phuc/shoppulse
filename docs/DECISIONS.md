@@ -1710,6 +1710,63 @@ Bổ sung (T10), không đổi mục 1–5:
   `parallel`): giữ `GET /orders` đầu, offline, cho request lỗi mạng, online → bảng tự hiện, đúng 1 request tải lại.
   Mutation: TEST-PLAN §5.5.
 
+## D-124 – T21: đo hiệu năng (Profiler bản `--profile`, `render-burst`, Lighthouse, bundle) và quét axe trong E2E
+- **Bối cảnh:** SPEC A5 (burst: Profiler cho thấy số render giảm), C6 (Lighthouse mobile a11y ≥ 90), yêu cầu phi
+  chức năng về hiệu năng. Cần số đo lặp lại được, ghi rõ điều kiện, không dựa vào cảm nhận.
+- **Đo render bằng `React.Profiler` (Admin, `features/perf`):**
+  - `RenderCounter id=…` bọc `OrdersTable` (`orders-table`) và trang Overview (`overview`, `overview.kpi`,
+    `overview.chart`, `overview.lowstock`, `overview.feed`). Store mức module (`renderStats`), không qua Redux
+    (không làm phát sinh render để đo render) và không qua Context.
+  - Chỉ bật khi `demoToolsAvailable()` **và** switch "Bộ đếm render" (Cài đặt → Hiệu năng). Switch lưu
+    `sessionStorage`, mặc định tắt sau mount (server snapshot `false`, không lệch hydration). Ngoài điều kiện đó
+    `RenderCounter` trả thẳng `children` và không gắn `window.__SHOPPULSE_PERF__`.
+  - HUD góc phải dưới: bảng commit/tổng/max theo vùng, làm mới mỗi 1 giây (không theo từng commit, để HUD không tự
+    thêm render vào phép đo), không phải live region (không `aria-live`/`role="status"`: đọc lên mỗi giây gây
+    nhiễu trình đọc màn hình).
+  - **Bản production thường không gọi `onRender`** (react-dom production không có code profiling). Đo bằng bản
+    `next build --profile` (Next alias `react-dom/client` sang bản profiling, chạy được với Turbopack). HUD báo
+    "Profiler không đo" khi `RenderCounter` đã mount mà không nhận commit nào. Bản deploy không đổi.
+- **`scripts/perf` = package `@shoppulse/perf`** (trong `pnpm-workspace.yaml`, có lint/typecheck/test như package
+  khác). `lighthouse@13.8.0` và `@playwright/test@1.66.0` ghim phiên bản (cùng bản với E2E). Chỉ chạy local.
+  - Môi trường riêng: server 4400, Admin 3400, Customer 3401; DB `perf.db` seed lại mỗi lần; simulator `paused` lúc
+    khởi động; `JWT_SECRET` sinh ngẫu nhiên. Không chạy song song với dev/E2E (cookie `localhost` chung, D-110;
+    và máy bận thì số sai).
+  - **`render-burst`:** mỗi lượt F5 ở Settings → bật bộ đếm, đặt "Batch sự kiện" (bật 250 ms / tắt 0 ms, D-053) →
+    sang trang đo bằng menu (F5 đưa batch về 250) → chờ dữ liệu → CPU throttle (mặc định 4×) → `burst` → đo
+    **10 giây đầu của burst 30 giây** (thời lượng là kịch bản, có comment) → `paused`, chờ trang nhận
+    `simulator:mode`. 1 lượt khởi động + 5 lượt mỗi điều kiện, xen kẽ bật/tắt; bảng `median (min–max)`, ⚠ khi
+    biên độ > 20%. Kèm số sự kiện đơn trang thật sự nhận (đếm frame WebSocket), LoAF và rAF/giây.
+  - **Headless mặc định** (lệch plan ban đầu là headed): cửa sổ Chromium có giao diện trên macOS bị giảm tốc khi
+    bị che hoặc không focus, làm số rAF/LoAF sai. `--headed` chỉ để xem.
+  - **Lighthouse qua Playwright:** `launchPersistentContext` + `--remote-debugging-port`, Lighthouse mở tab trong
+    chính profile nên có cookie đăng nhập (context tạo bằng `newContext()` thì không). Lighthouse 13 mặc định chỉ xoá
+    cache/service worker trước mỗi lượt, không xoá cookie/localStorage, nên không cần `disableStorageReset`. Đăng
+    nhập xong đóng mọi tab app trước khi đo (tránh hai tab xoay vòng refresh token, D-018). Lượt kết thúc ở trang
+    đăng nhập bị loại; lượt median bằng `computeMedianRun`.
+  - **Bundle:** Next 16 không in "First Load JS" sau `next build`; số lấy từ
+    `.next/diagnostics/route-bundle-stats.json`, gzip/brotli tự tính. Xem module dùng `next analyze` (Turbopack);
+    không dùng `@next/bundle-analyzer` (chỉ chạy với Webpack).
+- **Quét axe trong E2E (`e2e/tests/a11y.spec.ts`, project `parallel`, `@axe-core/playwright@4.14.1`):** Admin
+  `/admin/login`, `/admin`, Drawer chi tiết đơn đang mở; Customer `/orders`, `/orders/[id]`, widget chat đang mở;
+  mỗi màn theme sáng và tối. Luật WCAG 2.0/2.1/2.2 A + AA. Đỏ khi có vi phạm `serious`/`critical`; `moderate`/`minor`
+  ghi annotation. Chạy cùng E2E trên CI. axe không thay được thử tay bằng trình đọc màn hình.
+  - Quét với `prefers-reduced-motion: reduce` và chờ các Web Animation có điểm dừng chạy xong (Drawer, mask,
+    widget chat): đơn của test song song trượt vào feed, hoặc Drawer đang mở dần, làm axe đọc màu pha với nền.
+- **Sửa a11y trong PR (chỉ token màu, nhãn, markup):**
+  - Admin `theme/tokens.ts`, mỗi theme một bộ: chữ mô tả/cấp 3 (0,45 → 0,58 sáng, 0,55 tối), placeholder, link
+    (sáng: màu thương hiệu; tối: tint sáng, vì algorithm tối giữ màu thương hiệu tối, đủ cho nền nút chữ trắng
+    nhưng không đủ cho chữ), `colorPrimaryText` tối (logo dùng token này thay `colorPrimary`), mục menu đang chọn
+    tối, đỏ (`#cf1322` sáng; seed sáng hơn ở tối, nút danger chính tối dùng chữ tối), màu chữ `Tag` (preset và
+    trạng thái, chỉ trong `Tag`). Test `tokens.test` tính tỉ lệ tương phản từ `theme.getDesignToken`.
+  - Admin `AccountMenu`: `aria-label` chứa email đang hiện (WCAG 2.5.3).
+  - Customer: `contrastThreshold: 4.5` (MUI chọn chữ tối khi chữ trắng < 4,5:1: Chip info/warning); Fab chat chỉ
+    render `Badge` khi có tin chưa đọc (Badge ẩn vẫn giữ số cũ trong DOM).
+  - HUD vẽ khung bằng token thay `Card`: `Card` kéo `Tabs` (~45 KB thô) vào chunk shell của mọi trang.
+- **Ghi nhận, không sửa ở đây:** Admin không có live region cho đơn mới (feed Overview, bảng Orders trang 1) và
+  cho đổi trạng thái tới từ realtime (tab/admin khác); chỉ thao tác của chính mình có `message` (role `alert`).
+  Làm ở PR live region riêng (D-125).
+- **Không tối ưu trong PR này:** số đo đầu là mốc "trước"; mỗi tối ưu là PR riêng có số trước/sau cùng điều kiện.
+
 ## D-126 – `lint` và `build` chờ `typecheck` của cùng package (PR `ci/turbo-task-order`)
 - **Bối cảnh:** `typecheck` của Admin/Customer chạy `next typegen`, ghi `.next/types` và `next-env.d.ts`. Trước đây
   `lint` có thể chạy trước nên thiếu `PageProps` (CI đầu của PR #38 đỏ), còn `next build` và `next typegen` cùng ghi
