@@ -8,6 +8,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 
 import { ConnectionBadge } from '@/features/connection/ConnectionBadge';
 import { NotificationBell } from '@/features/notifications/NotificationBell';
+import { PerfHud } from '@/features/perf/PerfHud';
 import { siderCollapsedChanged } from '@/features/ui/uiSlice';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 
@@ -112,7 +113,8 @@ export function AdminShell({ children }: { children: ReactNode }) {
             alignItems: 'center',
             justifyContent: 'center',
             fontWeight: 600,
-            color: token.colorPrimary,
+            // Màu chữ thương hiệu (không phải màu nền nút): theme tối cần sáng hơn để đọc được (T21).
+            color: token.colorPrimaryText,
           }}
         >
           {collapsed ? 'SP' : 'ShopPulse'}
@@ -165,6 +167,8 @@ export function AdminShell({ children }: { children: ReactNode }) {
         </Layout.Header>
         <Layout.Content style={{ padding: 'var(--shell-gutter)' }}>{children}</Layout.Content>
       </Layout>
+      {/* Bộ đếm render (T21): ngoài mọi cây được đo; chỉ hiện khi bật ở Settings → Hiệu năng. */}
+      <PerfHud />
     </Layout>
   );
 }

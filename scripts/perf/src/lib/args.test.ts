@@ -1,0 +1,62 @@
+import { describe, expect, it } from 'vitest';
+
+import { parseLighthouseArgs, parseRenderBurstArgs, runOrder } from './args.ts';
+
+describe('parseRenderBurstArgs', () => {
+  it('mặc định: 5 lượt, CPU 4×, pageSize 20, cả 2 trang, 10 giây, headless', () => {
+    expect(parseRenderBurstArgs([])).toEqual({
+      runs: 5,
+      cpu: 4,
+      pageSize: 20,
+      pages: ['orders', 'overview'],
+      durationMs: 10_000,
+      headed: false,
+      reducedMotion: false,
+    });
+  });
+
+  it('nhận tham số', () => {
+    expect(
+      parseRenderBurstArgs([
+        '--runs',
+        '3',
+        '--cpu=1',
+        '--page-size',
+        '100',
+        '--pages',
+        'orders',
+        '--headed',
+      ]),
+    ).toMatchObject({ runs: 3, cpu: 1, pageSize: 100, pages: ['orders'], headed: true });
+  });
+
+  it('giá trị sai → lỗi rõ ràng', () => {
+    expect(() => parseRenderBurstArgs(['--runs', '0'])).toThrow(/--runs/);
+    expect(() => parseRenderBurstArgs(['--cpu', '2.5'])).toThrow(/--cpu/);
+    expect(() => parseRenderBurstArgs(['--page-size', '30'])).toThrow(/--page-size/);
+    expect(() => parseRenderBurstArgs(['--pages', 'inbox'])).toThrow(/--pages/);
+    expect(() => parseRenderBurstArgs(['--khong-co'])).toThrow();
+  });
+});
+
+describe('parseLighthouseArgs', () => {
+  it('mặc định 5 lượt; 0 lượt bị từ chối', () => {
+    expect(parseLighthouseArgs([])).toEqual({ runs: 5 });
+    expect(() => parseLighthouseArgs(['--runs', '0'])).toThrow(/--runs/);
+  });
+});
+
+describe('runOrder', () => {
+  it('1 lượt khởi động rồi xen kẽ bật/tắt, mỗi điều kiện đúng `runs` lượt', () => {
+    const order = runOrder(3);
+    expect(order).toEqual([
+      { batch: 'on', warmup: true },
+      { batch: 'on', warmup: false },
+      { batch: 'off', warmup: false },
+      { batch: 'on', warmup: false },
+      { batch: 'off', warmup: false },
+      { batch: 'on', warmup: false },
+      { batch: 'off', warmup: false },
+    ]);
+  });
+});

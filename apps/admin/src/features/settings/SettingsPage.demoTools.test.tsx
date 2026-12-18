@@ -8,6 +8,9 @@ import { socketConnect } from '@/socket/socketActions';
 import { disableRtlFakeTimers, enableRtlFakeTimers } from '@/test/fakeTimers';
 import { authenticated, renderWithStore } from '@/test/render';
 
+import { PERF_TOGGLE_KEY } from '@/features/perf/perfToggle';
+import { renderStats } from '@/features/perf/renderStats';
+
 import { DemoToolsCard } from './DemoToolsCard';
 import { mockSimulatorApi } from './settings.fixtures';
 import { SettingsPage } from './SettingsPage';
@@ -46,6 +49,8 @@ const badge = (container: HTMLElement) => container.querySelector('[aria-live="p
 afterEach(() => {
   vi.unstubAllEnvs();
   disableRtlFakeTimers();
+  renderStats.resetAll();
+  window.sessionStorage.clear();
 });
 
 describe('Card Công cụ demo: Giả lập mất mạng 10 giây', () => {
@@ -168,5 +173,35 @@ describe('Card Hiệu năng: Batch sự kiện', () => {
     await user.click(toggle);
     expect(client.batchWindowCalls).toEqual([0, 250]);
     expect(toggle.getAttribute('aria-checked')).toBe('true');
+  });
+});
+
+describe('Card Hiệu năng: Bộ đếm render (T21)', () => {
+  it('mặc định tắt; gạt bật → bật đo và lưu sessionStorage; gạt tắt → xoá', async () => {
+    const user = userEvent.setup();
+    renderWithClient(<PerformanceCard />);
+    const toggle = screen.getByRole('switch', { name: 'Bộ đếm render' });
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    expect(renderStats.isEnabled()).toBe(false);
+
+    await user.click(toggle);
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    expect(renderStats.isEnabled()).toBe(true);
+    expect(window.sessionStorage.getItem(PERF_TOGGLE_KEY)).toBe('true');
+
+    await user.click(toggle);
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    expect(renderStats.isEnabled()).toBe(false);
+    expect(window.sessionStorage.getItem(PERF_TOGGLE_KEY)).toBeNull();
+  });
+
+  it('switch batch và switch bộ đếm độc lập nhau', async () => {
+    const user = userEvent.setup();
+    const { client } = renderWithClient(<PerformanceCard />);
+    await user.click(screen.getByRole('switch', { name: 'Bộ đếm render' }));
+    expect(client.batchWindowCalls).toEqual([]);
+    expect(screen.getByRole('switch', { name: 'Batch sự kiện' }).getAttribute('aria-checked')).toBe(
+      'true',
+    );
   });
 });

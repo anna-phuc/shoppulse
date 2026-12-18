@@ -1,0 +1,165 @@
+/**
+ * Quét accessibility tự động bằng axe-core (T21, D-124).
+ *
+ * Phạm vi: 4 trang × theme sáng/tối (Admin `/admin/login`, Admin `/admin`, Customer `/orders`, Customer
+ * `/orders/[id]`), thêm Admin có Drawer chi tiết đơn đang mở và Customer có widget chat đang mở.
+ * Luật: WCAG 2.0/2.1/2.2 mức A và AA. Test đỏ khi có vi phạm `serious` hoặc `critical`; vi phạm `moderate`
+ * và `minor` ghi vào annotation để xem trong report, không làm đỏ.
+ *
+ * Quét với `prefers-reduced-motion: reduce`: test song song khác tạo đơn, đơn mới trượt vào feed Overview đúng
+ * lúc axe đọc màu thì chữ đang mờ dần bị báo thiếu tương phản. App tắt hiệu ứng này khi giảm chuyển động.
+ *
+ * axe chỉ bắt được phần lỗi kiểm tra máy móc được (tên, role, tương phản, cấu trúc ARIA). Live region có
+ * đọc đúng lúc hay không, thứ tự focus có hợp lý không thì vẫn phải thử tay bằng trình đọc màn hình.
+ *
+ * Project `parallel`: mỗi test chỉ đọc trang (tạo đơn riêng khi cần đơn). Mở widget chat gửi `chat:read`
+ * vào hội thoại chung của khách demo; không test nào trong project `parallel` dùng chat, còn project
+ * `serial` (có test chat) chạy sau project này (`dependencies`).
+ */
+import AxeBuilder from '@axe-core/playwright';
+import type { BrowserContext, Page, TestInfo } from '@playwright/test';
+
+import { loginAdmin, loginCustomer } from '../support/app.ts';
+import { openCustomerChat } from '../support/chat.ts';
+import { expect, test } from '../support/fixtures.ts';
+import { ADMIN_URL } from '../support/ports.ts';
+import { createOrder } from '../support/server.ts';
+
+const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
+const BLOCKING_IMPACTS = new Set(['serious', 'critical']);
+const THEMES = ['light', 'dark'] as const;
+type Theme = (typeof THEMES)[number];
+
+type Violation = Awaited<ReturnType<AxeBuilder['analyze']>>['violations'][number];
+
+function describeViolation(v: Violation): string {
+  const targets = v.nodes
+    .slice(0, 5)
+    .map(
+      (node) =>
+        `    - ${node.target.join(' ')}: ${node.failureSummary?.split('\n').join(' ') ?? ''}`,
+    )
+    .join('\n');
+  const more = v.nodes.length > 5 ? `\n    … và ${String(v.nodes.length - 5)} phần tử nữa` : '';
+  return `[${v.impact ?? 'không rõ'}] ${v.id}: ${v.help} (${v.helpUrl})\n${targets}${more}`;
+}
+
+/**
+ * Quét cả trang hiện tại.
+ * Ghi mọi vi phạm vào annotation và attachment, chỉ khẳng định trên `serious`/`critical`.
+ */
+async function scan(page: Page, testInfo: TestInfo): Promise<void> {
+  // Chờ các animation có điểm dừng (Drawer trượt vào, mask mờ dần, widget chat mở) chạy xong: quét giữa
+  // chừng thì axe đọc màu đang pha với nền và báo tương phản sai. Chờ sự kiện `finished` của Web
+  // Animations, không chờ theo thời gian; animation lặp vô hạn (spinner) bị bỏ qua.
+  await page.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity)
+        .map((animation) => animation.finished.catch(() => undefined)),
+    ),
+  );
+  const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+  await testInfo.attach('axe-violations.json', {
+    body: JSON.stringify(results.violations, null, 2),
+    contentType: 'application/json',
+  });
+  for (const v of results.violations.filter((v) => !BLOCKING_IMPACTS.has(v.impact ?? ''))) {
+    testInfo.annotations.push({
+      type: `axe-${v.impact ?? 'unknown'}`,
+      description: `${v.id} (${String(v.nodes.length)})`,
+    });
+  }
+  const blocking = results.violations.filter((v) => BLOCKING_IMPACTS.has(v.impact ?? ''));
+  expect(blocking.map(describeViolation).join('\n\n'), 'Vi phạm serious/critical').toBe('');
+}
+
+/** Theme Admin lấy từ cookie (D-042), server SSR đúng theme ngay lần paint đầu. */
+async function setAdminTheme(context: BrowserContext, page: Page, theme: Theme): Promise<void> {
+  await context.addCookies([{ name: 'sp_admin_theme', value: theme, url: ADMIN_URL }]);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+}
+
+async function expectAdminTheme(page: Page, theme: Theme): Promise<void> {
+  await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+}
+
+/** Customer theo hệ điều hành khi chưa chọn (`InitColorSchemeScript`, class `light`/`dark` trên `<html>`). */
+async function setCustomerTheme(page: Page, theme: Theme): Promise<void> {
+  await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+}
+
+async function expectCustomerTheme(page: Page, theme: Theme): Promise<void> {
+  await expect(page.locator('html')).toHaveClass(new RegExp(`(^|\\s)${theme}(\\s|$)`));
+}
+
+for (const theme of THEMES) {
+  test.describe(`axe, theme ${theme === 'light' ? 'sáng' : 'tối'}`, () => {
+    test(`Admin /admin/login (${theme})`, async ({ adminContext, adminPage }, testInfo) => {
+      await setAdminTheme(adminContext, adminPage, theme);
+      await adminPage.goto('/admin/login');
+      await expectAdminTheme(adminPage, theme);
+      await expect(adminPage.getByRole('button', { name: 'Đăng nhập', exact: true })).toBeVisible();
+      await scan(adminPage, testInfo);
+    });
+
+    test(`Admin /admin (${theme})`, async ({ adminContext, adminPage }, testInfo) => {
+      await setAdminTheme(adminContext, adminPage, theme);
+      await loginAdmin(adminPage, '/admin');
+      await expectAdminTheme(adminPage, theme);
+      // Chờ các khối có dữ liệu thật (Skeleton đã thay bằng nội dung).
+      await expect(
+        adminPage.getByRole('list', { name: 'Đơn mới nhất' }).getByRole('listitem').first(),
+      ).toBeVisible();
+      await expect(
+        adminPage.locator('[data-block="revenue-chart"] .recharts-surface').first(),
+      ).toBeVisible();
+      await scan(adminPage, testInfo);
+    });
+
+    test(`Admin Drawer chi tiết đơn (${theme})`, async ({
+      api,
+      adminContext,
+      adminPage,
+    }, testInfo) => {
+      const order = await createOrder(api);
+      await setAdminTheme(adminContext, adminPage, theme);
+      await loginAdmin(adminPage, `/admin/orders?order=${order.id}`);
+      await expectAdminTheme(adminPage, theme);
+      const drawer = adminPage.getByRole('dialog');
+      await expect(drawer.getByText(order.code)).toBeVisible();
+      await expect(drawer.getByRole('button', { name: 'Xác nhận', exact: true })).toBeVisible();
+      // Quét cả trang khi Drawer mở: nền bị che phải `aria-hidden`/inert đúng, Drawer có tên.
+      await scan(adminPage, testInfo);
+    });
+
+    test(`Customer /orders (${theme})`, async ({ api, customerPage }, testInfo) => {
+      const order = await createOrder(api);
+      await setCustomerTheme(customerPage, theme);
+      await loginCustomer(customerPage, '/orders');
+      await expectCustomerTheme(customerPage, theme);
+      await expect(
+        customerPage.getByRole('heading', { name: new RegExp(`#${order.code}$`) }),
+      ).toBeVisible();
+      await scan(customerPage, testInfo);
+    });
+
+    test(`Customer /orders/[id] (${theme})`, async ({ api, customerPage }, testInfo) => {
+      const order = await createOrder(api);
+      await setCustomerTheme(customerPage, theme);
+      await loginCustomer(customerPage, `/orders/${order.id}`);
+      await expectCustomerTheme(customerPage, theme);
+      await expect(customerPage.getByText(order.code).first()).toBeVisible();
+      await scan(customerPage, testInfo);
+    });
+
+    test(`Customer widget chat đang mở (${theme})`, async ({ customerPage }, testInfo) => {
+      await setCustomerTheme(customerPage, theme);
+      await loginCustomer(customerPage, '/orders');
+      await expectCustomerTheme(customerPage, theme);
+      await openCustomerChat(customerPage);
+      await scan(customerPage, testInfo);
+    });
+  });
+}

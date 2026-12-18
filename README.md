@@ -29,6 +29,13 @@ The Admin UI is in Vietnamese; button labels are quoted as they appear.
 - Data lives in SQLite on a small volume and is seeded automatically on first boot. It may be reset at any time.
 - Safari < 26.2: refreshing the page signs you out (the refresh cookie is a partitioned cross-site cookie).
 
+## Accessibility
+
+- Every CI run scans the app with [axe-core](https://github.com/dequelabs/axe-core) inside the Playwright E2E suite ([`e2e/tests/a11y.spec.ts`](e2e/tests/a11y.spec.ts)). Any `serious` or `critical` violation of WCAG 2.0/2.1/2.2 A and AA fails the build.
+- Scope, each in light and dark theme: Admin sign-in, Overview, and Orders with the order drawer open; Customer order list, order detail, and the chat widget open.
+- Automated checks cover names, roles, ARIA and contrast; screen-reader behaviour is still checked by hand.
+- Performance and Lighthouse tooling (local only): [scripts/perf/README.md](scripts/perf/README.md).
+
 ## Built with
 
 Built with Claude Code. I wrote the product spec and broke it into tasks; Claude Code agents implemented each task on its own branch and pull request; every plan and PR went through a review step (an AI reviewer plus my own checks), with manual mutation-testing results recorded in each PR.

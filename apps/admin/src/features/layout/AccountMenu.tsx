@@ -26,7 +26,13 @@ export function AccountMenu() {
         },
       }}
     >
-      <Button type="text" icon={<UserOutlined />} aria-label="Tài khoản">
+      {/* Tên đọc được phải chứa chữ đang hiện (email), WCAG 2.5.3: người dùng điều khiển bằng giọng nói gọi
+          nút theo chữ họ thấy. */}
+      <Button
+        type="text"
+        icon={<UserOutlined />}
+        aria-label={user?.email ? `Tài khoản ${user.email}` : 'Tài khoản'}
+      >
         {user?.email}
       </Button>
     </Dropdown>

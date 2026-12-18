@@ -8,6 +8,7 @@ import { FullScreenSpinner } from '@/shared/FullScreenSpinner';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 
 import { useLoginMutation, type LoginBody } from './authApi';
+import styles from './LoginScreen.module.css';
 import { selectAuthStatus, sessionStarted } from './authSlice';
 import { DEMO_ADMIN } from './demoAccount';
 import { NOT_ADMIN_MESSAGE, loginErrorMessage } from './loginError';
@@ -84,7 +85,7 @@ export function LoginScreen() {
             name="password"
             rules={[{ required: true, message: 'Vui lòng nhập mật khẩu' }]}
           >
-            <Input.Password autoComplete="current-password" />
+            <Input.Password autoComplete="current-password" className={styles.password} />
           </Form.Item>
           <Flex vertical gap={8}>
             <Button

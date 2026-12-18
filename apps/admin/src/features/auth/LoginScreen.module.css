@@ -1,0 +1,12 @@
+/*
+ * Nút hiện/ẩn mật khẩu của AntD là icon 14 × 14 px: dưới vùng bấm tối thiểu 24 × 24 px của WCAG 2.2 (2.5.8,
+ * axe `target-size`). Padding 5 px nới vùng bấm lên 24 × 24, margin âm cùng cỡ giữ nguyên vị trí icon và bố
+ * cục ô nhập (T21, D-124). Vùng nới lấn 1 px sang mép phải của `<input>` (khoảng cách mặc định chỉ 4 px), nên
+ * đặt icon lên trên để cả 24 × 24 bấm được.
+ */
+.password :global(.ant-input-password-icon) {
+  position: relative;
+  z-index: 1;
+  padding: 5px;
+  margin: -5px;
+}

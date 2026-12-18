@@ -1,0 +1,88 @@
+# @shoppulse/perf
+
+Công cụ đo hiệu năng của ShopPulse (T21, D-124): số commit React khi `burst`, Lighthouse mobile, kích thước
+JS tải lần đầu. Chỉ chạy local, không chạy trên CI. Kết quả ghi vào `results/` (không commit).
+
+## Lệnh
+
+```bash
+# 1. Số render khi burst (cần bản build có profiling)
+pnpm -F @shoppulse/perf build:profile
+pnpm -F @shoppulse/perf render-burst                  # mặc định: 5 lượt/điều kiện, CPU 4×, pageSize 20
+pnpm -F @shoppulse/perf render-burst --cpu 1 --pages orders --page-size 50
+
+# 2. Lighthouse và bundle (cần bản giống deploy)
+pnpm -F @shoppulse/perf build:deploy
+pnpm -F @shoppulse/perf lighthouse                    # 4 trang × 5 lượt
+pnpm -F @shoppulse/perf bundle
+pnpm -F @shoppulse/perf bundle --compare results/<lần-trước>-bundle.json
+
+# 3. Đo tay (DevTools Performance, Lighthouse trong DevTools)
+pnpm -F @shoppulse/perf serve                         # Ctrl+C để tắt
+
+# 4. Đo xong: build lại bản thường (bản đo đã ghi đè .next)
+pnpm build
+```
+
+Xem module nằm trong chunk nào: `pnpm -F @shoppulse/admin exec next analyze` (Turbopack, có sẵn trong Next 16).
+
+## Môi trường
+
+| Thành phần | Cổng | Ghi chú                                                                                                                                                 |
+| ---------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Server     | 4400 | `node dist/index.js`, `NODE_ENV=development`, simulator `paused` lúc khởi động, DB `apps/server/perf.db` seed lại mỗi lần, `JWT_SECRET` sinh ngẫu nhiên |
+| Admin      | 3400 | `next start`, `NEXT_PUBLIC_DEMO_TOOLS=true` như bản deploy                                                                                              |
+| Customer   | 3401 | `next start`                                                                                                                                            |
+
+- Cổng khác dev (4000/3000/3001) và E2E (4300/3300/3301). Cookie `localhost` không tách theo cổng (D-110), nên
+  **không chạy song song với dev, E2E hay một lượt đo khác**. Máy bận thì số đo cũng sai.
+- `build:deploy` và `build:profile` ghi đè `.next` của cả hai app (giống `pnpm test:e2e`). Sau khi đo, chạy `pnpm build`.
+  Không đặt tên script là `build`: `pnpm build` (turbo) sẽ chạy nó song song với build của các app.
+- Script dùng Chromium của Playwright (`pnpm -F @shoppulse/e2e exec playwright install chromium` nếu chưa có),
+  headless. Cửa sổ có giao diện trên macOS bị giảm tốc khi bị che, nên chỉ dùng `--headed` để xem.
+
+## Điều kiện cần ghi khi đưa số vào README
+
+Mỗi file kết quả tự ghi: máy (`hw.model`, CPU, RAM, macOS), nguồn điện và Low Power Mode, Node, Chromium,
+Lighthouse, git commit của bản build và lúc đo, bản build có `--profile` hay không, CPU throttle, viewport,
+`prefers-reduced-motion`, cỡ trang, số lượt. Trước khi đo: cắm sạc, tắt Low Power Mode, đóng app nặng.
+
+## `render-burst`
+
+Mỗi lượt: mở `/admin/settings` (F5) → bật **"Bộ đếm render"** → đặt **"Batch sự kiện"** (bật = cửa sổ 250 ms,
+tắt = 0 ms, mỗi sự kiện một lần cập nhật) → sang Orders hoặc Overview bằng menu (không F5: F5 đưa batch về
+bật) → chờ dữ liệu thật → đặt CPU throttle → đặt lại bộ đếm → `POST /simulator/mode burst` → đo đúng
+`--duration-ms` (mặc định 10 giây đầu của burst 30 giây) → đọc số → `paused` và chờ trang nhận sự kiện
+`simulator:mode`. Mỗi trang 1 lượt khởi động (bỏ khỏi bảng) rồi xen kẽ bật/tắt, để nhiệt độ máy và JIT
+ảnh hưởng đều hai điều kiện.
+
+| Cột                 | Nghĩa                                                                                               |
+| ------------------- | --------------------------------------------------------------------------------------------------- |
+| Sự kiện đơn         | `order:created` + `order:updated` trang nhận qua WebSocket trong cửa sổ đo                          |
+| Commit              | Số lần React commit cây con trong `RenderCounter` (mount + update)                                  |
+| Tổng actualDuration | Tổng thời gian render cây con theo `React.Profiler` (ms, không gồm layout/paint)                    |
+| Commit/sự kiện      | Commit ÷ sự kiện đơn của từng lượt. Batch bật nên thấp hơn hẳn 1                                    |
+| LoAF                | Long animation frame ≥ 50 ms: số lượng, tổng thời gian, tổng `blockingDuration`                     |
+| rAF/giây            | Số lần `requestAnimationFrame` chạy mỗi giây, xấp xỉ FPS (không thay được bảng Frames của DevTools) |
+
+Số là `median (min–max)`. Dấu ⚠ khi `(max − min) / median > 20%`: đo lại, đừng đưa vào README.
+
+`Profiler` chỉ đo ở bản dev hoặc bản `next build --profile`; bản production thường không gọi `onRender`. HUD
+"Bộ đếm render" (Admin → Cài đặt → Hiệu năng, cần bản có công cụ demo) báo "Profiler không đo" trong trường hợp đó.
+
+## `lighthouse`
+
+Chromium mở bằng `launchPersistentContext` có cổng remote debugging; Lighthouse 13 mở tab mới trong chính
+profile đó nên dùng được cookie đăng nhập. Trình tự: đo `/admin/login` khi chưa đăng nhập, đăng nhập Admin
+và Customer bằng UI, đóng mọi tab app (tránh hai tab cùng xoay vòng refresh token, D-018), rồi đo `/admin`,
+`/orders`, `/orders/[id]`. Lighthouse 13 mặc định không xoá cookie hay localStorage trước mỗi lượt, chỉ xoá
+cache, nên mỗi lượt vẫn là lần tải lạnh nhưng còn phiên.
+
+Lượt kết thúc ở trang đăng nhập (mất phiên) hoặc có `runtimeError` bị loại và liệt kê trong `summary.md`.
+Lượt median chọn bằng `computeMedianRun` của Lighthouse. Báo cáo HTML từng lượt nằm cạnh `summary.md`.
+
+## `bundle`
+
+Đọc `.next/diagnostics/route-bundle-stats.json` (Next 16 không còn in cột "First Load JS" sau `next build`),
+cộng mọi chunk JS route cần lúc tải đầu, ghi thô, gzip (mức 9) và brotli. "Dùng chung" là phần mọi route
+cùng tải. `--compare` so với một file `.json` trước đó.

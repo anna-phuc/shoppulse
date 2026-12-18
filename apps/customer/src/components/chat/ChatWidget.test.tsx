@@ -357,6 +357,22 @@ describe('ChatWidget: đã đọc, đã xem, chưa đọc', () => {
     expect(emitsOf(client, 'chat:read')).toHaveLength(1);
   });
 
+  it('badge về 0 → chữ trong Fab không còn số cũ (tên đọc được chứa chữ đang hiện, WCAG 2.5.3)', async () => {
+    const { client, user } = await renderChat({
+      conversation: makeConversation({ unreadByCustomer: 2, lastMessageAt: at(2) }),
+      history: makeMessages(1, 2),
+    });
+    const before = await findFab('Chat với shop, 2 tin chưa đọc');
+    expect(before.textContent).toContain('2');
+    act(() => {
+      client.emitStatus('connected');
+    });
+    await openByFab(user);
+    await user.keyboard('{Escape}');
+    const after = await findFab('Chat với shop');
+    expect(after.textContent?.trim()).toBe('');
+  });
+
   it('tin shop khi đóng → badge tăng; khi đang mở → chat:read, badge không tăng', async () => {
     const { client, conv, user } = await renderChat();
     await conv.counter.until(1);
