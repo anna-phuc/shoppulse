@@ -7,7 +7,11 @@ import { requestJson } from '@/hooks/requestJson';
 import { useResyncRequired, useSocketEvent } from '@/hooks/useSocketEvent';
 
 import { useAuth, useAuthSession } from './AuthContext';
-import { ChatController, MESSAGES_PAGE_SIZE, type ChatDispatchValue } from './ChatContext.controller';
+import {
+  ChatController,
+  MESSAGES_PAGE_SIZE,
+  type ChatDispatchValue,
+} from './ChatContext.controller';
 import { chatReducer, initialChatState, needsHistory, type ChatState } from './ChatContext.reducer';
 import { useConnectionStatus, useSocket } from './SocketContext';
 import { createStrictContext, useStrictContext } from './strictContext';

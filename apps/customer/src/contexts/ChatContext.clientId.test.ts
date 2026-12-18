@@ -6,9 +6,9 @@ const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f
 
 describe('createClientId', () => {
   it('dùng randomUUID khi có', () => {
-    expect(
-      createClientId({ randomUUID: () => 'id-1', getRandomValues: (array) => array }),
-    ).toBe('id-1');
+    expect(createClientId({ randomUUID: () => 'id-1', getRandomValues: (array) => array })).toBe(
+      'id-1',
+    );
   });
 
   it('ngoài secure context: UUID v4 dựng từ getRandomValues', () => {

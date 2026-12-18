@@ -16,8 +16,7 @@ export type OutboxEntry = {
  * UI phân biệt hai thông báo giống chữ. Tin tải từ lịch sử không được đọc.
  */
 export type ChatNotice =
-  | { seq: number; kind: 'shopMessage'; text: string }
-  | { seq: number; kind: 'sendFailed' };
+  { seq: number; kind: 'shopMessage'; text: string } | { seq: number; kind: 'sendFailed' };
 
 /** `idle` = chưa tải (lười); `loading`; `ready`; `error`. */
 export type LoadStatus = 'idle' | 'loading' | 'ready' | 'error';
@@ -210,7 +209,11 @@ function receiveMessage(state: ChatState, message: Message): ChatState {
     next = {
       ...next,
       typingFromShop: false,
-      liveNotice: { seq: (state.liveNotice?.seq ?? 0) + 1, kind: 'shopMessage', text: message.text },
+      liveNotice: {
+        seq: (state.liveNotice?.seq ?? 0) + 1,
+        kind: 'shopMessage',
+        text: message.text,
+      },
     };
     // Chưa có ảnh chụp hội thoại → đếm mọi tin; `conversationLoaded` sẽ tính lại từ đầu.
     const counted =
@@ -320,7 +323,11 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
     case 'retryLoad': {
       let next = state;
       if (state.conversationStatus === 'error') {
-        next = { ...next, conversationStatus: 'loading', conversationKey: next.conversationKey + 1 };
+        next = {
+          ...next,
+          conversationStatus: 'loading',
+          conversationKey: next.conversationKey + 1,
+        };
       }
       if (state.loading === 'error') {
         next = { ...next, loading: 'loading', historyKey: next.historyKey + 1 };

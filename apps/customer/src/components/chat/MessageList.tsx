@@ -105,7 +105,11 @@ export function MessageList() {
     body = (
       <>
         {olderStatus === 'error' ? (
-          <Stack direction="row" spacing={1} sx={{ justifyContent: 'center', alignItems: 'center' }}>
+          <Stack
+            direction="row"
+            spacing={1}
+            sx={{ justifyContent: 'center', alignItems: 'center' }}
+          >
             <Typography variant="caption" color="error">
               {t('chat.olderError')}
             </Typography>
