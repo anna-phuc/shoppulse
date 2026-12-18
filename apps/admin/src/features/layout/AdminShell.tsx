@@ -113,7 +113,8 @@ export function AdminShell({ children }: { children: ReactNode }) {
             alignItems: 'center',
             justifyContent: 'center',
             fontWeight: 600,
-            color: token.colorPrimary,
+            // Màu chữ thương hiệu (không phải màu nền nút): theme tối cần sáng hơn để đọc được (T21).
+            color: token.colorPrimaryText,
           }}
         >
           {collapsed ? 'SP' : 'ShopPulse'}

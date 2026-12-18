@@ -39,6 +39,17 @@ describe('theme tokens', () => {
       }
     });
 
+    it.each(THEME_MODES)('%s: link và chữ màu thương hiệu', (mode) => {
+      const t = theme.getDesignToken(THEMES[mode]);
+      // Nền dòng đơn vừa tới (highlight) là colorWarningBg; mục menu đang chọn là colorPrimaryBg.
+      for (const bg of [t.colorBgContainer, t.colorBgElevated, t.colorWarningBg]) {
+        expect(contrastRatio(t.colorLink, bg)).toBeGreaterThanOrEqual(AA);
+      }
+      expect(contrastRatio(t.colorPrimaryText, t.colorBgContainer)).toBeGreaterThanOrEqual(AA);
+      const selected = THEMES[mode].components?.Menu?.itemSelectedColor ?? t.colorPrimary;
+      expect(contrastRatio(selected, t.colorPrimaryBg)).toBeGreaterThanOrEqual(AA);
+    });
+
     it.each(THEME_MODES)('%s: placeholder trên nền ô nhập', (mode) => {
       const t = theme.getDesignToken(THEMES[mode]);
       expect(contrastRatio(t.colorTextPlaceholder, t.colorBgContainer)).toBeGreaterThanOrEqual(AA);

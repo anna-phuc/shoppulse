@@ -11,6 +11,9 @@ const brandToken: ThemeConfig['token'] = {
     "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif",
 };
 
+/** Màu thương hiệu dùng làm chữ trên nền tối: ≥ 4,5:1 trên nền container, nền nổi và nền mục menu đang chọn. */
+const DARK_BRAND_TEXT = '#9590ff';
+
 /**
  * Chỉnh token để chữ đạt tương phản WCAG AA 4,5:1 (axe, T21, D-124). Mặc định của AntD dùng độ mờ 0,45 cho
  * chữ mô tả (tiêu đề Statistic, `Typography type="secondary"`, nhãn Descriptions): 3,35:1 trên nền trắng,
@@ -21,17 +24,31 @@ const contrastToken: Record<ThemeMode, ThemeConfig['token']> = {
     colorTextDescription: 'rgba(0, 0, 0, 0.58)',
     colorTextTertiary: 'rgba(0, 0, 0, 0.58)',
     colorTextPlaceholder: 'rgba(0, 0, 0, 0.55)',
+    // Link mặc định của AntD là xanh #1677ff (4,1:1 trên nền trắng); dùng màu thương hiệu (6,3:1).
+    colorLink: brandToken.colorPrimary,
   },
   dark: {
     colorTextDescription: 'rgba(255, 255, 255, 0.55)',
     colorTextTertiary: 'rgba(255, 255, 255, 0.55)',
     colorTextPlaceholder: 'rgba(255, 255, 255, 0.5)',
+    // Algorithm tối giữ màu thương hiệu tối (#463fc6, 2,4:1 trên nền tối): đủ cho nền nút chữ trắng, không
+    // đủ cho chữ. Chữ màu thương hiệu (link, logo, mục menu đang chọn) dùng bản sáng hơn.
+    // `colorLink` là seed: algorithm tối làm tối đi (#b0acff → #9995dc, 6:1 trên nền nổi); hover/active là
+    // map token, đặt thẳng để hover không tối hơn (mặc định #5a587e).
+    colorLink: '#b0acff',
+    colorLinkHover: '#c4c1ff',
+    colorLinkActive: DARK_BRAND_TEXT,
+    colorPrimaryText: DARK_BRAND_TEXT,
   },
 };
 
 export const THEMES: Record<ThemeMode, ThemeConfig> = {
   light: { algorithm: theme.defaultAlgorithm, token: { ...brandToken, ...contrastToken.light } },
-  dark: { algorithm: theme.darkAlgorithm, token: { ...brandToken, ...contrastToken.dark } },
+  dark: {
+    algorithm: theme.darkAlgorithm,
+    token: { ...brandToken, ...contrastToken.dark },
+    components: { Menu: { itemSelectedColor: DARK_BRAND_TEXT } },
+  },
 };
 
 /**
