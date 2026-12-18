@@ -9,7 +9,7 @@ import type { ReactElement } from 'react';
 
 import type { MessageKey } from '@/i18n/messages';
 
-export type ChipColor = 'default' | 'info' | 'secondary' | 'warning' | 'success' | 'error';
+export type ChipColor = 'default' | 'info' | 'primary' | 'warning' | 'success' | 'error';
 
 type StatusMeta = { label: MessageKey; color: ChipColor; icon: ReactElement };
 
@@ -17,7 +17,7 @@ type StatusMeta = { label: MessageKey; color: ChipColor; icon: ReactElement };
 export const STATUS_META: Readonly<Record<OrderStatus, StatusMeta>> = {
   pending: { label: 'orders.status.pending', color: 'default', icon: <HourglassEmpty /> },
   confirmed: { label: 'orders.status.confirmed', color: 'info', icon: <ThumbUpOutlined /> },
-  packing: { label: 'orders.status.packing', color: 'secondary', icon: <Inventory2Outlined /> },
+  packing: { label: 'orders.status.packing', color: 'primary', icon: <Inventory2Outlined /> },
   shipping: { label: 'orders.status.shipping', color: 'warning', icon: <LocalShippingOutlined /> },
   delivered: { label: 'orders.status.delivered', color: 'success', icon: <TaskAlt /> },
   cancelled: { label: 'orders.status.cancelled', color: 'error', icon: <CancelOutlined /> },
