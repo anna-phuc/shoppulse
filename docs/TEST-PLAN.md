@@ -301,6 +301,8 @@ Cùng cách làm: sửa tạm, chạy test liên quan, `git checkout -- <file>`,
 | A1 | `AccountMenu` về `aria-label="Tài khoản"` | `AdminShell.test` "tên đọc được chứa email" | Bắt |
 | A2 | Customer bỏ `contrastThreshold: 4.5` | `theme.test` Chip sáng và tối | Bắt (2 test) |
 | A3 | Fab chat luôn render `Badge` | `ChatWidget.test` "badge về 0 → chữ trong Fab không còn số cũ" | Bắt |
+| A4 | Bỏ CSS nới vùng bấm nút hiện/ẩn mật khẩu (`LoginScreen.module.css`), build lại Admin | E2E `a11y.spec.ts` Admin `/admin/login` sáng và tối (`target-size`) | Bắt (2 test) |
+| T7 | Theme tối đổi `borderRadius` (token ngoài `ALLOWED_THEME_DIFF`) | `tokens.test` "cùng token ngoài ALLOWED_THEME_DIFF" | Bắt |
 
 ## 6. Bug tìm được trong T20
 

@@ -1759,6 +1759,10 @@ Bổ sung (T10), không đổi mục 1–5:
     tối, đỏ (`#cf1322` sáng; ở tối chỉ đổi trong `Button` và `Tag`: đỏ sáng hơn, nút danger chính dùng chữ tối), màu chữ `Tag` (preset và
     trạng thái, chỉ trong `Tag`). Test `tokens.test` tính tỉ lệ tương phản từ `theme.getDesignToken`.
   - Admin `AccountMenu`: `aria-label` chứa email đang hiện (WCAG 2.5.3).
+  - Admin đăng nhập: nút hiện/ẩn mật khẩu (icon 14 px) nới vùng bấm lên 24 × 24 bằng padding + margin âm, icon
+    nằm trên `<input>` (WCAG 2.2 2.5.8); vị trí icon, ô nhập và viền focus không đổi (cố vấn chọn, thay vì tắt nút).
+  - `tokens.test`: hai theme phải giống nhau trừ `ALLOWED_THEME_DIFF` (đúng các token màu chữ cố ý đổi), mỗi token
+    trong danh sách thật sự khác nhau và đạt 4,5:1 ở theme đặt nó.
   - Customer: `contrastThreshold: 4.5` (MUI chọn chữ tối khi chữ trắng < 4,5:1: Chip info/warning); Fab chat chỉ
     render `Badge` khi có tin chưa đọc (Badge ẩn vẫn giữ số cũ trong DOM).
   - HUD vẽ khung bằng token thay `Card`: `Card` kéo `Tabs` (~45 KB thô) vào chunk shell của mọi trang.
