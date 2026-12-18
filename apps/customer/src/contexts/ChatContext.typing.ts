@@ -19,7 +19,8 @@ export class TypingEmitter {
 
   constructor(
     private readonly send: (isTyping: boolean) => void,
-    private readonly now: () => number = Date.now,
+    // Đọc `Date.now` lúc gọi (không giữ tham chiếu hàm lúc tạo) để đồng hồ giả của test thay được.
+    private readonly now: () => number = () => Date.now(),
   ) {}
 
   onTextChange(text: string): void {
