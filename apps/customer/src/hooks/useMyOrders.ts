@@ -13,7 +13,7 @@ import {
 } from './myOrdersReducer';
 import { orderFromCreated } from './orderEvents';
 import { requestJson } from './requestJson';
-import { useResyncRequired, useSocketEvent } from './useSocketEvent';
+import { useReconnected, useResyncRequired, useSocketEvent } from './useSocketEvent';
 
 export type MyOrdersView = {
   status: MyOrdersStatus;
@@ -72,6 +72,11 @@ export function useMyOrders(group: OrderGroup): MyOrdersView {
   });
   useResyncRequired(() => {
     dispatch({ type: 'reloadRequested' });
+  });
+  // D-123: lần tải đầu lỗi (offline, server đang ngủ) → socket nối lại thì tự tải lại như "Thử lại". Đã có danh
+  // sách (kể cả lỗi tải lại nền) hoặc đang tải thì không dispatch, nên không có lần render nào.
+  useReconnected(() => {
+    if (state.group === group && state.status === 'error') dispatch({ type: 'reloadRequested' });
   });
 
   const retry = useCallback(() => {
