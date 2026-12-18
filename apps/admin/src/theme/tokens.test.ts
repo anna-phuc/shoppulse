@@ -1,6 +1,7 @@
 import { theme } from 'antd';
 import { describe, expect, it } from 'vitest';
 
+import { contrastRatio } from '@/test/contrast';
 import { parseThemeMode } from './themeCookie';
 import { PAGE_BACKGROUND, THEMES, THEME_MODES } from './tokens';
 
@@ -10,7 +11,10 @@ describe('theme tokens', () => {
   });
 
   it('cùng màu thương hiệu, khác algorithm', () => {
-    expect(THEMES.light.token).toEqual(THEMES.dark.token);
+    // Token màu chữ riêng theo theme (tương phản, T21); phần thương hiệu dùng chung.
+    for (const key of ['colorPrimary', 'borderRadius', 'fontFamily'] as const) {
+      expect(THEMES.light.token?.[key]).toBe(THEMES.dark.token?.[key]);
+    }
     expect(THEMES.dark.algorithm).toBe(theme.darkAlgorithm);
     expect(THEMES.light.algorithm).toBe(theme.defaultAlgorithm);
   });
@@ -23,5 +27,16 @@ describe('theme tokens', () => {
     ['system', 'light'],
   ])('parseThemeMode(%s) → %s', (value, expected) => {
     expect(parseThemeMode(value)).toBe(expected);
+  });
+
+  describe('tương phản chữ ≥ 4,5:1 (WCAG AA, axe)', () => {
+    const AA = 4.5;
+    it.each(THEME_MODES)('%s: chữ mô tả và chữ cấp 3 trên nền container và nền nổi', (mode) => {
+      const t = theme.getDesignToken(THEMES[mode]);
+      for (const bg of [t.colorBgContainer, t.colorBgElevated, t.colorBgLayout]) {
+        expect(contrastRatio(t.colorTextDescription, bg)).toBeGreaterThanOrEqual(AA);
+        expect(contrastRatio(t.colorTextTertiary, bg)).toBeGreaterThanOrEqual(AA);
+      }
+    });
   });
 });
