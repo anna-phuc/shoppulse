@@ -174,8 +174,21 @@ describe('D-123: lần tải đầu lỗi → socket connected → tự tải l�
     );
     expect(await screen.findByText('Không tải được danh sách đơn.')).toBeTruthy();
     expect(await screen.findByText('sentinel: lỗi')).toBeTruthy();
-    view.rerender(tree(store, <SentinelOrder />));
+    // Giữ vị trí của sentinel trong cây: nó không mount lại (mount lại sẽ tự tải lại entry lỗi, che mất
+    // listener). Chỉ trang Orders rời đi.
+    view.rerender(
+      tree(
+        store,
+        <>
+          {null}
+          <SentinelOrder />
+        </>,
+      ),
+    );
     expect(listError()).toBeNull();
+    expect(screen.getByText('sentinel: lỗi')).toBeTruthy();
+    expect(runningSentinels()).toHaveLength(0);
+    expect(detailCalls).toBe(1);
 
     status('connecting', 'connected');
     expect(runningSentinels()).toHaveLength(1);
