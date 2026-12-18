@@ -10,7 +10,8 @@ Tài liệu này trả lời ba câu hỏi: mỗi tiêu chí nghiệm thu trong 
 | Unit | Vitest | Reducer/slice, `canTransition`, batcher, `version`, `sync:since`, schema Zod, logic thuần của client realtime | Giao diện, mạng thật |
 | Component | Vitest + React Testing Library + MSW | Màn hình và component với REST giả (MSW) và client realtime giả (`FakeRealtimeClient`): lọc, phân trang, optimistic, chat, render count | Trình duyệt thật (CSS, layout, Web Locks, cookie thật, `onerror` của ảnh) |
 | Integration server | Vitest + supertest + socket.io-client thật (D-022) | REST, quyền, room, `sync:since`, simulator, rate limit trên DB SQLite tạm | Giao diện |
-| E2E | Playwright 1.66 (Chromium) | 3 luồng chính của SPEC + 13 case QC trên bản production build, 2 app + server thật | Hiệu năng, Lighthouse (T21), visual regression |
+| E2E | Playwright 1.66 (Chromium) | 3 luồng chính của SPEC + 13 case QC trên bản production build, 2 app + server thật; quét axe-core (T21) | Hiệu năng, Lighthouse, visual regression |
+| Đo hiệu năng (T21) | `@shoppulse/perf`: Playwright + `React.Profiler` (bản `next build --profile`), Lighthouse 13, `route-bundle-stats.json` | Số commit khi `burst` (batch bật/tắt), Lighthouse mobile, JS tải lần đầu; chỉ chạy local, số ghi vào README | Không phải điều kiện pass/fail trên CI |
 | Mutation | Thủ công theo PR | Cố ý làm hỏng code, chạy test liên quan, test phải đỏ | – |
 | Coverage | `@vitest/coverage-v8` | `realtime-client`, `shared-types`: ngưỡng 70% lines, CI đỏ nếu dưới | Không đuổi coverage cho component thuần giao diện (SPEC Testing) |
 
@@ -49,7 +50,7 @@ do; **Chưa phủ** = không có test tự động, có lý do và nơi xử lý
 | A2 Đang ở trang 3, đơn mới không làm bảng nhảy; banner đếm đúng | `OrdersPage.realtime` › trang 2 → bảng không đổi + banner, `newOrdersSlice`; **E2E C5** (trang 2 + mất mạng: dòng đầu giữ nguyên, "Có 3 đơn mới", "Xem" về trang 1) | Component + E2E | Phủ |
 | A3 Bộ lọc giữ sau F5 và khi copy link sang tab khác | `OrdersPage.test` (1), (7), `orderFilters.test`; **E2E C4** (F5 thật qua cookie refresh, link mở ở phiên khác) | Component + E2E | Phủ |
 | A4 Hai tab cùng đổi 1 đơn → `CONFLICT`, hoàn tác, cảnh báo | `OrdersPage.optimistic` (2), `OrdersPage.test` (5); server `socket-orders` "hai admin cùng version"; **E2E C3** (2 tab thật, tab B giữ version cũ) | Component + Integration + E2E | Phủ |
-| A5 `burst`: cuộn mượt, Profiler cho thấy số render giảm (số đo vào README) | – | – | Chưa phủ: đo hiệu năng là việc của **T21** (Profiler, số đo thật trong README). Không phải tiêu chí pass/fail tự động được |
+| A5 `burst`: cuộn mượt, Profiler cho thấy số render giảm (số đo vào README) | `renderStats.test`, `RenderCounter.test`, `PerfHud.test` (công cụ đo); **`@shoppulse/perf render-burst`** (batch bật/tắt, CPU 4×, 5 lượt) | Component + đo local | Đo, không phải pass/fail: công cụ có test, số đo ghi vào README (D-124). "Cuộn mượt" đọc từ LoAF và rAF/giây của `render-burst`, hoặc DevTools Performance |
 | A6 "Giả lập mất mạng 10 giây": vàng → xanh, đơn lúc mất mạng xuất hiện | `SettingsPage.demoTools`, realtime-client `network`/`sync`, `ConnectionBadge`; **E2E C6** (đúng nút 10 s, `sync:since` bù 2 đơn), Luồng 3 (offline của trình duyệt) | Unit + Component + E2E | Phủ |
 | A7 Chat: tin hiện ngay, "đang gõ" tắt sau 3 s, cuộn lên không giật | `ChatPane.send`, `useTypingEmitter`, `ChatPane.scroll`, `messageCache`; **E2E C8** ("Khách đang gõ…" qua socket thật, tắt trong 5 s) | Component + E2E | Phủ. Phần "không giật" đo bằng `scrollTop` trong jsdom (`ChatPane.scroll`); cảm nhận mượt thật thuộc T21 |
 | A8 Dark mode đổi toàn bộ AntD, không nhấp nháy khi tải | `ThemeProvider.test`, `SettingsPage.appearance`, `uiState` | Component | Một phần: "không nhấp nháy" cần đo khung hình đầu tiên trong trình duyệt thật; case QC **C12 kiểm tay** (mục 4) |
@@ -63,7 +64,7 @@ do; **Chưa phủ** = không có test tự động, có lý do và nơi xử lý
 | C3 Mạng chập chờn: chỉ huy hiệu re-render | `contexts/renderCount` › useSocket, `OrdersScreen.test` › "mạng chập chờn…", `ChatWidget.renderCount`, **`ConnectionBadge.test`** (mới) | Component | Phủ |
 | C4 Dark mode và ngôn ngữ giữ sau F5, không nhấp nháy | `ThemeModeContext.test`, `locale.test` (F5 giữ English, hydrate), **`ConnectionBadge.test`/`StatusChip.test`** (nhãn tiếng Anh) | Component | Một phần: "không nhấp nháy" cần trình duyệt thật → C12 kiểm tay; Lighthouse T21 |
 | C5 Chuyển trang khi mở chat: tin và nháp còn | `ChatWidget.navigation.test` | Component | Phủ |
-| C6 Lighthouse mobile a11y ≥ 90, dùng tốt ở 360 px | **E2E C11** (360 px: không cuộn ngang ở danh sách và chat, BottomNavigation, Fab không che Snackbar) | E2E | Một phần: điểm Lighthouse là **T21** |
+| C6 Lighthouse mobile a11y ≥ 90, dùng tốt ở 360 px | **E2E C11** (360 px: không cuộn ngang ở danh sách và chat, BottomNavigation, Fab không che Snackbar); **E2E `a11y.spec.ts`** (axe, sáng/tối, đỏ khi `serious`/`critical`); **`@shoppulse/perf lighthouse`** | E2E + đo local | Phủ phần axe trên CI; điểm Lighthouse đo local (D-124), không chạy CI |
 
 ### Yêu cầu phi chức năng
 
@@ -76,9 +77,10 @@ do; **Chưa phủ** = không có test tự động, có lý do và nơi xử lý
 | Bảo mật: chat text thuần, ≤ 1 000 ký tự | Composer (2 app), server `chat.test`, factory test; **E2E C9** (HTML của khách hiện dạng chữ, `onerror` không chạy) | Phủ |
 | Bảo mật: endpoint E2E không tồn tại ngoài E2E | `e2e-routes.test` (404 khi không đặt / `false` / `1` / `TRUE`; production + E2E bị từ chối) | Phủ |
 | A11y: Chip/Tag luôn có chữ | **`StatusChip.test`, `OrderStatusTag.test`** (6 trạng thái), `OrderStatusSteps.test` | Phủ |
-| A11y: live region, bàn phím, focus khi đóng Drawer, `prefers-reduced-motion` | Test component của T13–T19 (`LiveRegion`, Drawer, `reducedMotion`) | Phủ ở jsdom; Lighthouse T21 |
+| A11y: live region, bàn phím, focus khi đóng Drawer, `prefers-reduced-motion` | Test component của T13–T19 (`LiveRegion`, Drawer, `reducedMotion`) | Phủ ở jsdom. Admin chưa có live region cho đơn mới/đổi trạng thái (T21 ghi nhận, PR riêng, D-125) |
+| A11y: quét tự động (tên, role, ARIA, tương phản) | **E2E `a11y.spec.ts`**: Admin login, Overview, Drawer; Customer `/orders`, `/orders/[id]`, chat đang mở; sáng + tối; WCAG 2.0/2.1/2.2 A + AA | Phủ phần máy kiểm được; trình đọc màn hình vẫn thử tay |
 | Tình huống realtime (backoff, heartbeat, `sync:since`, token hết hạn, offline, tab ẩn, StrictMode, batch, `version`) | realtime-client (130 test), server `socket-sync`, `token-expiry`; E2E Luồng 3, C5, C6 | Phủ |
-| Hiệu năng (Profiler, bundle, Lighthouse) | – | Chưa phủ: **T21** |
+| Hiệu năng (Profiler, bundle, Lighthouse) | `@shoppulse/perf` (`render-burst`, `lighthouse`, `bundle`), test của thư viện tóm tắt số đo | Đo local, không pass/fail (D-124) |
 
 ## 3. Test bổ sung trong T20
 
@@ -120,7 +122,7 @@ Lý do chi tiết ở D-122.
 
 | Mục | Lý do | Ở đâu thay thế |
 | --- | --- | --- |
-| A5 hiệu năng `burst`, Profiler, bundle, Lighthouse (C6) | Là phép đo để ghi vào README, không phải điều kiện pass/fail ổn định trên CI | T21 |
+| A5 hiệu năng `burst`, Profiler, bundle, Lighthouse (C6) | Là phép đo để ghi vào README, không phải điều kiện pass/fail ổn định trên CI (runner CI dùng chung, số dao động) | `scripts/perf` (T21, D-124), chạy tay trước khi cập nhật README |
 | C12 – Dark mode Admin không nhấp nháy khi tải (**kiểm tay**) | Phải đọc màu nền ở khung hình đầu tiên, trước hydrate; thời điểm đọc trong Playwright phụ thuộc tốc độ máy nên dễ flaky, cho kết quả xanh/đỏ không đáng tin. Cách kiểm tay: đặt dark mode, F5 với DevTools Performance (CPU 4× chậm), xem các khung hình đầu không có nền trắng. Logic chọn theme trước hydrate (cookie đọc ở server, D-042, D-118) đã có test component | Kiểm tay trước mỗi bản demo |
 | C13 – Customer đổi English, F5 giữ English | Trùng `locale.test` (F5 giữ English, `<html lang="en">`), giá trị thêm thấp | `locale.test` |
 | Resync khi mất mạng > 1 000 sự kiện (D-039) ở E2E | Cần burst dài trên server thật; logic đã phủ ở realtime-client `sync` và server `socket-sync` | Unit + Integration |
@@ -278,6 +280,27 @@ Mỗi mutant sửa tạm, chạy test liên quan, `git checkout -- <file>`, `git
 | CM3 | Customer `useReconnected` đọc `useConnectionStatus()` thay vì `subscribeReconnect` | `renderCount.test` (useMyOrders + useOrder đã có dữ liệu, mạng chập chờn → 0 render) và test đếm render có sẵn của `OrdersScreen` | Bắt (2 test) |
 | CM4 | Customer `useOrder` tải lại cả `notFound` | `OrderDetailScreen.test`: 404 → nối lại không tải lại | Bắt |
 | E-M12 | Admin như AM1, build lại Admin, chạy E2E D-123 | `offline-recovery.spec.ts` "D-123" | Bắt: dòng đơn không hiện, bảng giữ trạng thái lỗi |
+
+### 5.6 Mutation của T21 (công cụ đo, axe, sửa tương phản)
+
+Cùng cách làm: sửa tạm, chạy test liên quan, `git checkout -- <file>`, `git status` sạch giữa các lần.
+
+| # | Mutant | Test bắt | Kết quả |
+| --- | --- | --- | --- |
+| M1 | `renderStats.record` không lưu sample | `renderStats.test` (3), `RenderCounter.test` (3) | Bắt (6 test) |
+| M2 | Đảo cờ đo: lưu sample khi **tắt** | `RenderCounter.test`: đếm khi bật, không lưu khi tắt, bridge | Bắt (3 test) |
+| M3 | `RenderCounter` bỏ `<Profiler>` khi đang tắt đo | "bật lại giữa chừng không remount cây con" | Bắt |
+| M4 | HUD đọc số theo từng commit (store báo subscriber mỗi sample) | `PerfHud.test` "nhịp 1 000 ms", `renderStats.test` "không báo theo từng sample" | Bắt (2 test) |
+| M5 | `median` lệch một phần tử | `stats.test` (5) | Bắt |
+| M6 | Ngưỡng không ổn định `>` → `>=` | `stats.test` "đúng bằng ngưỡng 0,2 → vẫn ổn định", định dạng ⚠ | Bắt (2 test) |
+| M7 | Gắn `window.__SHOPPULSE_PERF__` cả khi `demoToolsAvailable()` false | `RenderCounter.test` "production không có cờ demo" | Bắt |
+| M8 | `checkRun` không loại lượt kết thúc ở trang đăng nhập | `lighthouseSummary.test` (3) | Bắt |
+| M9 | `role="status"` trên HUD | `PerfHud.test` "không là live region" (và 3 test tìm HUD theo role `complementary`) | Bắt |
+| M10 | `a11y.spec.ts` chỉ chặn `critical` | Tạo tạm vi phạm `serious` (chữ phụ Customer `#b0b8b7`, `color-contrast`), build lại Customer: spec đúng **đỏ**, spec đột biến **xanh** (bỏ sót) | Bắt: lọc `serious` là cần thiết |
+| T1–T6 | Bỏ từng token tương phản (chữ mô tả, placeholder tối, link sáng, mục menu chọn tối, Tag `gold7`, chữ nút danger tối) | `tokens.test` "tương phản chữ ≥ 4,5:1" đúng theme và đúng nhóm | Bắt (6/6) |
+| A1 | `AccountMenu` về `aria-label="Tài khoản"` | `AdminShell.test` "tên đọc được chứa email" | Bắt |
+| A2 | Customer bỏ `contrastThreshold: 4.5` | `theme.test` Chip sáng và tối | Bắt (2 test) |
+| A3 | Fab chat luôn render `Badge` | `ChatWidget.test` "badge về 0 → chữ trong Fab không còn số cũ" | Bắt |
 
 ## 6. Bug tìm được trong T20
 
