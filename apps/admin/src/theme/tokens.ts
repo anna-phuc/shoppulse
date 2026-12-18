@@ -26,6 +26,9 @@ const contrastToken: Record<ThemeMode, ThemeConfig['token']> = {
     colorTextPlaceholder: 'rgba(0, 0, 0, 0.55)',
     // Link mặc định của AntD là xanh #1677ff (4,1:1 trên nền trắng); dùng màu thương hiệu (6,3:1).
     colorLink: brandToken.colorPrimary,
+    // Đỏ mặc định #ff4d4f: 3,3:1 trên nền trắng (nút "Huỷ đơn", Tag "Mất kết nối"). red-7 đạt 5,6:1, chữ trắng
+    // trên nền đỏ (nút danger chính) cũng 5,6:1.
+    colorError: '#cf1322',
   },
   dark: {
     colorTextDescription: 'rgba(255, 255, 255, 0.55)',
@@ -39,6 +42,8 @@ const contrastToken: Record<ThemeMode, ThemeConfig['token']> = {
     colorLinkHover: '#c4c1ff',
     colorLinkActive: DARK_BRAND_TEXT,
     colorPrimaryText: DARK_BRAND_TEXT,
+    // Seed đỏ sáng hơn: algorithm tối ra #dc6966, 4,9:1 trên nền nổi (mặc định #dc4446: 3,9:1).
+    colorError: '#ff7875',
   },
 };
 
@@ -70,7 +75,13 @@ export const THEMES: Record<ThemeMode, ThemeConfig> = {
   dark: {
     algorithm: theme.darkAlgorithm,
     token: { ...brandToken, ...contrastToken.dark },
-    components: { Menu: { itemSelectedColor: DARK_BRAND_TEXT }, Tag: tagToken.dark },
+    components: {
+      Menu: { itemSelectedColor: DARK_BRAND_TEXT },
+      Tag: tagToken.dark,
+      // Nền đỏ của nút danger chính đủ sáng để chữ trắng không còn đọc được (3,4:1): dùng chữ tối, như AntD
+      // tự chọn cho Tag solid trên nền sáng.
+      Button: { dangerColor: 'rgba(0, 0, 0, 0.88)' },
+    },
   },
 };
 

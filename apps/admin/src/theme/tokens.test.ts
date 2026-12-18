@@ -77,6 +77,15 @@ describe('theme tokens', () => {
       }
     });
 
+    it.each(THEME_MODES)('%s: đỏ (nút danger, Tag "Mất kết nối")', (mode) => {
+      const t = theme.getDesignToken(THEMES[mode]);
+      for (const bg of [t.colorBgContainer, t.colorBgElevated, t.colorErrorBg]) {
+        expect(contrastRatio(t.colorError, bg)).toBeGreaterThanOrEqual(AA);
+      }
+      const dangerText = THEMES[mode].components?.Button?.dangerColor ?? t.colorTextLightSolid;
+      expect(contrastRatio(dangerText, t.colorError)).toBeGreaterThanOrEqual(AA);
+    });
+
     it.each(THEME_MODES)('%s: placeholder trên nền ô nhập', (mode) => {
       const t = theme.getDesignToken(THEMES[mode]);
       expect(contrastRatio(t.colorTextPlaceholder, t.colorBgContainer)).toBeGreaterThanOrEqual(AA);
