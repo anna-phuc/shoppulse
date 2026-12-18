@@ -2,7 +2,13 @@
  * Gọi thẳng server E2E từ Node: tạo đơn bằng endpoint chỉ có khi `E2E=true` (D-122), và đọc dữ liệu
  * qua REST bằng token admin khi test cần thông tin không có trên giao diện.
  */
-import { authUserSchema, customerSchema, orderSchema, type Order } from '@shoppulse/shared-types';
+import {
+  authUserSchema,
+  customerSchema,
+  orderSchema,
+  type Order,
+  type OrderStatus,
+} from '@shoppulse/shared-types';
 import type { APIRequestContext } from '@playwright/test';
 import { z } from 'zod';
 
@@ -70,4 +76,18 @@ export async function otherCustomerEmail(api: APIRequestContext): Promise<string
     if (detail.customer.email !== DEMO.customer.email) return detail.customer.email;
   }
   throw new Error('Không tìm thấy khách nào khác khách demo trong 50 đơn mới nhất');
+}
+
+/** Admin đổi trạng thái qua REST (`PATCH /orders/:id/status`), phát `order:updated` như qua socket. */
+export async function setStatus(
+  api: APIRequestContext,
+  token: string,
+  order: Pick<Order, 'id' | 'version'>,
+  to: OrderStatus,
+): Promise<Order> {
+  const res = await api.patch(`/orders/${order.id}/status`, {
+    headers: { Authorization: `Bearer ${token}` },
+    data: { to, version: order.version },
+  });
+  return orderSchema.parse(await json(res));
 }

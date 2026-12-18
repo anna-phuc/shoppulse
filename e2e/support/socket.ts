@@ -9,15 +9,21 @@ import { expect } from './fixtures.ts';
 
 export const isRealtimeSocket = (ws: WebSocket) => ws.url().includes('/socket.io/');
 
-export type ObservedSocket = { ws: WebSocket; sent: string[]; isClosed: () => boolean };
+export type ObservedSocket = {
+  ws: WebSocket;
+  sent: string[];
+  received: string[];
+  isClosed: () => boolean;
+};
 
 /**
- * WebSocket realtime **kế tiếp** mà trang mở. Gọi trước hành động làm trang mở socket. Frame gửi đi
- * được ghi lại ngay từ lúc socket được tạo (trong predicate, cùng lượt với sự kiện), nên không lỡ frame
+ * WebSocket realtime **kế tiếp** mà trang mở. Gọi trước hành động làm trang mở socket. Frame gửi đi và
+ * nhận về được ghi lại ngay từ lúc socket được tạo (trong predicate, cùng lượt với sự kiện), nên không lỡ frame
  * nào gửi sớm.
  */
 export async function nextRealtimeSocket(page: Page): Promise<ObservedSocket> {
   const sent: string[] = [];
+  const received: string[] = [];
   let closed = false;
   const ws = await page.waitForEvent('websocket', {
     predicate: (candidate) => {
@@ -25,13 +31,16 @@ export async function nextRealtimeSocket(page: Page): Promise<ObservedSocket> {
       candidate.on('framesent', (frame) => {
         if (typeof frame.payload === 'string') sent.push(frame.payload);
       });
+      candidate.on('framereceived', (frame) => {
+        if (typeof frame.payload === 'string') received.push(frame.payload);
+      });
       candidate.on('close', () => {
         closed = true;
       });
       return true;
     },
   });
-  return { ws, sent, isClosed: () => closed };
+  return { ws, sent, received, isClosed: () => closed };
 }
 
 /**
