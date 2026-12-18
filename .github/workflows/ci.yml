@@ -40,3 +40,27 @@ jobs:
 
       - name: Lint, typecheck, test, build
         run: pnpm turbo run lint typecheck test build
+
+      # Bảng coverage (T20, D-122) lên trang tóm tắt của run. Ngưỡng 70% lines nằm trong
+      # vitest.config.ts của từng package: dưới ngưỡng thì bước test ở trên đã đỏ.
+      - name: Coverage summary
+        if: always()
+        run: |
+          {
+            echo '### Coverage (Vitest, v8)'
+            echo
+            echo '| Package | Lines | Statements | Branches | Functions |'
+            echo '| --- | --- | --- | --- | --- |'
+            for pkg in realtime-client shared-types; do
+              file="packages/$pkg/coverage/coverage-summary.json"
+              if [ -f "$file" ]; then
+                node -e '
+                  const t = require(process.argv[1]).total;
+                  const f = (m) => `${m.pct}% (${m.covered}/${m.total})`;
+                  console.log(`| ${process.argv[2]} | ${f(t.lines)} | ${f(t.statements)} | ${f(t.branches)} | ${f(t.functions)} |`);
+                ' "$PWD/$file" "$pkg"
+              else
+                echo "| $pkg | (không có báo cáo) | | | |"
+              fi
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
