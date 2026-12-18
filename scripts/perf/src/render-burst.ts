@@ -50,7 +50,7 @@ type PerfBridge = {
 type Probe = {
   running: boolean;
   frames: number;
-  loaf: Array<{ blocking: number }>;
+  loaf: Array<{ duration: number; blocking: number }>;
   startedAt: number;
 };
 
@@ -196,7 +196,7 @@ async function measureRun(args: {
       for (const entry of list.getEntries()) {
         const blocking = (entry as PerformanceEntry & { blockingDuration?: number })
           .blockingDuration;
-        probe.loaf.push({ blocking: blocking ?? 0 });
+        probe.loaf.push({ duration: entry.duration, blocking: blocking ?? 0 });
       }
     }).observe({ type: 'long-animation-frame', buffered: false });
     const tick = () => {
@@ -253,6 +253,7 @@ async function measureRun(args: {
     eventsByName,
     byId,
     loafCount: measured.loaf.length,
+    loafDurationMs: measured.loaf.reduce((sum, entry) => sum + entry.duration, 0),
     loafBlockingMs: measured.loaf.reduce((sum, entry) => sum + entry.blocking, 0),
     rafFrames: measured.frames,
     elapsedMs: measured.elapsedMs,

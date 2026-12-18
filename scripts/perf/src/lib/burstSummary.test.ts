@@ -10,6 +10,7 @@ const run = (overrides: Partial<BurstRun>): BurstRun => ({
   eventsByName: {},
   byId: { 'orders-table': { commits: 80, totalActualMs: 200, maxActualMs: 5, over16ms: 0 } },
   loafCount: 0,
+  loafDurationMs: 0,
   loafBlockingMs: 0,
   rafFrames: 600,
   elapsedMs: 10_000,

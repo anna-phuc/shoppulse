@@ -22,6 +22,9 @@ export type BurstRun = {
   byId: Record<string, CommitSummary>;
   /** Long animation frame (≥ 50 ms) trong cửa sổ đo. */
   loafCount: number;
+  /** Tổng `duration` của các LoAF: thời gian main thread không vẽ được frame nào. */
+  loafDurationMs: number;
+  /** Tổng `blockingDuration`: phần vượt 50 ms của các task dài trong LoAF (nhiều task ngắn → 0). */
   loafBlockingMs: number;
   /** Số lần `requestAnimationFrame` chạy trong cửa sổ đo (xấp xỉ, không phải FPS của DevTools). */
   rafFrames: number;
@@ -43,6 +46,7 @@ export type ConditionSummary = {
     { commits: Described; totalActualMs: Described; commitsPerEvent: Described }
   >;
   loafCount: Described;
+  loafDurationMs: Described;
   loafBlockingMs: Described;
   rafFps: Described;
 };
@@ -74,6 +78,7 @@ export function summarizeBurst(runs: readonly BurstRun[]): ConditionSummary[] {
         orderEvents: describe(group.map((run) => run.orderEvents)),
         byId,
         loafCount: describe(group.map((run) => run.loafCount)),
+        loafDurationMs: describe(group.map((run) => run.loafDurationMs)),
         loafBlockingMs: describe(group.map((run) => run.loafBlockingMs)),
         rafFps: describe(group.map((run) => (run.rafFrames * 1000) / run.elapsedMs)),
       });
@@ -103,6 +108,7 @@ export function burstTables(summaries: readonly ConditionSummary[]): string {
           formatDescribed(d.totalActualMs, 1),
           formatDescribed(d.commitsPerEvent, 2),
           formatDescribed(s.loafCount),
+          formatDescribed(s.loafDurationMs),
           formatDescribed(s.loafBlockingMs),
           formatDescribed(s.rafFps, 1),
         ];
@@ -119,6 +125,7 @@ export function burstTables(summaries: readonly ConditionSummary[]): string {
           'Tổng actualDuration (ms)',
           'Commit/sự kiện',
           'LoAF ≥ 50 ms',
+          'LoAF tổng (ms)',
           'LoAF blocking (ms)',
           'rAF/giây',
         ],
