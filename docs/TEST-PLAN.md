@@ -229,7 +229,7 @@ Kết quả lần chạy cuối, mỗi mutant chạy riêng rồi khôi phục, 
 | E-M4 | Admin bỏ kiểm "đơn đã có trong trang" khi nhận `order:created` | Luồng 3 | **Sống**. Trong kịch bản này không có bản trùng nào được gửi tới: `sync:since` chỉ trả sự kiện có `seq` lớn hơn `lastSeq`, và không có lần tải REST nào chồng lên các sự kiện đó, nên kiểm trùng không có việc để làm. Lớp unit bắt mutant này: `realtimeListeners` (1b) và `OverviewPage.realtime` "15 order:created … kèm một lô gửi lại trùng" (2 test đỏ). Sentinel của Luồng 3 vẫn giữ: nếu server hay client gửi trùng thật, test đếm được |
 | E-M5 | Customer mở widget không gửi `chat:read` | Luồng 2 | Bắt: không có "Đã xem" |
 | E-M6 | Admin không tăng `unreadByAdmin` khi có `chat:message` | Luồng 2 | Bắt: không có "tin chưa đọc" |
-| E-M7 | Admin bỏ hoàn tác optimistic khi lỗi (`revertOptimisticStatus`) | C3 | **Sống ở E2E, tương đương trong nhánh `CONFLICT` có `details.current`**: `orderSaved(current)` ghi bản server ngay trong cùng tick (D-054), đè trạng thái optimistic, nên giao diện cuối giống hệt. Hoàn tác chỉ có tác dụng ở các nhánh khác (`INVALID_TRANSITION`, hết giờ ack, bulk lỗi, `CONFLICT` thiếu `current`); lớp component bắt mutant này với 8 test đỏ (`OrdersPage.optimistic` (3), (3b), …) |
+| E-M7 | Admin bỏ hoàn tác optimistic khi lỗi (`revertOptimisticStatus`) | C3 | **Sống, chấp nhận là tương đương ở mức E2E** (cố vấn duyệt): E-M7 tương đương qua UI vì server luôn trả `details.current` khi CONFLICT (`apps/server/src/modules/orders/orders.service.ts`), `orderSaved(current)` ghi đè trạng thái lạc quan trong cùng tick (D-054); lớp component bắt (8 test); E-M7b bắt ở C3. |
 | E-M7b | Admin bỏ toàn bộ xử lý `CONFLICT` (không hoàn tác, không ghi bản server) | C3 | Bắt: tab B vẫn "Đã huỷ" |
 | E-M8 | Customer "Gửi lại" dùng `clientId` mới | C7 | Bắt: 2 tin ở cả Admin và widget khách |
 | E-M9 | Admin render tin bằng `dangerouslySetInnerHTML` | C9 | Bắt: không còn chuỗi HTML dạng chữ |
@@ -275,7 +275,8 @@ Quan sát (đã ghi vào D-122, không phải lỗi so với SPEC):
   trang 1 còn đang chạy (AntD render một dòng giữ chỗ lúc tải, nên "dòng 1 hiện ra" chưa có nghĩa là đã tải
   xong). Request lỗi, bảng hiện "Không tải được danh sách đơn." + "Thử lại", và sự kiện bù sau khi nối lại
   không có cache để vá. Đã tái hiện có chủ đích (giữ `GET /orders` 1,5 giây rồi offline) và sửa test: chờ dòng
-  có mã đơn. Về phía app, đây là hành vi đã thiết kế (có thông báo lỗi và nút "Thử lại"); nếu muốn bảng tự tải
-  lại khi nối lại sau một lần tải lỗi thì là cải tiến, cần quyết định riêng.
+  có mã đơn. Về phía app: lần tải đầu lỗi khi offline thì sau khi nối lại bảng không tự tải lại (vẫn ở trạng thái
+  lỗi, có nút "Thử lại"). Cố vấn đã quyết đây là **cải tiến sẽ làm ở PR `feat/reload-on-reconnect` (D-123)**;
+  PR T20 không sửa code app.
 - C6 từng đỏ khi chạy `--repeat-each=6 --workers=3`: trong 10 giây chờ, các test song song tạo hơn 18 đơn và đẩy
   2 đơn của C6 ra khỏi 20 dòng đầu. Sửa test: tìm theo mã đơn.
