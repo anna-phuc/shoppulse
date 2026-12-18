@@ -24,9 +24,8 @@ export default defineConfig({
   testDir: './tests',
   outputDir: './test-results',
   timeout: 60_000,
-  // Test không phụ thuộc nhau về dữ liệu: mỗi test tự tạo đơn bằng endpoint E2E và chỉ khẳng định theo
-  // mã đơn của chính nó. Ngoại lệ: các test chat dùng chung hội thoại của khách demo nên `chat.spec.ts`
-  // tự khai báo `mode: 'serial'`; C5 đếm banner chính xác nên cũng chạy serial (xem từng file).
+  // Project `parallel`: test không phụ thuộc nhau về dữ liệu. Mỗi test tự tạo đơn bằng endpoint E2E và
+  // chỉ khẳng định theo mã đơn của chính nó (không đếm tổng), phủ định thì dùng sentinel.
   fullyParallel: true,
   forbidOnly: isCI,
   // CI: một test chỉ xanh ở lần retry vẫn làm job đỏ (`failOnFlakyTests`), trace của lần đầu vẫn giữ.
@@ -48,7 +47,24 @@ export default defineConfig({
     video: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },
-  projects: [{ name: 'chromium' }],
+  projects: [
+    { name: 'parallel', testIgnore: 'serial/**' },
+    {
+      // Project `serial` (D-122): test dùng tài nguyên chung không tách được theo test.
+      // - Chat: cả seed chỉ có MỘT tài khoản khách nên mọi test chat dùng chung một hội thoại; `chat:read`
+      //   của test này xoá "chưa đọc"/làm hiện "Đã xem" mà test khác đang dùng làm sentinel.
+      // - C5 đếm đúng "Có 3 đơn mới": banner đếm MỌI đơn mới, test khác tạo đơn song song sẽ làm lệch số.
+      // `mode: 'serial'` trong file chỉ xếp thứ tự trong một nhóm; với `--repeat-each` hay khi file khác
+      // chạy cùng lúc thì vẫn song song. Vì vậy dùng project riêng: `workers: 1` (cả các bản lặp của
+      // `--repeat-each` cũng tuần tự) và chạy SAU project `parallel` (`dependencies`) để không trùng giờ
+      // với test tạo đơn. Đánh đổi: project `parallel` có test đỏ thì project này bị bỏ qua.
+      name: 'serial',
+      testMatch: 'serial/**/*.spec.ts',
+      fullyParallel: false,
+      workers: 1,
+      dependencies: ['parallel'],
+    },
+  ],
   webServer: [
     {
       name: 'server',
