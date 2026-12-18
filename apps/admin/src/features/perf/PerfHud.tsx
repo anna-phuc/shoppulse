@@ -1,6 +1,6 @@
 'use client';
 
-import { Button, Card, Flex, Typography } from 'antd';
+import { Button, Flex, Typography, theme } from 'antd';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 
 import { demoToolsAvailable } from '@/socket/config';
@@ -31,6 +31,7 @@ function PerfHudPanel() {
     getServerStatus,
   );
   const [rows, setRows] = useState<Row[]>(readRows);
+  const { token } = theme.useToken();
 
   useEffect(() => {
     installPerfBridge();
@@ -48,11 +49,23 @@ function PerfHudPanel() {
       aria-label="Bộ đếm render"
       style={{ position: 'fixed', insetInlineEnd: 16, insetBlockEnd: 16, zIndex: 1100 }}
     >
-      <Card
-        size="small"
-        title="Bộ đếm render"
-        style={{ width: 320, maxWidth: 'calc(100vw - 32px)' }}
+      {/* Khung tự vẽ bằng token thay vì AntD `Card`: `Card` kéo theo `Tabs` (~45 KB) vào chunk dùng chung của
+          mọi trang trong shell, kể cả trang vốn không dùng `Card` (Orders, Inventory, Inbox). */}
+      <div
+        style={{
+          width: 320,
+          maxWidth: 'calc(100vw - 32px)',
+          padding: token.paddingSM,
+          background: token.colorBgElevated,
+          color: token.colorText,
+          border: `1px solid ${token.colorBorderSecondary}`,
+          borderRadius: token.borderRadiusLG,
+          boxShadow: token.boxShadowSecondary,
+        }}
       >
+        <Typography.Text strong style={{ display: 'block', marginBottom: 8 }}>
+          Bộ đếm render
+        </Typography.Text>
         {profiler === 'inactive' ? (
           <Typography.Paragraph type="danger" style={{ marginBottom: 8 }}>
             Profiler không đo: bản build này không có profiling (cần next build --profile).
@@ -103,7 +116,7 @@ function PerfHudPanel() {
             In console
           </Button>
         </Flex>
-      </Card>
+      </div>
     </aside>
   );
 }
