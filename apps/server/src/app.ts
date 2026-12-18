@@ -9,6 +9,7 @@ import helmet from 'helmet';
 
 import type { Env } from './config/env.js';
 import type { PrismaClient } from './db/client.js';
+import { createE2eRouter } from './e2e/e2e.routes.js';
 import { systemClock, type Clock } from './lib/clock.js';
 import { HttpError, createErrorHandler, notFoundHandler } from './lib/errors.js';
 import { consoleLogger, type Logger } from './lib/logger.js';
@@ -159,6 +160,11 @@ export function createApp({
     initialMode: env.SIMULATOR_MODE,
   });
   app.use('/simulator', requireAuth, createSimulatorRouter(simulator));
+
+  // Chỉ môi trường E2E (T20, D-122): tạo đơn cho khách chỉ định. Không bật thì route không tồn tại (404).
+  if (env.E2E === true) {
+    app.use('/__e2e', createE2eRouter({ prisma, orders: services.orders }));
+  }
 
   app.use(notFoundHandler);
   app.use(createErrorHandler(logger));
