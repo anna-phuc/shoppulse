@@ -12,6 +12,7 @@ import {
 import { AuthProbe, createAuthLog } from '@/test/authProbe';
 import { onlyFakeClient } from '@/test/FakeRealtimeClient';
 import { api, refreshOk, server } from '@/test/msw';
+import { makeConversation } from '@/test/msw/factories';
 import { renderApp } from '@/test/renderApp';
 
 import { useAuth } from './AuthContext';
@@ -135,5 +136,88 @@ describe('ChatProvider', () => {
       first.closeChat();
     });
     expect(chat()).toBe(first);
+  });
+});
+
+/** Trạng thái tải của hội thoại và trang tin mới nhất (D-123); probe riêng để không đổi chuỗi `view()` cũ. */
+function LoadProbe() {
+  const state = useChatState();
+  return (
+    <output data-testid="load">{`conversation=${state.conversationStatus}|history=${state.loading}`}</output>
+  );
+}
+
+const load = () => screen.getByTestId('load').textContent;
+const unavailable = () =>
+  HttpResponse.json({ error: { code: 'INTERNAL', message: 'x' } }, { status: 503 });
+
+describe('ChatProvider: tải lại khi socket nối lại (D-123)', () => {
+  async function signInWithLoadProbe(
+    prepare: (
+      conv: ReturnType<typeof conversationEndpoint>,
+      hist: ReturnType<typeof historyEndpoint>,
+    ) => void,
+  ) {
+    const conv = conversationEndpoint();
+    const hist = historyEndpoint(makeMessages(1, 3));
+    prepare(conv, hist);
+    server.use(refreshOk('tok-1'), conv.handler, hist.handler);
+    const log = createAuthLog();
+    renderApp(
+      <>
+        <AuthProbe log={log} />
+        <Probe onRender={capture} />
+        <LoadProbe />
+      </>,
+    );
+    await log.until('authenticated:pending');
+    return { conv, hist, client: onlyFakeClient() };
+  }
+
+  it('hội thoại lỗi lần đầu → socket connected → tải lại, có hội thoại; không bấm Thử lại', async () => {
+    const { conv, client } = await signInWithLoadProbe((endpoint) => {
+      endpoint.set(() =>
+        endpoint.counter.count === 1 ? unavailable() : HttpResponse.json(makeConversation()),
+      );
+    });
+    await waitFor(() => {
+      expect(load()).toBe('conversation=error|history=idle');
+    });
+
+    act(() => {
+      client.emitStatus('connecting');
+      client.emitStatus('connected');
+    });
+    await conv.counter.until(2);
+    await waitFor(() => {
+      expect(view()).toContain('conversation=cv_1');
+    });
+    expect(load()).toBe('conversation=ready|history=idle');
+  });
+
+  it('chỉ phần lỗi được tải lại: trang tin mới nhất lỗi, hội thoại đã có → chỉ GET tin nhắn', async () => {
+    const { conv, hist, client } = await signInWithLoadProbe((_conv, endpoint) => {
+      endpoint.setFailure(() => (endpoint.counter.count === 1 ? unavailable() : null));
+    });
+    await waitFor(() => {
+      expect(view()).toContain('conversation=cv_1');
+    });
+    act(() => {
+      chat().openChat();
+    });
+    await waitFor(() => {
+      expect(load()).toBe('conversation=ready|history=error');
+    });
+
+    act(() => {
+      client.emitStatus('reconnecting', 1);
+      client.emitStatus('connected');
+    });
+    await hist.counter.until(2);
+    await waitFor(() => {
+      expect(view()).toContain('messages=3');
+    });
+    expect(load()).toBe('conversation=ready|history=ready');
+    expect(conv.counter.count).toBe(1);
   });
 });

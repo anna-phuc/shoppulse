@@ -4,10 +4,13 @@ import { Profiler } from 'react';
 import { describe, expect, it } from 'vitest';
 
 import { AppHeader } from '@/components/layout/AppHeader';
+import { useMyOrders } from '@/hooks/useMyOrders';
+import { useOrder } from '@/hooks/useOrder';
 import type { ApiFetch } from '@/lib/auth/apiFetch';
 import { AuthProbe, createAuthLog } from '@/test/authProbe';
 import { onlyFakeClient } from '@/test/FakeRealtimeClient';
 import { api, recordRequests, refreshOk, server } from '@/test/msw';
+import { makeOrder, makeOrderDetail } from '@/test/orders';
 import { renderApp } from '@/test/renderApp';
 
 import { useApiFetch } from './AuthContext';
@@ -163,5 +166,36 @@ describe('render count: mỗi component chỉ render lại vì dữ liệu nó d
       'Bearer tok-2',
     ]);
     expect(commits).toBe(before);
+  });
+});
+
+/** Component dữ liệu đơn (hook trang của T18) có nghe "nối lại" (D-123). */
+function OrdersDataProbe({ onRender }: ProbeProps) {
+  const list = useMyOrders('processing');
+  const order = useOrder('o_1');
+  onRender();
+  return <output data-testid="orders-data">{`${list.status}|${order.status}`}</output>;
+}
+
+describe('render count: tải lại khi nối lại (D-123)', () => {
+  it('useMyOrders + useOrder đã có dữ liệu: mạng chập chờn (nối lại nhiều lần) không làm component render lại', async () => {
+    let renders = 0;
+    server.use(
+      http.get(api('/me/orders'), () =>
+        HttpResponse.json({ items: [makeOrder(1)], truncated: false }),
+      ),
+      http.get(api('/orders/o_1'), () => HttpResponse.json(makeOrderDetail(1))),
+    );
+    await renderAuthenticated(<OrdersDataProbe onRender={() => (renders += 1)} />);
+    expect(await screen.findByText('ready|ready')).toBeTruthy();
+    const before = renders;
+    const client = onlyFakeClient();
+    act(() => client.emitStatus('connecting'));
+    act(() => client.emitStatus('connected'));
+    act(() => client.emitStatus('reconnecting', 1));
+    act(() => client.emitStatus('offline'));
+    act(() => client.emitStatus('connected'));
+
+    expect(renders).toBe(before);
   });
 });

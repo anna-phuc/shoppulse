@@ -244,3 +244,33 @@ describe('SocketContext API', () => {
     expect(result.current.status).toEqual({ status: 'reconnecting', attempt: 2 });
   });
 });
+
+describe('SocketContext: subscribeReconnect (D-123)', () => {
+  it('gọi khi chuyển sang connected từ trạng thái khác; không gọi khi vẫn connected hay chỉ attempt đổi; huỷ được', () => {
+    server.use(refreshOk('tok-1'));
+    const { result } = renderHook(() => useSocket(), { wrapper: Providers });
+    const reconnect = vi.fn();
+    const off = result.current.subscribeReconnect(reconnect);
+    const client = onlyFakeClient();
+    const status = (...steps: [Parameters<typeof client.emitStatus>[0], number?][]) => {
+      act(() => {
+        for (const [step, attempt] of steps) client.emitStatus(step, attempt);
+      });
+    };
+
+    status(['connecting'], ['connected']);
+    expect(reconnect).toHaveBeenCalledTimes(1);
+    status(['connected']);
+    expect(reconnect).toHaveBeenCalledTimes(1);
+    status(['reconnecting', 1], ['reconnecting', 2]);
+    expect(reconnect).toHaveBeenCalledTimes(1);
+    status(['connected']);
+    expect(reconnect).toHaveBeenCalledTimes(2);
+    status(['offline'], ['connected']);
+    expect(reconnect).toHaveBeenCalledTimes(3);
+
+    off();
+    status(['reconnecting', 1], ['connected']);
+    expect(reconnect).toHaveBeenCalledTimes(3);
+  });
+});
