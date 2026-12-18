@@ -1709,3 +1709,12 @@ Bổ sung (T10), không đổi mục 1–5:
   Admin còn kiểm đồng bộ `getRunningQueriesThunk` ngay sau dispatch. E2E `offline-recovery.spec.ts` (project
   `parallel`): giữ `GET /orders` đầu, offline, cho request lỗi mạng, online → bảng tự hiện, đúng 1 request tải lại.
   Mutation: TEST-PLAN §5.5.
+
+## D-126 – `lint` và `build` chờ `typecheck` của cùng package (PR `ci/turbo-task-order`)
+- **Bối cảnh:** `typecheck` của Admin/Customer chạy `next typegen`, ghi `.next/types` và `next-env.d.ts`. Trước đây
+  `lint` có thể chạy trước nên thiếu `PageProps` (CI đầu của PR #38 đỏ), còn `next build` và `next typegen` cùng ghi
+  `.next/types` gây TS6053 (đã gặp ở T22A).
+- **Quyết định:** `lint` và `build` có `dependsOn: ["typecheck"]` (build giữ `^build`). `typecheck` khai báo
+  `outputs: [".next/types/**", "next-env.d.ts"]` để khi trúng cache turbo vẫn khôi phục file type cho `lint`.
+- **Đừng gỡ:** race không tái hiện ổn định; xoá `dependsOn` thì CI sẽ đỏ ngẫu nhiên trở lại. Cái giá là lint và
+  build chờ typecheck của cùng package vài giây.
