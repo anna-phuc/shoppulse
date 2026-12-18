@@ -12,6 +12,7 @@ import {
   type APIRequestContext,
   type Browser,
   type BrowserContext,
+  type BrowserContextOptions,
   type Page,
   type TestInfo,
 } from '@playwright/test';
@@ -28,9 +29,10 @@ export async function recordedContext(
   testInfo: TestInfo,
   name: string,
   baseURL: string,
+  options: Omit<BrowserContextOptions, 'baseURL' | 'recordVideo'> = {},
 ): Promise<{ context: BrowserContext; finish: () => Promise<void> }> {
   const dir = testInfo.outputPath(`video-${name}`);
-  const context = await browser.newContext({ baseURL, recordVideo: { dir } });
+  const context = await browser.newContext({ ...options, baseURL, recordVideo: { dir } });
   return {
     context,
     finish: async () => {

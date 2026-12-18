@@ -99,7 +99,9 @@ test('C2b: Stepper trang chi tiết đơn đổi bước hiện tại theo order
   const activeStep = (status: string) =>
     customerPage.locator(`[data-step="${status}"] .Mui-active`).first();
   await expect(activeStep('confirmed')).toBeVisible();
-  await expect(customerPage.getByRole('main').getByText('Đã xác nhận', { exact: true })).toBeVisible();
+  await expect(
+    customerPage.getByRole('main').getByText('Đã xác nhận', { exact: true }),
+  ).toBeVisible();
 
   await setStatus(api, token, confirmed, 'packing');
 

@@ -54,3 +54,39 @@ test('Luồng 3: mất mạng khi đang ở Orders trang 1 → nối lại, 3 đ
   // Trang 1, không lọc: đơn mới chèn vào bảng, không có banner.
   await expect(adminPage.getByText(/^Có \d+ đơn mới$/)).toHaveCount(0);
 });
+
+test('C6: nút "Giả lập mất mạng 10 giây" → vàng → tự nối lại, đơn tạo lúc đó được bù qua sync:since', async ({
+  api,
+  adminPage,
+}) => {
+  await loginAdmin(adminPage, '/admin/settings');
+  const button = adminPage.getByRole('button', { name: 'Giả lập mất mạng 10 giây' });
+  await expect(button).toBeEnabled();
+
+  const nextSocket = nextRealtimeSocket(adminPage);
+  await button.click();
+  await expect(adminPage.getByText('Đang kết nối lại…', { exact: true })).toBeVisible();
+  await expect(
+    adminPage.getByRole('button', { name: /^Đang mất mạng… còn \d+ giây$/ }),
+  ).toBeVisible();
+
+  const offlineOrders = await createOrders(api, undefined, 2);
+
+  // 10 giây là phần cố định của kịch bản (nút giả lập 10 giây). Chờ điều kiện "Live" với timeout 20 giây
+  // = 10 giây + kết nối lại; không chờ theo đồng hồ.
+  await expect(adminLive(adminPage)).toBeVisible({ timeout: 20_000 });
+  const after = await nextSocket;
+  await expectEmitted(after, 'sync:since');
+  for (const order of offlineOrders) {
+    await expect
+      .poll(() => after.received.some((frame) => frame.includes(order.id)), {
+        message: `sync:since phải bù đơn ${order.code}`,
+      })
+      .toBe(true);
+  }
+
+  await adminPage.getByRole('link', { name: 'Đơn hàng' }).click();
+  for (const order of offlineOrders) {
+    await expect(adminOrderRow(adminPage, order.code)).toHaveCount(1);
+  }
+});

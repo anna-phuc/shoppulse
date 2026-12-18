@@ -13,9 +13,12 @@ export const adminLive = (page: Page) => page.getByText('Live', { exact: true })
 export const customerConnection = (page: Page, label = 'Đã kết nối') =>
   page.getByRole('img', { name: label, exact: true });
 
-/** Đăng nhập Admin rồi về `target` (qua `?next=`), chờ socket "Live". */
-export async function loginAdmin(page: Page, target = '/admin'): Promise<void> {
-  await page.goto(`/admin/login?next=${encodeURIComponent(target)}`);
+/**
+ * Đăng nhập Admin rồi về `target` (qua `?next=`), chờ socket "Live". `origin` chỉ cần khi context không
+ * có `baseURL` của Admin (C10: một context dùng cho cả hai app).
+ */
+export async function loginAdmin(page: Page, target = '/admin', origin = ''): Promise<void> {
+  await page.goto(`${origin}/admin/login?next=${encodeURIComponent(target)}`);
   await page.getByRole('button', { name: 'Dùng tài khoản demo' }).click();
   await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
   await page.waitForURL((url) => `${url.pathname}${url.search}` === target);
@@ -26,8 +29,8 @@ export async function loginAdmin(page: Page, target = '/admin'): Promise<void> {
  * Đăng nhập Customer rồi về `target` (qua `?next=`), chờ socket "Đã kết nối". Nút "Dùng tài khoản
  * demo" của Customer điền và gửi luôn (khác Admin chỉ điền form).
  */
-export async function loginCustomer(page: Page, target = '/orders'): Promise<void> {
-  await page.goto(`/login?next=${encodeURIComponent(target)}`);
+export async function loginCustomer(page: Page, target = '/orders', origin = ''): Promise<void> {
+  await page.goto(`${origin}/login?next=${encodeURIComponent(target)}`);
   await page.getByRole('button', { name: 'Dùng tài khoản demo' }).click();
   await page.waitForURL((url) => `${url.pathname}${url.search}` === target);
   await expect(customerConnection(page)).toBeVisible();
