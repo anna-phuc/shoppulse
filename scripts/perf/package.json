@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "node src/build.ts",
+    "build:deploy": "node src/build.ts",
     "build:profile": "node src/build.ts --profile",
     "serve": "node src/serve.ts",
     "render-burst": "node src/render-burst.ts",

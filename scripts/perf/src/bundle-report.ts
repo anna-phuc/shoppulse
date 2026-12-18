@@ -2,7 +2,7 @@
  * First-load JS theo route của Admin và Customer (T21, D-124), từ bản build hiện có trong `.next`
  * (`route-bundle-stats.json` của Next 16). Thô, gzip (mức 9) và brotli tính từng chunk bằng `node:zlib`.
  *
- * Build trước bằng `pnpm -F @shoppulse/perf build` (bản giống deploy: Admin có demo tools). Xem module
+ * Build trước bằng `pnpm -F @shoppulse/perf build:deploy` (bản giống deploy: Admin có demo tools). Xem module
  * nào nằm ở đâu: `pnpm -F @shoppulse/admin exec next analyze` (Turbopack, có sẵn trong Next 16).
  *
  *   node src/bundle-report.ts [--compare results/<file>-bundle.json]
@@ -32,7 +32,7 @@ function reportFor(app: 'admin' | 'customer'): BundleReport {
   const statsFile = path.join(appDir, '.next/diagnostics/route-bundle-stats.json');
   if (!existsSync(statsFile)) {
     throw new Error(
-      `Không có ${path.relative(REPO_ROOT, statsFile)}. Chạy pnpm -F @shoppulse/perf build trước. Nếu bản Next mới đổi tên file này, dùng "next analyze --output" rồi "next analyze export".`,
+      `Không có ${path.relative(REPO_ROOT, statsFile)}. Chạy pnpm -F @shoppulse/perf build:deploy trước. Nếu bản Next mới đổi tên file này, dùng "next analyze --output" rồi "next analyze export".`,
     );
   }
   const stats = parseRouteBundleStats(JSON.parse(readFileSync(statsFile, 'utf8')));

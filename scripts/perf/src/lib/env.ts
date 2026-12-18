@@ -48,7 +48,7 @@ function assertBuilt(): void {
   ].filter(([file]) => !existsSync(path.join(REPO_ROOT, file as string)));
   if (missing.length > 0) {
     throw new Error(
-      `Chưa build: ${missing.map(([, name]) => name).join(', ')}. Chạy pnpm -F @shoppulse/perf build (hoặc build:profile) trước.`,
+      `Chưa build: ${missing.map(([, name]) => name).join(', ')}. Chạy pnpm -F @shoppulse/perf build:deploy (hoặc build:profile) trước.`,
     );
   }
 }

@@ -2,7 +2,7 @@
  * Lighthouse mobile cho 4 trang (T21, D-124): Admin `/admin/login`, Admin `/admin` (đã đăng nhập),
  * Customer `/orders`, Customer `/orders/[id]`. Chỉ chạy local (không CI).
  *
- * Cần bản giống deploy: `pnpm -F @shoppulse/perf build` (không `--profile`). Script tự dựng môi
+ * Cần bản giống deploy: `pnpm -F @shoppulse/perf build:deploy` (không `--profile`). Script tự dựng môi
  * trường 4400/3400/3401 (simulator `paused`, trang không đổi trong lúc đo).
  *
  * - Chromium của Playwright mở bằng `launchPersistentContext` có `--remote-debugging-port`: tab mà
@@ -44,7 +44,7 @@ const PROFILE_DIR = path.join(PERF_ROOT, '.profile/lighthouse');
 const marker = readBuildMarker();
 if (marker?.profile) {
   console.warn(
-    '[perf] Bản build gần nhất có --profile: Lighthouse nên đo bản giống deploy (pnpm -F @shoppulse/perf build).',
+    '[perf] Bản build gần nhất có --profile: Lighthouse nên đo bản giống deploy (pnpm -F @shoppulse/perf build:deploy).',
   );
 }
 

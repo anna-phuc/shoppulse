@@ -12,7 +12,7 @@ pnpm -F @shoppulse/perf render-burst                  # mặc định: 5 lượt
 pnpm -F @shoppulse/perf render-burst --cpu 1 --pages orders --page-size 50
 
 # 2. Lighthouse và bundle (cần bản giống deploy)
-pnpm -F @shoppulse/perf build
+pnpm -F @shoppulse/perf build:deploy
 pnpm -F @shoppulse/perf lighthouse                    # 4 trang × 5 lượt
 pnpm -F @shoppulse/perf bundle
 pnpm -F @shoppulse/perf bundle --compare results/<lần-trước>-bundle.json
@@ -36,7 +36,8 @@ Xem module nằm trong chunk nào: `pnpm -F @shoppulse/admin exec next analyze` 
 
 - Cổng khác dev (4000/3000/3001) và E2E (4300/3300/3301). Cookie `localhost` không tách theo cổng (D-110), nên
   **không chạy song song với dev, E2E hay một lượt đo khác**. Máy bận thì số đo cũng sai.
-- `build` và `build:profile` ghi đè `.next` của cả hai app (giống `pnpm test:e2e`). Sau khi đo, chạy `pnpm build`.
+- `build:deploy` và `build:profile` ghi đè `.next` của cả hai app (giống `pnpm test:e2e`). Sau khi đo, chạy `pnpm build`.
+  Không đặt tên script là `build`: `pnpm build` (turbo) sẽ chạy nó song song với build của các app.
 - Script dùng Chromium của Playwright (`pnpm -F @shoppulse/e2e exec playwright install chromium` nếu chưa có),
   headless. Cửa sổ có giao diện trên macOS bị giảm tốc khi bị che, nên chỉ dùng `--headed` để xem.
 
