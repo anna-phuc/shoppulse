@@ -69,7 +69,7 @@ const context = await chromium.launchPersistentContext(PROFILE_DIR, {
   locale: 'vi-VN',
   timezoneId: 'Asia/Ho_Chi_Minh',
 });
-let chromiumVersion = 'unknown';
+let chromiumVersion: string | undefined;
 let lighthouseVersion = 'unknown';
 const results: Array<{ spec: PageSpec; lhrs: LhrLike[] }> = [];
 
@@ -85,8 +85,6 @@ async function measure(spec: PageSpec): Promise<void> {
     });
     if (!result) throw new Error('Lighthouse không trả kết quả');
     lighthouseVersion = result.lhr.lighthouseVersion;
-    chromiumVersion =
-      /Chrome\/(\S+)/.exec(result.lhr.environment.hostUserAgent)?.[1] ?? chromiumVersion;
     const file = path.join(outDir, `${spec.name}-${String(i + 1)}`);
     writeFileSync(`${file}.json`, JSON.stringify(result.lhr));
     if (typeof result.report === 'string') writeFileSync(`${file}.html`, result.report);
@@ -98,6 +96,10 @@ async function measure(spec: PageSpec): Promise<void> {
 
 try {
   const page = context.pages()[0] ?? (await context.newPage());
+  // User agent của Chromium chỉ còn số phiên bản chính (UA reduction); bản đầy đủ lấy qua CDP.
+  const cdp = await context.newCDPSession(page);
+  chromiumVersion = (await cdp.send('Browser.getVersion')).product;
+  await cdp.detach();
 
   // 1. Trang đăng nhập Admin, khi profile chưa có phiên nào.
   await page.goto('about:blank');
@@ -170,7 +172,7 @@ const md = `# Lighthouse ${stamp}
 ## Điều kiện
 
 - Máy: ${machine.model ?? ''} ${machine.cpu}, ${String(machine.cores)} nhân, ${String(machine.memoryGb)} GB, ${machine.os}; nguồn: ${machine.power ?? 'không rõ'}; Low Power Mode: ${String(machine.lowPowerMode)}
-- Node ${machine.node}, Lighthouse ${lighthouseVersion}, Chromium ${chromiumVersion} (headless)
+- Node ${machine.node}, Lighthouse ${lighthouseVersion}, Chromium ${chromiumVersion ?? 'không rõ'} (headless)
 - Mobile mặc định của Lighthouse (emulation Moto G Power, throttling simulate); categories: Performance, Accessibility, Best Practices
 - Build: ${marker ? `${marker.profile ? 'CÓ --profile (không nên dùng cho Lighthouse)' : 'giống deploy'}, demo tools, ${marker.builtAt}, git ${marker.gitHead}${marker.gitDirty ? ' (dirty)' : ''}` : 'không rõ'}; git lúc đo ${git.head}${git.dirty ? ' (dirty)' : ''}
 - Local: server ${String(PERF_PORTS.server)}, Admin ${String(PERF_PORTS.admin)}, Customer ${String(PERF_PORTS.customer)} (\`next start\`), simulator paused, DB perf.db seed lại
