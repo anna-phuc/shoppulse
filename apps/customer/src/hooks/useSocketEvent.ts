@@ -55,3 +55,20 @@ export function useResyncRequired(handler: () => void): void {
     [socket, latest],
   );
 }
+
+/**
+ * Nghe "socket vừa chuyển sang `connected`" (lần nối đầu của phiên, sau `offline` hoặc `reconnecting`) để tải lại
+ * phần **lỗi lần đầu** (D-123). Đi qua `SocketContext` (value không đổi), không đọc `ConnectionStatusContext`,
+ * nên component dùng hook không render lại khi mạng chập chờn (D-117); handler chỉ dispatch khi có phần lỗi.
+ */
+export function useReconnected(handler: () => void): void {
+  const socket = useSocket();
+  const latest = useLatest(handler);
+  useEffect(
+    () =>
+      socket.subscribeReconnect(() => {
+        latest.current();
+      }),
+    [socket, latest],
+  );
+}

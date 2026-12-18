@@ -20,8 +20,9 @@ const ConnectionStatusContext = createStrictContext<ConnectionState>('Connection
 
 /**
  * Một kết nối realtime cho cả app (D-105, D-117).
- * - `SocketContext`: `{ emit, emitWithAck, subscribe, subscribeResync }`, **không bao giờ đổi** sau
- *   mount → component chỉ gửi/nghe không re-render khi mạng chập chờn.
+ * - `SocketContext`: `{ emit, emitWithAck, subscribe, subscribeResync, subscribeReconnect }`, **không bao
+ *   giờ đổi** sau mount → component chỉ gửi/nghe không re-render khi mạng chập chờn. Ai cần biết "vừa nối
+ *   lại" (D-123) đăng ký `subscribeReconnect` thay vì đọc `ConnectionStatusContext`.
  * - `ConnectionStatusContext`: `{ status, attempt }`, tách riêng; chỉ huy hiệu kết nối dùng. Provider
  *   render lại khi status đổi nhưng `children` là cùng element, nên chỉ consumer của context này
  *   render lại.
