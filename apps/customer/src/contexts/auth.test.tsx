@@ -68,7 +68,10 @@ describe('khôi phục phiên từ cookie (MSW)', () => {
     expect(requests.to('/auth/refresh')).toEqual([
       { path: '/auth/refresh', body: { audience: 'customer' }, authorization: null },
     ]);
-    expect(credentials).toEqual([{ path: '/auth/refresh', credentials: 'include' }]);
+    // Chỉ xét request auth: trang đích (từ T18) gọi thêm API, ngoài ý định của test này.
+    expect(credentials.filter((c) => c.path.startsWith('/auth/'))).toEqual([
+      { path: '/auth/refresh', credentials: 'include' },
+    ]);
     expect(onlyFakeClient().connectCalls).toBe(1);
     // Không bao giờ qua trạng thái "chưa đăng nhập".
     expect(log.entries).toEqual(['unknown:pending', 'authenticated:pending']);
@@ -147,7 +150,10 @@ describe('đăng nhập', () => {
         authorization: null,
       },
     ]);
-    expect(credentials).toEqual([{ path: '/auth/login', credentials: 'include' }]);
+    // Chỉ xét request auth: trang đích (từ T18) gọi thêm API, ngoài ý định của test này.
+    expect(credentials.filter((c) => c.path.startsWith('/auth/'))).toEqual([
+      { path: '/auth/login', credentials: 'include' },
+    ]);
     expect(currentUrl()).toBe('/account');
   });
 

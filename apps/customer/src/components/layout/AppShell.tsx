@@ -3,10 +3,14 @@
 import Container from '@mui/material/Container';
 import type { ReactNode } from 'react';
 
+import { OrderUpdatesSnackbar } from '../orders/OrderUpdatesSnackbar';
 import { AppHeader } from './AppHeader';
 import { BottomNav } from './BottomNav';
 
-/** Khung chung của các trang đã đăng nhập (mobile-first). */
+/**
+ * Khung chung của các trang đã đăng nhập (mobile-first). Snackbar cập nhật đơn nằm ở đây để hiện ở mọi trang
+ * và tự huỷ khi đăng xuất.
+ */
 export function AppShell({ children }: { children: ReactNode }) {
   return (
     <>
@@ -19,6 +23,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         {children}
       </Container>
       <BottomNav />
+      <OrderUpdatesSnackbar />
     </>
   );
 }

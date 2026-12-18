@@ -1499,3 +1499,61 @@ Bổ sung (T10), không đổi mục 1–5:
   gian trong lịch, AuthContext đổi trạng thái).
 - Không làm ở T17: refresh đồng thời giữa nhiều tab (D-110, Web Locks) để PR riêng sau T17;
   `sessionRefresher` chỉ có một hàm `call()` gửi request nên chỉ cần bọc lock quanh hàm đó.
+
+## D-120 – Customer T18: đơn hàng realtime trong hook trang, hold-and-replay, Stepper không có lịch sử
+- **Dữ liệu đơn nằm trong hook của trang** (D-107): `useMyOrders(group)` và `useOrder(id)` mỗi hook một
+  `useReducer` thuần (`hooks/myOrdersReducer.ts`, `hooks/orderReducer.ts`), tải qua `apiFetch` của
+  `AuthSessionContext`, vá bằng `useSocketEvent`. Không cache giữa các trang: quay lại danh sách là tải lại
+  (app lớn hơn → TanStack Query, như D-107).
+- **`useSocketEvent`**: handler mới nhất giữ trong ref, ghi ở `useLayoutEffect` (luật `react-hooks/refs`
+  cấm ghi ref lúc render); effect chỉ phụ thuộc `[socket, event]`, nên component truyền hàm inline không
+  đăng ký lại. Hướng thay thế: `useEffectEvent` (ổn định từ React 19.2); T18.md yêu cầu ref nên chưa dùng.
+  Một ép kiểu `as ServerEventHandler<E>`: với `E` generic, TypeScript không rút gọn `ServerToClientEvents[E]`.
+- **Huỷ và khoá request**: đổi tab/đơn → cleanup `abort()`; reducer còn bỏ `loaded/failed` có khoá
+  `{group|id, reload}` khác state. Lần render ngay sau khi đổi khoá **suy ra** `loading` (`state.group !==
+  group`), vì action `requestStarted` chạy trong effect, tức sau lần paint với tab mới; nhờ vậy không có khung
+  hình nào hiện đơn của tab cũ dưới tab mới.
+- **Hold-and-replay** (cùng lỗi D-057 gặp với RTK Query): `loaded` thay danh sách bằng ảnh chụp server; sự kiện
+  commit sau lúc server đọc DB mà tới client trước khi response hạ cánh sẽ bị ghi đè. `requestStarted` xoá
+  `held`; sự kiện tới trong lúc request chạy vừa áp ngay vừa ghi vào `held`; `loaded` phát lại `held` lên ảnh
+  chụp (đơn rời nhóm khi phát lại thì xoá ngay, không hiệu ứng). Sự kiện tới trước `requestStarted` đã có
+  trong ảnh chụp. Phát lại an toàn lặp lại nhờ `version` (chỉ nhận bản lớn hơn hẳn, như D-053) và kiểm trùng
+  id, nên không cần watermark `seq` (khác `Product` ở D-056). Rẻ hơn Admin: hook giữ cả request lẫn state
+  trong một reducer, không cần listener toàn cục theo dõi entry `pending`. Rủi ro chấp nhận: đơn tạo rồi đổi
+  nhóm trong cùng khoảng latency của request, mà sự kiện thứ hai tới sau khi response hạ cánh → đơn hiện
+  thoáng rồi rời tab; khe giữa lần REST đầu và lần kết nối socket đầu tiên của phiên (lần đầu không
+  `sync:since`, D-052) không xử lý vì nghe `ConnectionStatusContext` sẽ làm danh sách render lại khi mạng
+  chập chờn (trái D-117).
+- **Luật danh sách**: `order:updated` của đơn có trong tab, bản mới hơn → gộp; nhóm mới khác tab → `leaving`
+  (hiện trạng thái mới trong lúc `Collapse` thu gọn 300 ms, `prefers-reduced-motion` → `timeout` 0, vẫn gọi
+  `onExited`) rồi xoá. Đơn **chưa có** mà nhóm mới khớp tab (ví dụ vừa giao khi đang xem "Đã giao") → chèn
+  theo `createdAt desc, id desc` như server; danh sách `truncated` (D-025) mà đơn cũ hơn phần tử cuối → không
+  chèn. `order:created` (D-035) chỉ chèn đầu tab "Đang xử lý", không Snackbar, có live region polite.
+  Resync (`useResyncRequired`) → tải lại nền, danh sách cũ còn hiện tới khi có kết quả.
+- **Lỗi**: 404 và 400 (id sai dạng) của `/orders/:id` → "Không tìm thấy đơn hàng này". Mọi lỗi khác, **kể cả
+  401**, là lỗi chung + "Thử lại": `apiFetch` chỉ trả 401 khi refresh `unavailable` (phiên giữ nguyên) hoặc
+  phiên đã kết thúc, mà khi đó AuthGate là nơi duy nhất điều hướng (D-117). Không có chuỗi "phiên hết hạn".
+  Tải lại nền lỗi → giữ dữ liệu cũ + cảnh báo nhẹ.
+- **Stepper không có lịch sử thời điểm**: server không lưu thời điểm từng trạng thái, nên bước "Đặt hàng" hiện
+  `createdAt`, bước hiện tại hiện `updatedAt`, các bước đã qua ở giữa chỉ có dấu hoàn thành. Muốn đủ giờ thì
+  thêm bảng lịch sử trạng thái ở server (đổi hợp đồng `Order`), chưa làm.
+- **Stepper đơn huỷ: 2 bước** "Đặt hàng" (✓, `createdAt`) → "Đã huỷ" (`error`, `updatedAt`). Huỷ được từ
+  `pending` hoặc `confirmed` mà server không lưu đơn bị huỷ ở bước nào, nên không vẽ 5 bước với lỗi ở một
+  bước đoán.
+- **Hiệu ứng bước vừa đổi**: `pulse` = `version` của `order:updated` vừa áp (không đặt khi tải hay resync);
+  bước hiện tại có `key` chứa `pulse` và CSS animation 1,5 giây chạy **một lần** (không hẹn giờ JS), tắt bằng
+  `@media (prefers-reduced-motion: reduce)`.
+- **Snackbar** (`OrderUpdatesSnackbar` trong AppShell, mọi trang đã đăng nhập): một cái một lúc, 4 giây,
+  mở cái kế ở `onExited` (mẫu "consecutive snackbars" của MUI). Thông báo **chưa hiện** của cùng đơn được thay
+  bằng bản mới nhất tại chỗ (burst: khách demo nhận ~1 `order:updated`/giây trong 30 giây; không gộp thì hàng
+  đợi dài ~2 phút); không đụng cái đang hiện/đang đóng. Bỏ bản có `version` không mới hơn bản đã báo của cùng
+  đơn. Nội dung `role="status"` (polite), không `alert`. "Xem" → `/orders/<id>`.
+- **Khác**: số sản phẩm trên card = tổng `qty`; giờ theo `Asia/Ho_Chi_Minh` (D-102) và định dạng theo ngôn ngữ;
+  tab nằm trên `?tab=`, đổi bằng `router.replace` (như D-046), giá trị lạ → "Đang xử lý".
+- **Test**: test T17 render trang `/orders` sau đăng nhập nên có thêm `GET /me/orders`: thêm handler mặc định
+  (rỗng) trong `src/test/msw.ts`, và 2 assertion `credentials` của `auth.test.tsx` chỉ xét request `/auth/*`
+  (cố vấn duyệt). `FakeRealtimeClient.emitEvent` phát sự kiện tới handler đã đăng ký, không lọc version.
+- Kiểm bằng mutation (T18): handler trong deps, bỏ cleanup, bỏ so version, `>=`, rời nhóm tại chỗ, bỏ abort,
+  bỏ khoá request, bỏ suy ra loading, không hàng đợi, autoHide 2 giây, huỷ không lỗi, bỏ phát lại, chèn cuối,
+  không kiểm trùng, không nghe resync, lỗi về `/login`, bỏ chèn khi vào tab, không gộp Snackbar, đường giảm
+  chuyển động, bỏ `credentials` ở refresh/login, pulse khi tải, mất `customer` khi gộp: đều làm test đỏ.
