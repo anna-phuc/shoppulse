@@ -1557,3 +1557,45 @@ Bổ sung (T10), không đổi mục 1–5:
   bỏ khoá request, bỏ suy ra loading, không hàng đợi, autoHide 2 giây, huỷ không lỗi, bỏ phát lại, chèn cuối,
   không kiểm trùng, không nghe resync, lỗi về `/login`, bỏ chèn khi vào tab, không gộp Snackbar, đường giảm
   chuyển động, bỏ `credentials` ở refresh/login, pulse khi tải, mất `customer` khi gộp: đều làm test đỏ.
+
+## D-121 – Customer T19: chat widget, outbox ngoài `messages`, gộp trang mới nhất thay hold-and-replay
+- **Tên action giữ `openChat`/`closeChat`** (T17, AppHeader và OrderDetailScreen đang dùng), không đổi thành
+  `open`/`close` như phác thảo trong T19.md: đổi tên chỉ tạo diff ngoài phạm vi mà không thêm gì. ChatDispatch
+  còn `send`, `retry`, `discard`, `loadOlder`, `retryLoad`, `setDraft`, `notifyTyping`; value là
+  `controller.api` của class `ChatController` tạo một lần bằng `useState` (như `SessionCore`, D-117), nên
+  identity không đổi theo state hay trạng thái kết nối.
+- **Không có hook `useTyping`**: logic báo gõ (throttle 2 giây cạnh đầu, 3 giây ngừng gõ → `false`, gửi tin
+  hoặc đóng widget → `false` ngay) nằm trong class `TypingEmitter` (`ChatContext.typing.ts`) do controller giữ.
+  Class test được bằng đồng hồ giả mà không cần render; hook sẽ phải giữ timer trong ref và vướng luật
+  `react-hooks/refs`.
+- **Outbox tách khỏi `messages`**: tin đang gửi/lỗi là `OutboxEntry {clientId, text, createdAt, status}`;
+  `messages` chỉ chứa tin server đã lưu. `chat:message` (server phát cho cả người gửi) hoặc ack ok có cùng
+  `clientId` → bỏ mục outbox, thêm tin thật một lần; ack tới sau khi tin thật đã tới thì bị bỏ, ack lỗi tới
+  sau đó cũng không biến tin đã lưu thành lỗi. "Gửi lại" dùng **cùng** `clientId` (server trả tin cũ nếu trùng,
+  không tạo bản thứ hai). "Xoá" chỉ xoá ở client.
+- **Không cần hold-and-replay** (khác D-120): ở D-120 ảnh chụp REST **thay** danh sách nên sự kiện tới giữa
+  chừng bị đè. Ở đây `historyLoaded` **gộp** trang mới nhất với tin đang có (`mergeLatestPage`: hợp theo `id`,
+  sắp `createdAt, id`), nên tin tới trong lúc request chạy vẫn còn; tin không đổi sau khi lưu (chỉ `readAt`,
+  và bản có `readAt` thắng). Hệ quả có chủ ý: khi resync, tin **cũ hơn** tin cũ nhất của trang mới nhất bị bỏ
+  (danh sách thu lại một trang, `hasMore` theo server), để không giữ khoảng trống không biết giữa phần cũ và
+  trang mới; người dùng cuộn lên để tải lại.
+- **Đếm chưa đọc**: `conversationLoaded` lấy `unreadByCustomer` của server rồi cộng các tin shop **đã nhận qua
+  socket** mà chưa đọc: nếu `lastMessageAt === null` thì cộng tất cả, ngược lại chỉ tin có
+  `createdAt > lastMessageAt` (tin đúng mốc đã nằm trong số của server). Giới hạn chấp nhận: hai tin cùng một
+  mili giây với `lastMessageAt` mà chỉ một tin nằm trong ảnh chụp → đếm thiếu một. Sau đó: tin shop khi widget
+  đóng hoặc tab ẩn → +1; đang mở và tab hiện → không tăng mà đánh dấu `readPending`. `chat:read` chỉ gửi khi
+  `readPending`, đã kết nối và tab hiện; server không có gì thay đổi thì đã là no-op.
+- **Prefill "Hỏi shop về đơn này"**: nháp rỗng (sau trim) → prefill; nháp đã bắt đầu bằng prefill → giữ nguyên
+  (mở lại từ cùng đơn); nháp khác → `prefill + nháp`. Không cắt khi vượt 1.000 ký tự: bộ đếm và lỗi của
+  Composer báo, người dùng tự sửa.
+- **Lịch sử tải lười**: đăng nhập chỉ gọi `GET /me/conversation` (badge); trang tin mới nhất tải khi mở widget
+  lần đầu hoặc khi có `chat:message` đầu tiên. Trạng thái `loading` khi mở lần đầu được **suy ra**
+  (`historyStatus`), không đặt trong `opened`, nên action `opened` của T17 giữ nguyên hợp đồng.
+- **Panel desktop không modal** (`role="dialog"`, `aria-modal="false"`): trang phía sau vẫn dùng được; Esc gắn ở
+  `onKeyDown` của panel, không gắn `document`, nên Esc khi focus ở ngoài panel không đóng. Mobile là `Drawer`
+  (modal) toàn màn hình; focus trả về phần tử đã mở (hoặc Fab) ở `onExited` vì Modal còn làm trơ phần còn lại
+  của trang trong lúc chạy hiệu ứng đóng.
+- **Vị trí với Snackbar đơn hàng (T18)**: Fab ở `bottom: 56px + 16px + safe-area` trên xs/sm (trên
+  BottomNavigation), 24 px trên md. Snackbar đơn hàng trên xs/sm nâng lên
+  `calc(64px + 56px + 16px + env(safe-area-inset-bottom))` để nằm trên Fab; md giữ nguyên (Snackbar ở giữa,
+  Fab ở góc phải, không chồng).

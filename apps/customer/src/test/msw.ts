@@ -1,3 +1,4 @@
+import type { Conversation, MessagesPage } from '@shoppulse/shared-types';
 import { http, HttpResponse } from 'msw';
 import { vi } from 'vitest';
 import { setupServer } from 'msw/node';
@@ -11,9 +12,23 @@ export const api = (path: string) => `${API_URL}${path}`;
  * Handler mặc định (giữ lại qua `resetHandlers()`): trang `/orders` là trang mặc định của `TestRoutes`, nên
  * test chỉ kiểm phiên (T17) vẫn có câu trả lời cho `GET /me/orders`. Test đơn hàng (T18) ghi đè bằng
  * `server.use(...)`.
+ *
+ * Chat (T19): khách đã đăng nhập luôn lấy `GET /me/conversation` (badge chưa đọc), mở widget thì lấy trang tin
+ * mới nhất. Mặc định: hội thoại chưa có tin, không có gì chưa đọc. Test chat ghi đè bằng `server.use(...)`.
  */
+const defaultConversation: Conversation = {
+  id: 'cv_1',
+  customerId: 'c_1',
+  unreadByAdmin: 0,
+  unreadByCustomer: 0,
+  lastMessageAt: null,
+};
+const emptyMessagesPage: MessagesPage = { items: [], hasMore: false };
+
 const defaultHandlers = [
   http.get(api('/me/orders'), () => HttpResponse.json({ items: [], truncated: false })),
+  http.get(api('/me/conversation'), () => HttpResponse.json(defaultConversation)),
+  http.get(api('/conversations/:id/messages'), () => HttpResponse.json(emptyMessagesPage)),
 ];
 
 /** Server MSW dùng chung; mỗi test tự `server.use(...)` handler của mình. */

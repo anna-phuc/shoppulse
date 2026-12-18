@@ -134,11 +134,12 @@ export function OrderUpdatesSnackbar() {
         // Thông báo lịch sự (polite), không cắt ngang trình đọc màn hình như `alert`.
         content: { role: 'status' },
       }}
-      // Trên màn nhỏ nằm trên BottomNavigation (56 px + safe area), không che điều hướng.
+      // Trên màn nhỏ nằm trên BottomNavigation (56 px + safe area) và trên Fab chat (56 px, cách 16 px), không che
+      // điều hướng hay Fab (T19, D-121).
       sx={{
         bottom: {
-          xs: 'calc(64px + env(safe-area-inset-bottom))',
-          sm: 'calc(64px + env(safe-area-inset-bottom))',
+          xs: 'calc(64px + 56px + 16px + env(safe-area-inset-bottom))',
+          sm: 'calc(64px + 56px + 16px + env(safe-area-inset-bottom))',
           md: 24,
         },
       }}
