@@ -6,6 +6,9 @@
  * Luật: WCAG 2.0/2.1/2.2 mức A và AA. Test đỏ khi có vi phạm `serious` hoặc `critical`; vi phạm `moderate`
  * và `minor` ghi vào annotation để xem trong report, không làm đỏ.
  *
+ * Quét với `prefers-reduced-motion: reduce`: test song song khác tạo đơn, đơn mới trượt vào feed Overview đúng
+ * lúc axe đọc màu thì chữ đang mờ dần bị báo thiếu tương phản. App tắt hiệu ứng này khi giảm chuyển động.
+ *
  * axe chỉ bắt được phần lỗi kiểm tra máy móc được (tên, role, tương phản, cấu trúc ARIA). Live region có
  * đọc đúng lúc hay không, thứ tự focus có hợp lý không thì vẫn phải thử tay bằng trình đọc màn hình.
  *
@@ -73,8 +76,9 @@ async function scan(page: Page, testInfo: TestInfo): Promise<void> {
 }
 
 /** Theme Admin lấy từ cookie (D-042), server SSR đúng theme ngay lần paint đầu. */
-async function setAdminTheme(context: BrowserContext, theme: Theme): Promise<void> {
+async function setAdminTheme(context: BrowserContext, page: Page, theme: Theme): Promise<void> {
   await context.addCookies([{ name: 'sp_admin_theme', value: theme, url: ADMIN_URL }]);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
 }
 
 async function expectAdminTheme(page: Page, theme: Theme): Promise<void> {
@@ -83,7 +87,7 @@ async function expectAdminTheme(page: Page, theme: Theme): Promise<void> {
 
 /** Customer theo hệ điều hành khi chưa chọn (`InitColorSchemeScript`, class `light`/`dark` trên `<html>`). */
 async function setCustomerTheme(page: Page, theme: Theme): Promise<void> {
-  await page.emulateMedia({ colorScheme: theme });
+  await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
 }
 
 async function expectCustomerTheme(page: Page, theme: Theme): Promise<void> {
@@ -93,7 +97,7 @@ async function expectCustomerTheme(page: Page, theme: Theme): Promise<void> {
 for (const theme of THEMES) {
   test.describe(`axe, theme ${theme === 'light' ? 'sáng' : 'tối'}`, () => {
     test(`Admin /admin/login (${theme})`, async ({ adminContext, adminPage }, testInfo) => {
-      await setAdminTheme(adminContext, theme);
+      await setAdminTheme(adminContext, adminPage, theme);
       await adminPage.goto('/admin/login');
       await expectAdminTheme(adminPage, theme);
       await expect(adminPage.getByRole('button', { name: 'Đăng nhập', exact: true })).toBeVisible();
@@ -101,7 +105,7 @@ for (const theme of THEMES) {
     });
 
     test(`Admin /admin (${theme})`, async ({ adminContext, adminPage }, testInfo) => {
-      await setAdminTheme(adminContext, theme);
+      await setAdminTheme(adminContext, adminPage, theme);
       await loginAdmin(adminPage, '/admin');
       await expectAdminTheme(adminPage, theme);
       // Chờ các khối có dữ liệu thật (Skeleton đã thay bằng nội dung).
@@ -120,7 +124,7 @@ for (const theme of THEMES) {
       adminPage,
     }, testInfo) => {
       const order = await createOrder(api);
-      await setAdminTheme(adminContext, theme);
+      await setAdminTheme(adminContext, adminPage, theme);
       await loginAdmin(adminPage, `/admin/orders?order=${order.id}`);
       await expectAdminTheme(adminPage, theme);
       const drawer = adminPage.getByRole('dialog');
