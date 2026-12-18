@@ -3,6 +3,7 @@
 import Container from '@mui/material/Container';
 import type { ReactNode } from 'react';
 
+import { ChatWidget } from '../chat/ChatWidget';
 import { OrderUpdatesSnackbar } from '../orders/OrderUpdatesSnackbar';
 import { AppHeader } from './AppHeader';
 import { BottomNav } from './BottomNav';
@@ -24,6 +25,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       </Container>
       <BottomNav />
       <OrderUpdatesSnackbar />
+      <ChatWidget />
     </>
   );
 }
