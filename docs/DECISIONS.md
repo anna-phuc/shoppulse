@@ -1599,3 +1599,66 @@ Bổ sung (T10), không đổi mục 1–5:
   BottomNavigation), 24 px trên md. Snackbar đơn hàng trên xs/sm nâng lên
   `calc(64px + 56px + 16px + env(safe-area-inset-bottom))` để nằm trên Fab; md giữ nguyên (Snackbar ở giữa,
   Fab ở góc phải, không chồng).
+
+## D-122 – T20: E2E bằng Playwright, endpoint tạo đơn chỉ cho E2E, coverage, project `serial`
+- **Playwright 1.66.0, chỉ Chromium**, package riêng `@shoppulse/e2e` (`e2e/`, có trong
+  `pnpm-workspace.yaml`). Package không có script `test` nên `turbo run test` không chạy E2E; chạy bằng
+  `pnpm test:e2e` (build bản E2E rồi `playwright test`). `typecheck` và `lint` của package vẫn chạy trong CI
+  thường.
+- **Môi trường E2E chạy bản production build**, 3 tiến trình ở cổng riêng (server 4300, Admin 3300, Customer
+  3301) để không đụng server dev. `NEXT_PUBLIC_API_URL/WS_URL` nhúng lúc build nên `build:apps` build riêng
+  (ghi đè `.next`; chạy E2E xong muốn `next start` bản thường thì `pnpm build` lại). Admin build với
+  `NEXT_PUBLIC_DEMO_TOOLS=true` như bản deploy (D-058) để có nút giả lập mất mạng.
+- **Server E2E**: gọi thẳng `node dist/index.js` (không `pnpm start`, vì lệnh đó nạp `.env`), `NODE_ENV=test`
+  (simulator luôn `paused`, dữ liệu chỉ đổi khi test đổi), DB riêng `apps/server/e2e.db` (`db:reset` mỗi lượt,
+  `*.db` đã bị `.gitignore` chặn), `JWT_SECRET` sinh ngẫu nhiên mỗi lượt và không in ra log.
+- **`E2E=true` bật 2 thứ, chỉ 2 thứ**:
+  - `POST /__e2e/orders { customerEmail, count 1–10 }` → `201 { orders }`. Tạo đơn qua đúng
+    `OrdersService.createOrder` (trừ kho, có `seq`, phát `order:created` như đơn thật), mỗi đơn 1 sản phẩm
+    tồn kho cao nhất, qty 1. Router chỉ được gắn trong `createApp` khi cờ bật; tắt thì route không tồn tại
+    (404 như mọi route lạ). Không cần đăng nhập, nên `parseEnv` **từ chối** `E2E=true` cùng
+    `NODE_ENV=production`. Chỉ đúng chuỗi `true` mới bật (`1`, `TRUE`, `false` đều tắt).
+  - Giới hạn đăng nhập `1000/phút` thay vì 5: mỗi test đăng nhập qua UI từ cùng một IP, refresh token xoay
+    vòng nên không dùng chung `storageState` được; retry và `--repeat-each` sẽ gặp 429. Không có biến môi
+    trường để chỉnh số này.
+  - Lý do có endpoint thay vì để simulator tạo đơn: test cần đơn **của mình** (mã biết trước, đúng khách, đúng
+    lúc) để chỉ khẳng định trên dữ liệu của chính nó; simulator ngẫu nhiên và đánh thức theo thời gian.
+- **Hai project** thay vì một:
+  - `parallel` (`fullyParallel`): mọi test tự tạo đơn, chỉ khẳng định theo mã đơn của mình, không đếm tổng;
+    phủ định luôn đi sau một sentinel (sự kiện tới sau, theo thứ tự `seq`).
+  - `serial` (`workers: 1`, `dependencies: ['parallel']`): Luồng 2, C7, C8, C9, C11 (seed chỉ có **một** tài
+    khoản khách nên mọi test chat dùng chung một hội thoại; `chat:read` của test này làm hiện "Đã xem"/xoá
+    "chưa đọc" mà test khác đang chờ) và C5 (banner "Có N đơn mới" đếm **mọi** đơn mới, test khác tạo đơn song
+    song làm lệch số 3). `test.describe.configure({ mode: 'serial' })` một mình không đủ: nó chỉ xếp thứ tự
+    trong một nhóm, còn với `--repeat-each` hay khi file khác chạy cùng lúc thì vẫn song song. Đánh đổi:
+    project `parallel` có test đỏ thì project `serial` bị bỏ qua; và `--repeat-each` không lặp project là
+    dependency (chạy `--repeat-each=3` thì `parallel` chạy 1 lần, `serial` 3 lần), nên săn flaky cho
+    `parallel` thì chạy riêng `--project parallel --repeat-each=N`.
+  - Test phải chờ bảng Orders có **dòng dữ liệu thật** trước khi đi offline: lúc tải, AntD render một dòng giữ
+    chỗ, và nếu `GET /orders` còn đang chạy khi offline thì request lỗi, bảng ở trạng thái lỗi ("Không tải được
+    danh sách đơn" + "Thử lại"), sự kiện bù không có cache để vá. Đây là cách Luồng 3 từng flaky 1 lần.
+- **CI**: workflow riêng `e2e.yml`, chạy khi push `main` và ở PR có nhãn `e2e`. `workers: 1`, `retries: 1`,
+  `failOnFlakyTests: true` (một test chỉ xanh ở lần retry vẫn làm job đỏ). Cache `~/.cache/ms-playwright`
+  theo phiên bản Playwright; trúng cache chỉ cài thư viện hệ thống. Lỗi thì upload `playwright-report` và
+  `test-results` (trace, video, screenshot).
+- **`context.setOffline` không đóng WebSocket đang mở** (docs Playwright 1.66; Chromium có thể giữ message rồi
+  giao bù). App không dựa vào điều đó: realtime-client nghe `offline` của `window` và tự đóng socket (D-052).
+  Test mất mạng vì vậy khẳng định cả đường đi (socket cũ đóng, có socket mới, socket mới gửi `sync:since`),
+  không chỉ "đơn hiện ra". Quan sát thêm: khi context còn offline, Chromium không báo `close` của socket trang
+  đã tự đóng; sự kiện tới sau khi online lại, nên bước "socket cũ đã đóng" kiểm sau `setOffline(false)`.
+- **Ngưỡng thời gian là phép đo của kịch bản**, không phải thời gian chờ cho ổn định: Luồng 1 ≤ 2 000 ms
+  (T20; SPEC ghi 1 s, nới cho máy CI), C1 ≤ 1 000 ms (SPEC A1). Số đo ghi vào `testInfo.annotations`. Thời gian
+  cố định khác chỉ có khi là phần của kịch bản: ack 5 s (C7), nút giả lập 10 s (C6), "đang gõ" tắt sau 3 s (C8,
+  timeout 5 s). Không có `waitForTimeout`.
+- **C7 dùng "mất ack" thay vì `setOffline`**: offline thì client không gửi gì (`NOT_CONNECTED`), gửi lại kiểu
+  nào cũng chỉ ra một tin, nên không phân biệt được "Gửi lại dùng cùng `clientId`" (D-121). Test chặn frame
+  server → trang chứa tin đó (ack và `chat:message` phát lại cho người gửi) bằng `routeWebSocket`.
+- **Coverage**: `@vitest/coverage-v8@5.1.2` (pin trùng Vitest) cho `realtime-client` và `shared-types`, ngưỡng
+  `lines: 70` trong `vitest.config.ts` của từng package; config đổi sang `defineConfig` vì `coverage` là tuỳ
+  chọn cấp root (khi chạy qua `projects` ở root, Vitest bỏ qua coverage của project). CI in bảng coverage lên
+  trang tóm tắt của run.
+- **MSW**: `src/test/msw.ts` của 2 app thành thư mục `src/test/msw/` (`index.ts` giữ đúng các export cũ nên
+  không import nào phải sửa; `factories.ts` dựng dữ liệu rồi `schema.parse`; `handlers.ts`). Fixture cũ không
+  sửa, được canh bằng `fixtures.schema.test.ts` (chạy chúng qua schema shared-types).
+- **Selector E2E** theo role/label; chỉ đọc class MUI/AntD (`Mui-active`, `.ant-select`) ở chỗ component thư
+  viện không có role cho trạng thái đó, ghi lý do tại chỗ. Không thêm `data-testid` nào vào code app.

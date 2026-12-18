@@ -9,6 +9,9 @@ pnpm -F @shoppulse/e2e exec playwright install chromium   # lần đầu
 pnpm test:e2e                                             # build bản E2E + chạy toàn bộ
 pnpm -F @shoppulse/e2e test:e2e:run                       # chỉ chạy (đã build)
 pnpm -F @shoppulse/e2e test:e2e:run --project serial --no-deps -g C5
+# săn flaky: --repeat-each không lặp project là dependency, nên lặp riêng từng project
+pnpm -F @shoppulse/e2e test:e2e:run --project parallel --repeat-each=3 --workers=3
+pnpm -F @shoppulse/e2e test:e2e:run --project serial --no-deps --repeat-each=3
 ```
 
 - `build:apps` build server và 2 app Next với `NEXT_PUBLIC_API_URL`/`NEXT_PUBLIC_WS_URL` trỏ về server
