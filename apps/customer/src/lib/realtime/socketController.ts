@@ -26,6 +26,11 @@ export type SocketApi = {
   subscribe<E extends ServerEventName>(event: E, handler: ServerEventHandler<E>): () => void;
   /** `sync:since` không lấp được khoảng trống → tải lại dữ liệu từ REST; trả hàm huỷ. */
   subscribeResync(cb: () => void): () => void;
+  /**
+   * Socket vừa chuyển sang `connected` từ trạng thái khác (lần nối đầu, sau `offline`/`reconnecting`); trả hàm
+   * huỷ. Cho hook tải lại phần lỗi lần đầu (D-123) mà không đọc `ConnectionStatusContext` (D-117).
+   */
+  subscribeReconnect(cb: () => void): () => void;
 };
 
 export type ConnectionState = { status: ConnectionStatus; attempt: number };
@@ -58,6 +63,15 @@ export class SocketController {
         this.client ? this.client.emitWithAck(event, payload) : Promise.resolve(NOT_CONNECTED),
       subscribe: (event, handler) => this.getClient().on(event, handler),
       subscribeResync: (cb) => this.getClient().onResyncRequired(cb),
+      subscribeReconnect: (cb) => {
+        // `onStatusChange` báo cả khi chỉ `attempt` đổi và không báo lúc đăng ký: tự nhớ trạng thái trước.
+        let previous: ConnectionStatus | null = null;
+        return this.getClient().onStatusChange((status) => {
+          const was = previous;
+          previous = status;
+          if (status === 'connected' && was !== 'connected') cb();
+        });
+      },
     };
   }
 

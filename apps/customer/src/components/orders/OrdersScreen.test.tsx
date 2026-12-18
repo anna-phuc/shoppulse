@@ -11,10 +11,13 @@ import { http, HttpResponse } from 'msw';
 import { Profiler } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
+import { conversationEndpoint } from '@/components/chat/chat.test-utils';
+import { useChatState } from '@/contexts/ChatContext';
 import { LOCALE_STORAGE_KEY } from '@/i18n/localeStore';
-import { onlyFakeClient } from '@/test/FakeRealtimeClient';
+import { onlyFakeClient, type FakeRealtimeClient } from '@/test/FakeRealtimeClient';
 import { currentUrl, setLocation } from '@/test/navigation';
 import { api, deferred, sessionBody, server } from '@/test/msw';
+import { makeConversation } from '@/test/msw/factories';
 import {
   emitResync,
   emitServerEvent,
@@ -323,5 +326,160 @@ describe('OrdersScreen: trạng thái tải', () => {
       onlyFakeClient().emitStatus('connected');
     });
     expect(renders).toBe(before);
+  });
+});
+
+/** Trạng thái tải hội thoại chat (provider có sẵn trong cây): sentinel "listener nối lại đã chạy lượt này". */
+function ConversationProbe() {
+  return <output data-testid="conversation">{useChatState().conversationStatus}</output>;
+}
+
+/**
+ * `/me/conversation` lỗi lần đầu rồi thành công. Sau khi socket nối lại, chat tải lại hội thoại (D-123): khi
+ * request thứ 2 của nó tới server thì mọi request tải lại của cùng lượt nối đã được gửi.
+ */
+function failingConversationSentinel() {
+  const conv = conversationEndpoint();
+  conv.set(() =>
+    conv.counter.count === 1
+      ? HttpResponse.json({ error: { code: 'INTERNAL', message: 'x' } }, { status: 503 })
+      : HttpResponse.json(makeConversation()),
+  );
+  return conv;
+}
+
+const connect = (...steps: Parameters<FakeRealtimeClient['emitStatus']>[0][]) => {
+  act(() => {
+    for (const step of steps) onlyFakeClient().emitStatus(step);
+  });
+};
+
+describe('OrdersScreen: tải lại khi socket nối lại (D-123)', () => {
+  it('lần tải đầu 503 → lần nối đầu (connecting → connected) → request thứ 2, danh sách hiện, không bấm Thử lại', async () => {
+    const requests = createRequestCounter();
+    setLocation('/orders');
+    server.use(
+      http.get(api('/me/orders'), () => {
+        requests.hit();
+        return requests.count === 1
+          ? HttpResponse.json({ error: { code: 'INTERNAL', message: 'x' } }, { status: 503 })
+          : HttpResponse.json({ items: [makeOrder(1)], truncated: false });
+      }),
+    );
+    await renderSignedIn(<OrdersScreen />);
+    expect(await screen.findByRole('button', { name: 'Thử lại' })).toBeTruthy();
+
+    connect('connecting', 'connected');
+    await requests.until(2);
+    await findCard('SP1');
+    expect(screen.queryByRole('button', { name: 'Thử lại' })).toBeNull();
+    expect(requests.count).toBe(2);
+  });
+
+  it('lỗi mạng khi offline → reconnecting → connected → request thứ 2, danh sách hiện', async () => {
+    const requests = createRequestCounter();
+    const offline = deferred();
+    setLocation('/orders');
+    server.use(
+      http.get(api('/me/orders'), async () => {
+        requests.hit();
+        if (requests.count > 1) {
+          return HttpResponse.json({ items: [makeOrder(1)], truncated: false });
+        }
+        // Lần đầu: socket đã nối rồi mất mạng trong lúc request chạy, request lỗi mạng sau đó.
+        await offline.promise;
+        return HttpResponse.error();
+      }),
+    );
+    await renderSignedIn(<OrdersScreen />);
+    await requests.until(1);
+    connect('connecting', 'connected', 'offline');
+    offline.resolve();
+    expect(await screen.findByRole('button', { name: 'Thử lại' })).toBeTruthy();
+    expect(requests.count).toBe(1);
+
+    connect('reconnecting', 'connected');
+    await requests.until(2);
+    await findCard('SP1');
+    expect(requests.count).toBe(2);
+  });
+
+  it('danh sách đã có → nối lại không gửi request thừa (sentinel: hội thoại chat lỗi lần đầu được tải lại)', async () => {
+    const requests = createRequestCounter();
+    setLocation('/orders');
+    const conv = failingConversationSentinel();
+    server.use(
+      conv.handler,
+      http.get(api('/me/orders'), () => {
+        requests.hit();
+        return HttpResponse.json({ items: [makeOrder(1)], truncated: false });
+      }),
+    );
+    await renderSignedIn(
+      <>
+        <OrdersScreen />
+        <ConversationProbe />
+      </>,
+    );
+    await findCard('SP1');
+    await waitFor(() => {
+      expect(screen.getByTestId('conversation').textContent).toBe('error');
+    });
+
+    connect('reconnecting', 'connected');
+    await conv.counter.until(2);
+    await waitFor(() => {
+      expect(screen.getByTestId('conversation').textContent).toBe('ready');
+    });
+    expect(requests.count).toBe(1);
+    expect(card('SP1')).toBeTruthy();
+  });
+
+  it('đã có danh sách mà lần tải lại nền lỗi (cảnh báo nhẹ) → nối lại không tải lại, giữ danh sách', async () => {
+    const requests = createRequestCounter();
+    setLocation('/orders');
+    // Hội thoại lỗi ở lần đầu và lần resync, thành công ở lần tải lại khi nối lại (sentinel).
+    const conv = conversationEndpoint();
+    conv.set(() =>
+      conv.counter.count <= 2
+        ? HttpResponse.json({ error: { code: 'INTERNAL', message: 'x' } }, { status: 503 })
+        : HttpResponse.json(makeConversation()),
+    );
+    server.use(
+      conv.handler,
+      http.get(api('/me/orders'), () => {
+        requests.hit();
+        return requests.count === 1
+          ? HttpResponse.json({ items: [makeOrder(1)], truncated: false })
+          : HttpResponse.json({ error: { code: 'INTERNAL', message: 'x' } }, { status: 503 });
+      }),
+    );
+    await renderSignedIn(
+      <>
+        <OrdersScreen />
+        <ConversationProbe />
+      </>,
+    );
+    await findCard('SP1');
+    await waitFor(() => {
+      expect(screen.getByTestId('conversation').textContent).toBe('error');
+    });
+
+    emitResync();
+    await requests.until(2);
+    // Tải lại nền lỗi: danh sách cũ còn, cảnh báo nhẹ có "Thử lại".
+    expect(await screen.findByRole('button', { name: 'Thử lại' })).toBeTruthy();
+    await conv.counter.until(2);
+    await waitFor(() => {
+      expect(screen.getByTestId('conversation').textContent).toBe('error');
+    });
+
+    connect('reconnecting', 'connected');
+    await conv.counter.until(3);
+    await waitFor(() => {
+      expect(screen.getByTestId('conversation').textContent).toBe('ready');
+    });
+    expect(requests.count).toBe(2);
+    expect(card('SP1')).toBeTruthy();
   });
 });

@@ -7,7 +7,7 @@ import { useAuthSession } from '@/contexts/AuthContext';
 
 import { initialOrderState, orderReducer, type OrderStatusView } from './orderReducer';
 import { requestJson } from './requestJson';
-import { useResyncRequired, useSocketEvent } from './useSocketEvent';
+import { useReconnected, useResyncRequired, useSocketEvent } from './useSocketEvent';
 
 export type OrderView = {
   status: OrderStatusView;
@@ -53,6 +53,10 @@ export function useOrder(id: string): OrderView {
   });
   useResyncRequired(() => {
     dispatch({ type: 'reloadRequested' });
+  });
+  // D-123: lần tải đầu lỗi → socket nối lại thì tự tải lại. `notFound` (404/400) là kết quả, tải lại vô ích.
+  useReconnected(() => {
+    if (state.id === id && state.status === 'error') dispatch({ type: 'reloadRequested' });
   });
 
   const retry = useCallback(() => {

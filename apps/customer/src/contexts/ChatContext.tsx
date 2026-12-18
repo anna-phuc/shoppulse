@@ -4,7 +4,7 @@ import { LIMITS, type Conversation, type MessagesPage } from '@shoppulse/shared-
 import { useEffect, useLayoutEffect, useReducer, useState, type ReactNode } from 'react';
 
 import { requestJson } from '@/hooks/requestJson';
-import { useResyncRequired, useSocketEvent } from '@/hooks/useSocketEvent';
+import { useReconnected, useResyncRequired, useSocketEvent } from '@/hooks/useSocketEvent';
 
 import { useAuth, useAuthSession } from './AuthContext';
 import {
@@ -112,6 +112,12 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   });
   useResyncRequired(() => {
     dispatch({ type: 'resyncRequired' });
+  });
+  // D-123: hội thoại hoặc trang tin mới nhất lỗi lần đầu → socket nối lại thì tải lại đúng phần lỗi (`retryLoad`).
+  // Trang tin cũ hơn lỗi (`olderStatus`) đã có tin, không đụng.
+  const { conversationStatus, loading } = state;
+  useReconnected(() => {
+    if (conversationStatus === 'error' || loading === 'error') dispatch({ type: 'retryLoad' });
   });
 
   // "Shop đang gõ…" tự tắt nếu không nhận `false` (mỗi `true` khởi động lại hẹn giờ, như T15).

@@ -1,10 +1,13 @@
-import { fireEvent, screen } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
 
+import { conversationEndpoint } from '@/components/chat/chat.test-utils';
 import { useChatState } from '@/contexts/ChatContext';
 import { LOCALE_STORAGE_KEY } from '@/i18n/localeStore';
+import { onlyFakeClient } from '@/test/FakeRealtimeClient';
 import { api, server } from '@/test/msw';
+import { makeConversation } from '@/test/msw/factories';
 import { setLocation } from '@/test/navigation';
 import {
   emitResync,
@@ -135,5 +138,74 @@ describe('OrderDetailScreen', () => {
     await renderSignedIn(<OrderDetailScreen id={detail.id} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Thử lại' }));
     expect(await screen.findByRole('heading', { name: 'Đơn #SP1024' })).toBeTruthy();
+  });
+});
+
+describe('OrderDetailScreen: tải lại khi socket nối lại (D-123)', () => {
+  const reconnect = () => {
+    act(() => {
+      onlyFakeClient().emitStatus('reconnecting', 1);
+      onlyFakeClient().emitStatus('connected');
+    });
+  };
+
+  function ConversationProbe() {
+    return <output data-testid="conversation">{useChatState().conversationStatus}</output>;
+  }
+
+  it('lần tải đầu 503 → socket connected → request thứ 2, đơn hiện, không bấm Thử lại', async () => {
+    const requests = createRequestCounter();
+    setLocation(`/orders/${detail.id}`);
+    server.use(
+      http.get(api(`/orders/${detail.id}`), () => {
+        requests.hit();
+        return requests.count === 1
+          ? HttpResponse.json({ error: { code: 'INTERNAL', message: 'x' } }, { status: 503 })
+          : HttpResponse.json(detail);
+      }),
+    );
+    await renderSignedIn(<OrderDetailScreen id={detail.id} />);
+    expect(await screen.findByRole('button', { name: 'Thử lại' })).toBeTruthy();
+
+    reconnect();
+    await requests.until(2);
+    expect(await screen.findByRole('heading', { name: 'Đơn #SP1024' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Thử lại' })).toBeNull();
+  });
+
+  it('404 → nối lại không tải lại (không có đơn này là kết quả, không phải lỗi); sentinel: hội thoại lỗi lần đầu', async () => {
+    const requests = createRequestCounter();
+    const conv = conversationEndpoint();
+    conv.set(() =>
+      conv.counter.count === 1
+        ? HttpResponse.json({ error: { code: 'INTERNAL', message: 'x' } }, { status: 503 })
+        : HttpResponse.json(makeConversation()),
+    );
+    setLocation('/orders/o_x');
+    server.use(
+      conv.handler,
+      http.get(api('/orders/o_x'), () => {
+        requests.hit();
+        return HttpResponse.json({ error: { code: 'NOT_FOUND', message: 'x' } }, { status: 404 });
+      }),
+    );
+    await renderSignedIn(
+      <>
+        <OrderDetailScreen id="o_x" />
+        <ConversationProbe />
+      </>,
+    );
+    expect(await screen.findByText('Không tìm thấy đơn hàng này.')).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByTestId('conversation').textContent).toBe('error');
+    });
+
+    reconnect();
+    await conv.counter.until(2);
+    await waitFor(() => {
+      expect(screen.getByTestId('conversation').textContent).toBe('ready');
+    });
+    expect(requests.count).toBe(1);
+    expect(screen.getByText('Không tìm thấy đơn hàng này.')).toBeTruthy();
   });
 });
