@@ -9,7 +9,7 @@
  * đường đi: socket cũ đóng, có socket mới, socket mới gửi `sync:since`. Chromium chỉ báo `close` của
  * socket cũ sau khi online lại, nên bước đó kiểm sau `setOffline(false)`.
  */
-import { adminLive, adminOrderRow, loginAdmin } from '../support/app.ts';
+import { adminLive, adminOrderRow, loginAdmin, waitForOrdersTable } from '../support/app.ts';
 import { expect, test } from '../support/fixtures.ts';
 import { createOrder, createOrders } from '../support/server.ts';
 import { expectClosed, expectEmitted, nextRealtimeSocket } from '../support/socket.ts';
@@ -22,7 +22,7 @@ test('Luồng 3: mất mạng khi đang ở Orders trang 1 → nối lại, 3 đ
   const firstSocket = nextRealtimeSocket(adminPage);
   await loginAdmin(adminPage, '/admin/orders');
   const before = await firstSocket;
-  await expect(adminPage.getByRole('row').nth(1)).toBeVisible();
+  await waitForOrdersTable(adminPage);
 
   await adminContext.setOffline(true);
   // App nhận `offline` của window và tự đóng socket (D-052): badge đỏ ngay, không chờ ping timeout.
@@ -85,8 +85,13 @@ test('C6: nút "Giả lập mất mạng 10 giây" → vàng → tự nối lạ
       .toBe(true);
   }
 
+  // Trên giao diện: tìm theo mã thay vì đọc trang 1, vì các test chạy song song cũng tạo đơn và có thể
+  // đẩy 2 đơn này ra khỏi 20 dòng đầu trong 10 giây chờ.
   await adminPage.getByRole('link', { name: 'Đơn hàng' }).click();
+  const search = adminPage.getByRole('searchbox', { name: 'Tìm mã đơn hoặc tên khách' });
   for (const order of offlineOrders) {
+    await search.fill(order.code);
+    await search.press('Enter');
     await expect(adminOrderRow(adminPage, order.code)).toHaveCount(1);
   }
 });

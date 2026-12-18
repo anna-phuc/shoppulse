@@ -14,6 +14,7 @@ import {
   loginAdmin,
   loginCustomer,
   now,
+  waitForOrdersTable,
 } from '../support/app.ts';
 import { expect, recordedContext, test } from '../support/fixtures.ts';
 import { ADMIN_URL } from '../support/ports.ts';
@@ -35,7 +36,7 @@ test('C1: đơn mới hiện trên Overview và Orders trong ≤ 1 giây khi đa
   const ordersPage = await adminContext.newPage();
   await ordersPage.goto('/admin/orders');
   await expect(adminLive(ordersPage)).toBeVisible();
-  await expect(ordersPage.getByRole('row').nth(1)).toBeVisible();
+  await waitForOrdersTable(ordersPage);
   const feed = adminPage.getByRole('list', { name: 'Đơn mới nhất' });
   await expect(feed.getByRole('listitem').first()).toBeVisible();
 

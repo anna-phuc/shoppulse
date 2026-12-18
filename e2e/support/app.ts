@@ -42,6 +42,15 @@ export const customerOrderCard = (page: Page, code: string) =>
     .getByRole('link')
     .filter({ has: page.getByRole('heading', { name: new RegExp(`#${code}$`) }) });
 
+/**
+ * Chờ bảng Orders có dữ liệu thật: dòng đầu chứa mã đơn. Lúc đang tải, AntD vẫn render một dòng giữ chỗ
+ * (rỗng), nên `row.nth(1)` "visible" chưa có nghĩa là đã tải xong. Đi offline khi request trang còn đang
+ * chạy thì request lỗi, cache không có dữ liệu để sự kiện bù vá vào (test sai, không phải app sai).
+ */
+export async function waitForOrdersTable(page: Page): Promise<void> {
+  await expect(page.getByRole('row').nth(1)).toContainText(/SP\d+/);
+}
+
 /** Dòng đơn trong bảng Orders của Admin. */
 export const adminOrderRow = (page: Page, code: string) =>
   page.getByRole('row').filter({ has: page.getByText(code, { exact: true }) });

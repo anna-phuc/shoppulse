@@ -5,7 +5,7 @@
  * Banner đếm MỌI đơn mới, nên số 3 chỉ đúng khi không test nào khác tạo đơn cùng lúc: file nằm trong
  * project `serial` (chạy sau project `parallel`, `workers: 1`; xem `playwright.config.ts`, D-122).
  */
-import { adminLive, adminOrderRow, loginAdmin } from '../../support/app.ts';
+import { adminLive, adminOrderRow, loginAdmin, waitForOrdersTable } from '../../support/app.ts';
 import { expect, test } from '../../support/fixtures.ts';
 import { createOrders } from '../../support/server.ts';
 import { expectClosed, expectEmitted, nextRealtimeSocket } from '../../support/socket.ts';
@@ -18,9 +18,8 @@ test('C5: mất mạng ở trang 2 → nối lại: trang không nhảy, banner 
   const firstSocket = nextRealtimeSocket(adminPage);
   await loginAdmin(adminPage, '/admin/orders?page=2');
   const before = await firstSocket;
+  await waitForOrdersTable(adminPage);
   const firstRow = adminPage.getByRole('row').nth(1);
-  // Chờ dòng dữ liệu thật (có mã đơn), không phải dòng trống lúc bảng đang tải.
-  await expect(firstRow).toContainText(/SP\d+/);
   const firstRowText = (await firstRow.textContent()) ?? '';
 
   await adminContext.setOffline(true);
