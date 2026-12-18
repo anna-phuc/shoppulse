@@ -9,8 +9,11 @@
  * đường đi: socket cũ đóng, có socket mới, socket mới gửi `sync:since`. Chromium chỉ báo `close` của
  * socket cũ sau khi online lại, nên bước đó kiểm sau `setOffline(false)`.
  */
+import type { Route } from '@playwright/test';
+
 import { adminLive, adminOrderRow, loginAdmin, waitForOrdersTable } from '../support/app.ts';
 import { expect, test } from '../support/fixtures.ts';
+import { SERVER_URL } from '../support/ports.ts';
 import { createOrder, createOrders } from '../support/server.ts';
 import { expectClosed, expectEmitted, nextRealtimeSocket } from '../support/socket.ts';
 
@@ -94,4 +97,60 @@ test('C6: nút "Giả lập mất mạng 10 giây" → vàng → tự nối lạ
     await search.press('Enter');
     await expect(adminOrderRow(adminPage, order.code)).toHaveCount(1);
   }
+});
+
+/**
+ * D-123: lần tải đầu của bảng Orders lỗi vì mất mạng → mạng về, socket "Live" → bảng tự tải lại, không bấm
+ * "Thử lại". Tái hiện đúng cách TEST-PLAN §6 tìm ra: giữ `GET /orders` đầu tiên, đi offline, rồi cho request
+ * đó lỗi mạng. Không `setOffline` trước khi mở trang được, vì khi đó chính trang Next cũng không tải.
+ * Lọc theo mã đơn của test (`?q=`) để test song song tạo đơn không đẩy đơn này ra khỏi trang.
+ */
+test('D-123: lần tải đầu của Orders lỗi khi offline → online → bảng tự hiện, không bấm "Thử lại"', async ({
+  api,
+  adminContext,
+  adminPage,
+}) => {
+  const order = await createOrder(api);
+  const isOwnList = (url: URL) =>
+    url.origin === SERVER_URL &&
+    url.pathname === '/orders' &&
+    url.searchParams.get('q') === order.code;
+
+  let held: (route: Route) => void = () => undefined;
+  const firstList = new Promise<Route>((resolve) => {
+    held = resolve;
+  });
+  // Giữ request đầu (không trả lời) tới khi đã offline.
+  await adminPage.route(isOwnList, async (route) => {
+    if (route.request().method() !== 'GET') {
+      await route.fallback();
+      return;
+    }
+    held(route);
+  });
+
+  await loginAdmin(adminPage, `/admin/orders?q=${order.code}`);
+  const route = await firstList;
+  await adminContext.setOffline(true);
+  await expect(adminPage.getByText('Mất kết nối', { exact: true })).toBeVisible();
+  await route.abort('internetdisconnected');
+  await expect(adminPage.getByText('Không tải được danh sách đơn.', { exact: true })).toBeVisible();
+  // Nút của bảng (trong `main`); header cũng có "Thử lại" của badge kết nối.
+  await expect(adminPage.getByRole('main').getByRole('button', { name: 'Thử lại' })).toBeVisible();
+  await adminPage.unroute(isOwnList);
+
+  // Request danh sách của test gửi sau khi đã bỏ route (tức là sau lần lỗi).
+  const reloads: string[] = [];
+  adminPage.on('request', (request) => {
+    if (request.method() === 'GET' && isOwnList(new URL(request.url())))
+      reloads.push(request.url());
+  });
+  await adminContext.setOffline(false);
+  await expect(adminLive(adminPage)).toBeVisible();
+  // Từ đây không thao tác nào trên trang: bảng hiện nhờ app tự tải lại khi socket về `connected`.
+  await expect(adminOrderRow(adminPage, order.code)).toBeVisible();
+  await expect(adminPage.getByText('Không tải được danh sách đơn.', { exact: true })).toHaveCount(
+    0,
+  );
+  expect(reloads).toHaveLength(1);
 });
