@@ -3,6 +3,7 @@
 import { Alert, Button } from 'antd';
 import { useEffect, useState } from 'react';
 
+import { RenderCounter } from '@/features/perf/RenderCounter';
 import { PageTitle } from '@/shared/PageTitle';
 import { useAppDispatch } from '@/store/hooks';
 
@@ -93,25 +94,28 @@ export function OrdersPage() {
           setSelection({ viewKey, ids: [] });
         }}
       />
-      <OrdersTable
-        data={data}
-        isFetching={isFetching}
-        highlightedIds={highlightedIds}
-        filters={filters}
-        selectedIds={selectedIds}
-        onSelect={(ids) => {
-          setSelection({ viewKey, ids });
-        }}
-        onPageChange={setPage}
-        onSortChange={(sort) => {
-          setFilters({ sort });
-        }}
-        onOpen={openOrder}
-        onClear={clearFilters}
-        onFirstPage={() => {
-          setPage(1, filters.pageSize);
-        }}
-      />
+      {/* Đếm render khi burst (T21): chỉ bảng, không gồm Drawer và thanh lọc. */}
+      <RenderCounter id="orders-table">
+        <OrdersTable
+          data={data}
+          isFetching={isFetching}
+          highlightedIds={highlightedIds}
+          filters={filters}
+          selectedIds={selectedIds}
+          onSelect={(ids) => {
+            setSelection({ viewKey, ids });
+          }}
+          onPageChange={setPage}
+          onSortChange={(sort) => {
+            setFilters({ sort });
+          }}
+          onOpen={openOrder}
+          onClear={clearFilters}
+          onFirstPage={() => {
+            setPage(1, filters.pageSize);
+          }}
+        />
+      </RenderCounter>
       <OrderDrawer orderId={openOrderId} onClose={closeOrder} />
     </>
   );
