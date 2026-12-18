@@ -42,12 +42,35 @@ const contrastToken: Record<ThemeMode, ThemeConfig['token']> = {
   },
 };
 
+/**
+ * Màu chữ của `Tag` (trạng thái đơn, badge kết nối, "Sắp hết"). Tag preset vẽ chữ màu `<preset>7` trên nền
+ * `<preset>1`, Tag trạng thái vẽ `colorSuccess`/`colorWarning` trên nền nhạt tương ứng: nhiều màu dưới 4,5:1
+ * (xanh lá 2,2:1, vàng 2,8:1). Chỉ đổi trong `Tag`, các component khác giữ màu AntD.
+ */
+const tagToken: Record<ThemeMode, NonNullable<ThemeConfig['components']>['Tag']> = {
+  light: {
+    gold7: '#874d00',
+    cyan7: '#006d75',
+    green7: '#237804',
+    orange7: '#ad4e00',
+    colorSuccess: '#237804',
+    colorWarning: '#874d00',
+  },
+  dark: {
+    geekblue7: '#7f9ef3',
+  },
+};
+
 export const THEMES: Record<ThemeMode, ThemeConfig> = {
-  light: { algorithm: theme.defaultAlgorithm, token: { ...brandToken, ...contrastToken.light } },
+  light: {
+    algorithm: theme.defaultAlgorithm,
+    token: { ...brandToken, ...contrastToken.light },
+    components: { Tag: tagToken.light },
+  },
   dark: {
     algorithm: theme.darkAlgorithm,
     token: { ...brandToken, ...contrastToken.dark },
-    components: { Menu: { itemSelectedColor: DARK_BRAND_TEXT } },
+    components: { Menu: { itemSelectedColor: DARK_BRAND_TEXT }, Tag: tagToken.dark },
   },
 };
 

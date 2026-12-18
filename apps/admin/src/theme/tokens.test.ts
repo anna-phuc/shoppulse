@@ -1,6 +1,7 @@
 import { theme } from 'antd';
 import { describe, expect, it } from 'vitest';
 
+import { ORDER_STATUS_COLOR } from '@/shared/orderStatus';
 import { contrastRatio } from '@/test/contrast';
 import { parseThemeMode } from './themeCookie';
 import { PAGE_BACKGROUND, THEMES, THEME_MODES } from './tokens';
@@ -48,6 +49,32 @@ describe('theme tokens', () => {
       expect(contrastRatio(t.colorPrimaryText, t.colorBgContainer)).toBeGreaterThanOrEqual(AA);
       const selected = THEMES[mode].components?.Menu?.itemSelectedColor ?? t.colorPrimary;
       expect(contrastRatio(selected, t.colorPrimaryBg)).toBeGreaterThanOrEqual(AA);
+    });
+
+    // Preset dùng trong app: trạng thái đơn (`ORDER_STATUS_COLOR`) và "Sắp hết" (orange).
+    const PRESETS = [...new Set([...Object.values(ORDER_STATUS_COLOR), 'orange'])];
+
+    it.each(THEME_MODES)('%s: chữ Tag preset và Tag trạng thái trên nền của chính Tag', (mode) => {
+      const t: Record<string, unknown> = { ...theme.getDesignToken(THEMES[mode]) };
+      const tag: Record<string, unknown> = { ...t, ...THEMES[mode].components?.Tag };
+      const color = (source: Record<string, unknown>, key: string) => {
+        const value = source[key];
+        if (typeof value !== 'string') throw new Error(`thiếu token ${key}`);
+        return value;
+      };
+      for (const preset of PRESETS) {
+        expect(
+          contrastRatio(color(tag, `${preset}7`), color(t, `${preset}1`)),
+          preset,
+        ).toBeGreaterThanOrEqual(AA);
+      }
+      // Badge kết nối: Live (success), Đang kết nối (warning). `error` thuộc colorError (test riêng).
+      for (const status of ['Success', 'Warning']) {
+        expect(
+          contrastRatio(color(tag, `color${status}`), color(t, `color${status}Bg`)),
+          status,
+        ).toBeGreaterThanOrEqual(AA);
+      }
     });
 
     it.each(THEME_MODES)('%s: placeholder trên nền ô nhập', (mode) => {
