@@ -11,14 +11,61 @@ describe('theme tokens', () => {
     expect(PAGE_BACKGROUND[mode]).toBe(theme.getDesignToken(THEMES[mode]).colorBgLayout);
   });
 
-  it('cùng màu thương hiệu, khác algorithm', () => {
-    // Token màu chữ riêng theo theme (tương phản, T21); phần thương hiệu dùng chung.
-    for (const key of ['colorPrimary', 'borderRadius', 'fontFamily'] as const) {
-      expect(THEMES.light.token?.[key]).toBe(THEMES.dark.token?.[key]);
+  /**
+   * Token mà theme sáng và tối cố ý đặt khác nhau (tương phản chữ, T21, D-124). Mọi token khác của `token` phải
+   * giống nhau ở hai theme (thương hiệu, bo góc, font). Đây là màu chữ, trừ chỗ ghi chú.
+   */
+  const ALLOWED_THEME_DIFF = [
+    'colorTextDescription',
+    'colorTextTertiary',
+    'colorTextPlaceholder',
+    'colorLink',
+    // Chỉ theme tối đặt: hover/active là map token, đặt thẳng để không tối hơn link.
+    'colorLinkHover',
+    'colorLinkActive',
+    // Chỉ theme tối đặt: chữ màu thương hiệu (logo); theme sáng dùng màu thương hiệu gốc.
+    'colorPrimaryText',
+    // Chỉ theme sáng đặt: đỏ dùng cả làm chữ (nút danger, Tag lỗi, lỗi form) và nền nút danger chính chữ
+    // trắng; theme tối chỉ đổi đỏ trong Button và Tag (component token).
+    'colorError',
+  ] as const;
+
+  /** Bỏ các key trong `keys` khỏi object (hàm thuần cho test, không thêm thư viện). */
+  function omit<T extends object>(value: T | undefined, keys: readonly string[]): Partial<T> {
+    return Object.fromEntries(
+      Object.entries(value ?? {}).filter(([key]) => !keys.includes(key)),
+    ) as Partial<T>;
+  }
+
+  it('cùng token ngoài ALLOWED_THEME_DIFF, khác algorithm', () => {
+    expect(omit(THEMES.light.token, ALLOWED_THEME_DIFF)).toEqual(
+      omit(THEMES.dark.token, ALLOWED_THEME_DIFF),
+    );
+    // Danh sách không thừa: mỗi token trong đó thật sự khác nhau giữa hai theme.
+    for (const key of ALLOWED_THEME_DIFF) {
+      expect(THEMES.light.token?.[key], key).not.toEqual(THEMES.dark.token?.[key]);
     }
     expect(THEMES.dark.algorithm).toBe(theme.darkAlgorithm);
     expect(THEMES.light.algorithm).toBe(theme.defaultAlgorithm);
   });
+
+  it.each(THEME_MODES)(
+    '%s: mỗi token trong ALLOWED_THEME_DIFF theme này đặt ≥ 4,5:1 trên nền container và nền nổi',
+    (mode) => {
+      const t: Record<string, unknown> = { ...theme.getDesignToken(THEMES[mode]) };
+      const own = Object.keys(THEMES[mode].token ?? {});
+      const keys = ALLOWED_THEME_DIFF.filter((key) => own.includes(key));
+      expect(keys.length).toBeGreaterThan(0);
+      for (const key of keys) {
+        const color = t[key];
+        if (typeof color !== 'string') throw new Error(`thiếu token ${key}`);
+        for (const bg of [t.colorBgContainer, t.colorBgElevated]) {
+          if (typeof bg !== 'string') throw new Error('thiếu màu nền');
+          expect(contrastRatio(color, bg), `${mode} ${key} trên ${bg}`).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+    },
+  );
 
   it.each([
     ['dark', 'dark'],
