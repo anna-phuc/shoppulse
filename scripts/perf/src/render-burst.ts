@@ -40,6 +40,7 @@ import {
   type PerfEnv,
 } from './lib/env.ts';
 import { gitState, machineInfo, readBuildMarker } from './lib/machine.ts';
+import { describe, formatDescribed } from './lib/stats.ts';
 
 type PerfBridge = {
   reset: () => void;
@@ -336,7 +337,10 @@ mkdirSync(RESULTS_DIR, { recursive: true });
 const base = path.join(RESULTS_DIR, `${stamp}-render-burst`);
 writeFileSync(`${base}.json`, `${JSON.stringify({ conditions, runs, summaries }, null, 2)}\n`);
 
-const burstLines = runs.flatMap((run) => run.serverBurstLog);
+const serverRates = runs
+  .flatMap((run) => run.serverBurstLog)
+  .map((line) => Number(/(\d+) sự kiện\/giây/.exec(line)?.[1]))
+  .filter((rate) => Number.isFinite(rate));
 const md = `# render-burst ${stamp}
 
 ## Điều kiện
@@ -348,7 +352,7 @@ const md = `# render-burst ${stamp}
 - CPU throttle ${String(options.cpu)}×, viewport 1280×800, reduced motion: ${String(options.reducedMotion)}, pageSize ${String(options.pageSize)}
 - Cửa sổ đo ${String(options.durationMs)} ms đầu của burst; ${String(options.runs)} lượt mỗi điều kiện + 1 lượt khởi động mỗi trang, xen kẽ bật/tắt
 - Cổng server ${String(PERF_PORTS.server)}, Admin ${String(PERF_PORTS.admin)}; DB perf.db seed lại đầu phiên; đơn lúc bắt đầu: ${runs.map((r) => String(r.ordersAtStart)).join(', ')}
-- Log simulator (sự kiện/giây theo server): ${burstLines.map((line) => /(\d+) sự kiện\/giây/.exec(line)?.[1] ?? '?').join(', ')}
+- Simulator theo log server: ${serverRates.length > 0 ? `${formatDescribed(describe(serverRates))} sự kiện/giây (${String(serverRates.length)} giây có log)` : 'không có log'}
 
 Số là median (min–max) của các lượt không phải khởi động. ⚠ = (max − min)/median > 20%: đo lại.
 
