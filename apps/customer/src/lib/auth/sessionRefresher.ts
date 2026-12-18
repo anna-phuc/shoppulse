@@ -19,6 +19,7 @@ export type SessionRefresher = {
    * Gọi `POST /auth/refresh` **một lần** cho mọi người gọi đồng thời (D-104): ai gọi khi đang có
    * lần refresh chạy thì nhận chung promise đó. Refresh token xoay vòng (D-009), nên hai lần refresh
    * song song sẽ khiến lần sau dùng token đã bị thu hồi và bị đăng xuất nhầm.
+   * Giữa các tab, request chạy lần lượt trong Web Lock `REFRESH_LOCK_NAME` (D-110).
    */
   refresh(): Promise<RefreshOutcome>;
 };
@@ -56,15 +57,45 @@ export function refreshCall(apiUrl: string): RefreshCall {
 }
 
 /**
+ * Tên Web Lock cho refresh của Customer (D-110). Riêng cho mỗi app: Admin và Customer dùng cookie
+ * refresh khác nhau (D-049) nên không cần chờ nhau.
+ */
+export const REFRESH_LOCK_NAME = 'shoppulse.refresh.customer';
+
+/**
+ * Chạy `call` trong Web Lock để các tab cùng origin refresh **lần lượt** (D-110). Lock chỉ nhả khi
+ * `call` xong, tức response đã về và trình duyệt đã ghi cookie refresh mới; tab vào sau gửi cookie
+ * mới thay vì token vừa bị thu hồi (server coi đó là dùng lại và thu hồi cả family).
+ *
+ * Không có `navigator.locks` (jsdom, trình duyệt cũ, trang không phải secure context) → chạy không
+ * lock như trước D-110. `call` không bao giờ reject (tự phân loại lỗi), nên `request` chỉ reject khi
+ * không lấy được lock; khi đó cũng chạy không lock thay vì kẹt ở `unavailable` mãi.
+ */
+function withRefreshLock(call: RefreshCall): Promise<RefreshOutcome> {
+  if (typeof navigator === 'undefined' || !('locks' in navigator)) return call();
+  let started = false;
+  return navigator.locks
+    .request(REFRESH_LOCK_NAME, () => {
+      started = true;
+      return call();
+    })
+    .catch((): Promise<RefreshOutcome> | RefreshOutcome =>
+      // Đã gửi request mà vẫn lỗi thì không gửi lần hai (token có thể đã xoay vòng).
+      started ? { kind: 'unavailable' } : call(),
+    );
+}
+
+/**
  * Mutex quanh **một** hàm `call()` gửi request (D-104). Mỗi `AuthProvider` một refresher, không biến
  * module, nên SSR không chia sẻ trạng thái giữa các request và mỗi test có refresher riêng.
- * Refresh đồng thời giữa nhiều tab (D-110, Web Locks) chỉ cần bọc `call` ở đây.
+ * `call` chạy trong Web Lock giữa các tab (D-110); mutex nằm ngoài lock nên cả tab chỉ xếp hàng một
+ * lần, một request.
  */
 export function createSessionRefresher(call: RefreshCall): SessionRefresher {
   let inFlight: Promise<RefreshOutcome> | null = null;
   return {
     refresh() {
-      inFlight ??= call().finally(() => {
+      inFlight ??= withRefreshLock(call).finally(() => {
         inFlight = null;
       });
       return inFlight;

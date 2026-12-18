@@ -24,9 +24,39 @@ export type SessionRefresher = {
    * Gọi `POST /auth/refresh` **một lần** cho mọi người gọi đồng thời (D-104): ai gọi khi đã có
    * lần refresh đang chạy thì nhận chung promise đó. Refresh token xoay vòng (D-009), nên hai lần
    * refresh song song sẽ khiến lần sau dùng token đã bị thu hồi và bị đăng xuất nhầm.
+   * Giữa các tab, request chạy lần lượt trong Web Lock `REFRESH_LOCK_NAME` (D-110).
    */
   refresh(): Promise<RefreshOutcome>;
 };
+
+/**
+ * Tên Web Lock cho refresh của Admin (D-110). Riêng cho mỗi app: Admin và Customer dùng cookie refresh
+ * khác nhau (D-049) nên không cần chờ nhau.
+ */
+export const REFRESH_LOCK_NAME = 'shoppulse.refresh.admin';
+
+/**
+ * Chạy `call` trong Web Lock để các tab cùng origin refresh **lần lượt** (D-110). Lock chỉ nhả khi
+ * `call` xong, tức response đã về và trình duyệt đã ghi cookie refresh mới; tab vào sau gửi cookie
+ * mới thay vì token vừa bị thu hồi (server coi đó là dùng lại và thu hồi cả family).
+ *
+ * Không có `navigator.locks` (jsdom, trình duyệt cũ, trang không phải secure context) → chạy không
+ * lock như trước D-110. `call` không bao giờ reject (tự phân loại lỗi), nên `request` chỉ reject khi
+ * không lấy được lock; khi đó cũng chạy không lock thay vì kẹt ở `unavailable` mãi.
+ */
+function withRefreshLock(call: () => Promise<RefreshOutcome>): Promise<RefreshOutcome> {
+  if (typeof navigator === 'undefined' || !('locks' in navigator)) return call();
+  let started = false;
+  return navigator.locks
+    .request(REFRESH_LOCK_NAME, () => {
+      started = true;
+      return call();
+    })
+    .catch((): Promise<RefreshOutcome> | RefreshOutcome =>
+      // Đã gửi request mà vẫn lỗi thì không gửi lần hai (token có thể đã xoay vòng).
+      started ? { kind: 'unavailable' } : call(),
+    );
+}
 
 /** Mỗi store một refresher (truyền qua `extraArgument` của thunk), không dùng biến module. */
 export function createSessionRefresher(): SessionRefresher {
@@ -61,7 +91,8 @@ export function createSessionRefresher(): SessionRefresher {
 
   return {
     refresh() {
-      inFlight ??= callRefresh().finally(() => {
+      // Mutex trong tab (D-104) nằm ngoài lock: cả tab chỉ xếp hàng một lần, một request.
+      inFlight ??= withRefreshLock(callRefresh).finally(() => {
         inFlight = null;
       });
       return inFlight;
