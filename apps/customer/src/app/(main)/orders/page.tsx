@@ -1,18 +1,6 @@
-'use client';
+import { OrdersScreen } from '@/components/orders/OrdersScreen';
 
-import Typography from '@mui/material/Typography';
-
-import { useT } from '@/contexts/LocaleContext';
-
-/** Chỗ giữ trang: T18 thay bằng danh sách đơn. */
+/** `/orders`: đơn của tôi (T18). */
 export default function OrdersPage() {
-  const t = useT();
-  return (
-    <>
-      <Typography variant="h1" gutterBottom>
-        {t('orders.title')}
-      </Typography>
-      <Typography color="text.secondary">{t('orders.comingSoon')}</Typography>
-    </>
-  );
+  return <OrdersScreen />;
 }
