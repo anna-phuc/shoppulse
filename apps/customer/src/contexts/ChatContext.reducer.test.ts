@@ -238,9 +238,9 @@ describe('chatReducer: unread', () => {
     expect(loaded).toMatchObject({ conversationStatus: 'ready', unreadSince: at(5) });
     // Tin 6 tới lại (ví dụ qua sync) không đếm thêm; tin 7 sau ảnh chụp thì đếm.
     expect(chatReducer(loaded, { type: 'messageReceived', message: makeMessage(6) })).toBe(loaded);
-    expect(
-      chatReducer(loaded, { type: 'messageReceived', message: makeMessage(7) }).unread,
-    ).toBe(5);
+    expect(chatReducer(loaded, { type: 'messageReceived', message: makeMessage(7) }).unread).toBe(
+      5,
+    );
   });
 
   it('conversationLoaded với lastMessageAt null → đếm mọi tin shop đã nhận chưa đọc', () => {
@@ -347,10 +347,11 @@ describe('chatReducer: lịch sử (lười, gộp không cần hold-and-replay)
     expect(chatReducer(state, { type: 'historyLoaded', key: 1, page: page([]) })).toBe(state);
 
     const ownSeen = { ...own(1, 'k'), readAt: at(2) };
-    const merged = run(
-      conversationReady({ loading: 'loading', messages: [ownSeen] }),
-      { type: 'historyLoaded', key: 0, page: page([own(1, 'k')]) },
-    );
+    const merged = run(conversationReady({ loading: 'loading', messages: [ownSeen] }), {
+      type: 'historyLoaded',
+      key: 0,
+      page: page([own(1, 'k')]),
+    });
     expect(merged.messages[0]?.readAt).toBe(at(2));
   });
 
@@ -406,7 +407,11 @@ describe('chatReducer: lịch sử (lười, gộp không cần hold-and-replay)
 
   it('resync khi chưa tải lịch sử chỉ tải lại hội thoại', () => {
     const next = chatReducer(conversationReady(), { type: 'resyncRequired' });
-    expect(next).toMatchObject({ loading: 'idle', conversationKey: 1, conversationStatus: 'ready' });
+    expect(next).toMatchObject({
+      loading: 'idle',
+      conversationKey: 1,
+      conversationStatus: 'ready',
+    });
   });
 });
 
@@ -422,9 +427,9 @@ describe('chatReducer: typing, presence, đã xem, nháp', () => {
     expect(
       chatReducer(second, { type: 'messageReceived', message: makeMessage(1) }).typingFromShop,
     ).toBe(false);
-    expect(
-      chatReducer(second, { type: 'typingChanged', isTyping: false }).typingFromShop,
-    ).toBe(false);
+    expect(chatReducer(second, { type: 'typingChanged', isTyping: false }).typingFromShop).toBe(
+      false,
+    );
   });
 
   it('presenceChanged; cùng giá trị → cùng state', () => {
@@ -464,5 +469,27 @@ describe('selectors', () => {
     expect(lastSeenOwnId(messages, null)).toBeNull();
     expect(lastSeenOwnId(messages, at(3))).toBe('m_0003');
     expect(lastSeenOwnId([{ ...own(1, 'a'), readAt: at(2) }, own(2, 'b')], null)).toBe('m_0001');
+  });
+});
+
+describe('chatReducer: liveNotice', () => {
+  it('tin mới của shop và tin gửi lỗi được đọc; tin từ lịch sử và tin của khách thì không', () => {
+    const fromHistory = chatReducer(conversationReady({ loading: 'loading' }), {
+      type: 'historyLoaded',
+      key: 0,
+      page: page([makeMessage(1)]),
+    });
+    expect(fromHistory.liveNotice).toBeNull();
+    const shop = chatReducer(fromHistory, { type: 'messageReceived', message: makeMessage(2) });
+    expect(shop.liveNotice).toEqual({ seq: 1, kind: 'shopMessage', text: 'Tin 2' });
+    expect(chatReducer(shop, { type: 'messageReceived', message: own(3, 'x') }).liveNotice).toBe(
+      shop.liveNotice,
+    );
+    const failed = run(
+      shop,
+      { type: 'sendStarted', clientId: 'k', text: 'a', createdAt: at(4) },
+      { type: 'sendFailed', clientId: 'k' },
+    );
+    expect(failed.liveNotice).toEqual({ seq: 2, kind: 'sendFailed' });
   });
 });

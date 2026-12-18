@@ -1,7 +1,6 @@
 import type { Conversation, Message, MessagesPage } from '@shoppulse/shared-types';
-import { http, HttpResponse } from 'msw';
 
-import { api, CUSTOMER } from '@/test/msw';
+import { CUSTOMER } from '@/test/msw';
 
 /** Hội thoại của khách test (trùng handler mặc định của `src/test/msw.ts`). */
 export const CONVERSATION_ID = 'cv_1';
@@ -48,27 +47,3 @@ export function makeMessages(from: number, to: number, alternate = false): Messa
 }
 
 export const page = (items: Message[], hasMore = false): MessagesPage => ({ items, hasMore });
-
-/** `GET /me/conversation`. */
-export const serveConversation = (conversation: Conversation = makeConversation()) =>
-  http.get(api('/me/conversation'), () => HttpResponse.json(conversation));
-
-/**
- * `GET /conversations/:id/messages` phân trang ngược như server (`before` = id tin cũ nhất client có, `limit`
- * mặc định 30). `onRequest` nhận URL (kiểm `before`) và có thể trả Promise để giữ response.
- */
-export function serveHistory(
-  history: readonly Message[],
-  onRequest?: (url: URL) => unknown,
-) {
-  return http.get(api('/conversations/:id/messages'), async ({ request }) => {
-    const url = new URL(request.url);
-    await onRequest?.(url);
-    const limit = Number(url.searchParams.get('limit') ?? '30');
-    const before = url.searchParams.get('before');
-    const end = before === null ? history.length : history.findIndex((m) => m.id === before);
-    const start = Math.max(0, end - limit);
-    const body: MessagesPage = { items: history.slice(start, end), hasMore: start > 0 };
-    return HttpResponse.json(body);
-  });
-}
