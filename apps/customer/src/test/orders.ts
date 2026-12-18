@@ -5,10 +5,16 @@ import type {
   ServerEnvelope,
   ServerEventPayloads,
 } from '@shoppulse/shared-types';
-import { act } from '@testing-library/react';
+import { act, render } from '@testing-library/react';
+import { http, HttpResponse } from 'msw';
+import { createElement, Fragment, type ReactElement } from 'react';
 
+import { Providers } from '@/app/providers';
+import { AuthGate } from '@/components/auth/AuthGate';
+
+import { AuthProbe, createAuthLog } from './authProbe';
 import { onlyFakeClient } from './FakeRealtimeClient';
-import { CUSTOMER } from './msw';
+import { api, CUSTOMER, refreshOk, server } from './msw';
 
 /** Khách của `CUSTOMER` (phiên khách trong test). */
 export const CUSTOMER_PROFILE: Customer = {
@@ -78,5 +84,51 @@ export function emitServerEvent<E extends keyof ServerEventPayloads>(
 export function emitResync(): void {
   act(() => {
     onlyFakeClient().emitResync();
+  });
+}
+
+/**
+ * Render `ui` trong bộ provider của app khi phiên khách đã khôi phục xong (mặc định `/auth/refresh` →
+ * `tok-1`).
+ * `rerender` giữ nguyên cây provider (chỉ đổi `ui`), nên state của provider và client giả còn nguyên.
+ */
+export async function renderSignedIn(
+  ui: ReactElement,
+  { refreshHandler = true }: { refreshHandler?: boolean } = {},
+) {
+  // `refreshHandler: false`: test tự khai báo `/auth/refresh` (ví dụ lần sau trả lỗi).
+  if (refreshHandler) server.use(refreshOk('tok-1'));
+  const log = createAuthLog();
+  // Không dùng JSX để file giữ đuôi `.ts` như các helper khác.
+  // `ui` nằm trong AuthGate như layout `(main)`: chỉ mount khi đã có phiên (có access token).
+  const tree = (child: ReactElement) =>
+    createElement(
+      Providers,
+      null,
+      createElement(
+        Fragment,
+        null,
+        createElement(AuthProbe, { log }),
+        createElement(AuthGate, null, child),
+      ),
+    );
+  const result = render(tree(ui));
+  await log.until('authenticated:pending');
+  return {
+    ...result,
+    rerender: (next: ReactElement) => {
+      result.rerender(tree(next));
+    },
+  };
+}
+
+/** `GET /me/orders?group=` trả danh sách theo nhóm (nhóm không có trong `byGroup` → rỗng). */
+export function serveMyOrders(
+  byGroup: Partial<Record<string, readonly Order[]>>,
+  { truncated = false }: { truncated?: boolean } = {},
+) {
+  return http.get(api('/me/orders'), ({ request }) => {
+    const group = new URL(request.url).searchParams.get('group') ?? '';
+    return HttpResponse.json({ items: byGroup[group] ?? [], truncated });
   });
 }
