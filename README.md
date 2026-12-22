@@ -5,13 +5,19 @@
 
 A real-time sales dashboard and customer portal: orders, KPIs, inventory and chat stream live over Socket.IO, with automatic reconnect and replay of missed events.
 
+<!-- CHỜ: GIF docs/demo.gif (chị quay, ≤ 5 MB). Khi có file, thay comment này bằng:
 ![ShopPulse demo: changing an order status, a burst of new orders, and a simulated 10-second outage](docs/demo.gif)
+-->
+
+<!-- CHỜ: URL production và trạng thái deploy. Admin và Customer phải chạy main mới (Q25/Q50, Vercel 1A/1B),
+Customer có URL thật. Khi xong, bỏ comment quanh bảng dưới và thay CUSTOMER_URL bằng URL thật.
 
 |                                                                        | Link                                                          |
 | ---------------------------------------------------------------------- | ------------------------------------------------------------- |
 | Admin dashboard                                                        | <https://shoppulseanna.vercel.app/admin>                      |
-| Customer portal                                                        | CUSTOMER_URL_TBD                                              |
+| Customer portal                                                        | CUSTOMER_URL                                              |
 | API health (opening this wakes the server, first hit may take 30–60 s) | <https://shoppulse-production-1d4c293a.up.railway.app/health> |
+-->
 
 | Role     | Email                 | Password      |
 | -------- | --------------------- | ------------- |
@@ -21,6 +27,8 @@ A real-time sales dashboard and customer portal: orders, KPIs, inventory and cha
 Or click **"Dùng tài khoản demo"** (Use demo account) on either sign-in page. These are public demo accounts.
 
 ## Try it in 1 minute
+
+<!-- CHỜ: thử từng bước dưới đây trên production và ghi lại kết quả trước khi merge (Q25). -->
 
 The Admin UI is in Vietnamese; button labels are quoted as they appear. The customer portal can switch to English under **"Tài khoản"** (Account) → **"Ngôn ngữ"** (Language).
 
@@ -105,6 +113,7 @@ Both apps use the framework-free [`RealtimeClient`](packages/realtime-client/src
 - Every CI run scans the app with [axe-core](https://github.com/dequelabs/axe-core) inside the Playwright E2E suite ([`e2e/tests/a11y.spec.ts`](e2e/tests/a11y.spec.ts)). Any `serious` or `critical` violation of WCAG 2.0/2.1/2.2 A and AA fails the build.
 - Scope, each in light and dark theme: Admin sign-in, Overview, and Orders with the order drawer open; Customer order list, order detail, and the chat widget open.
 - The Admin announces new orders and realtime status changes through a polite live region.
+- Theme colour pairs, including hover and active states, are checked for 4.5:1 contrast in unit tests for light and dark themes ([D-127, D-134](docs/DECISIONS.md)).
 - Automated checks cover names, roles, ARIA and contrast; screen-reader behaviour is still checked by hand.
 - Performance and Lighthouse tooling (local only): [scripts/perf/README.md](scripts/perf/README.md).
 
@@ -116,7 +125,7 @@ pnpm test:e2e                              # production builds + Playwright (Chr
 pnpm turbo run typecheck lint test build   # what CI runs on every pull request
 ```
 
-- About 1,700 Vitest tests: unit, component (React Testing Library + MSW) and server integration with a real Socket.IO client.
+- More than 1,700 Vitest tests: unit, component (React Testing Library + MSW) and server integration with a real Socket.IO client.
 - Playwright covers the three main flows (status sync across two browsers, two-way chat, offline and recovery), the QA cases and the axe scans.
 - Coverage gate: 70% of lines for `realtime-client` and `shared-types`; CI fails below it.
 - Every pull request records a manual mutation-testing table: code is broken on purpose and the related tests must fail.
@@ -124,6 +133,7 @@ pnpm turbo run typecheck lint test build   # what CI runs on every pull request
 
 ## Run locally
 
+<!-- CHỜ: mục Docker Compose, chốt khi PR #54 (feat/docker-compose) merge. Bản nháp:
 With Docker only:
 
 ```bash
@@ -131,6 +141,7 @@ docker compose up --build
 ```
 
 Admin: <http://localhost:3000/admin> · Customer portal: <http://localhost:3001> · API: <http://localhost:4000/health>. `docker compose down -v` removes the data.
+-->
 
 With Node.js 26 and pnpm 12, see [docs/LOCAL-DEV.md](docs/LOCAL-DEV.md) (in Vietnamese): `pnpm install`, copy the `.env.example` files, `pnpm db:reset`, `pnpm dev`.
 
@@ -154,9 +165,18 @@ Demo notes:
 
 - The free server sleeps when idle. The first visit then shows **"Máy chủ đang khởi động, tự thử lại…"** (server is waking up) and opens the app automatically within ~30–60 s, without signing you out.
 - Data lives in SQLite on a small volume and is seeded automatically on first boot. It may be reset at any time.
-- Safari < 26.2: refreshing the page signs you out (the refresh cookie is a partitioned cross-site cookie).
+
+## Known limitations
+
+- **Orders table during bursts:** about 225 React commits in a 10-second burst with batching on. The causes are diagnosed (one commit per batch from an unstable prop, one nested update of unknown origin, one per highlight expiry) but not yet optimised; users see no difference (about 56 frames/s). See [D-138](docs/DECISIONS.md).
+- **Single server instance:** missed-event replay keeps the last 1,000 events in memory. Several instances would need a shared store such as Redis ([D-103](docs/DECISIONS.md)).
+- **Safari < 26.2** signs you out on reload: it blocks the cross-site refresh cookie and supports partitioned cookies only from 26.2 ([D-114](docs/DECISIONS.md)).
+- **Browsers without Web Locks** can still race when several tabs refresh at the same moment, which ends the session ([D-110](docs/DECISIONS.md)).
+- **Contrast** is checked for hover and active states in the Admin only, not yet in the customer portal ([D-134](docs/DECISIONS.md)).
 
 ## Built with
+
+<!-- CHỜ: chị chốt câu "Built with" (checklist A). Câu dưới là bản nháp của cố vấn. -->
 
 Built with Claude Code. I wrote the product spec and broke it into tasks; Claude Code agents implemented each task on its own branch and pull request; every plan and PR went through a review step (an AI reviewer plus my own checks), with manual mutation-testing results recorded in each PR.
 
