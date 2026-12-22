@@ -11,8 +11,11 @@ import {
 } from './orderFilters';
 
 export type FilterPatch = Partial<Omit<OrderFilters, 'page' | 'pageSize'>>;
-/** Bản vá, hoặc hàm tính bản vá từ bộ lọc **đang có trên URL** (vd. thêm/bớt một trạng thái). */
-export type FilterUpdate = FilterPatch | ((current: OrderFilters) => FilterPatch);
+/**
+ * Bản vá, hoặc hàm tính bản vá từ bộ lọc **đang có trên URL** (vd. thêm/bớt một trạng thái). Hàm trả
+ * `null` = không đổi gì: không ghi URL, không về trang 1 (ô tìm kiếm gửi lại đúng giá trị đang có, D-129).
+ */
+export type FilterUpdate = FilterPatch | ((current: OrderFilters) => FilterPatch | null);
 
 /**
  * URL hiện tại của trình duyệt. `history.pushState`/`replaceState` đổi `window.location` ngay,
@@ -62,12 +65,17 @@ export function useOrderFilters() {
     [urlFor],
   );
 
-  /** Đổi bộ lọc hoặc sắp xếp → về trang 1. Giữ Drawer đang mở. */
+  /**
+   * Đổi bộ lọc hoặc sắp xếp → về trang 1. Giữ Drawer đang mở. Trả `true` nếu đã ghi URL, `false` nếu
+   * hàm cập nhật trả `null`.
+   */
   const setFilters = useCallback(
-    (update: FilterUpdate) => {
+    (update: FilterUpdate): boolean => {
       const { filters: current, orderId } = locationNow();
       const patch = typeof update === 'function' ? update(current) : update;
+      if (patch === null) return false;
       replaceUrl({ ...current, ...patch, page: 1 }, orderId);
+      return true;
     },
     [replaceUrl],
   );
