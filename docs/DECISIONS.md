@@ -1804,3 +1804,20 @@ Bổ sung (T10), không đổi mục 1–5:
   `outputs: [".next/types/**", "next-env.d.ts"]` để khi trúng cache turbo vẫn khôi phục file type cho `lint`.
 - **Đừng gỡ:** race không tái hiện ổn định; xoá `dependsOn` thì CI sẽ đỏ ngẫu nhiên trở lại. Cái giá là lint và
   build chờ typecheck của cùng package vài giây.
+
+## D-128 – Test Admin/Customer chờ tối đa 5 s (`asyncUtilTimeout`), khẳng định phủ định dùng mốc (PR `test/flaky-batch`)
+- **Bối cảnh:** CI đỏ ngẫu nhiên, mỗi lần một test khác (E4 Inbox, Stepper `OrderDetailScreen`, `OrdersPage.optimistic` (6)),
+  và local cũng đỏ khi turbo chạy test cùng typecheck/lint/build (`ChatPane.send`, `Composer`). Các test này cùng một kiểu:
+  `findBy*`/`waitFor` với 1 s mặc định chờ kết quả của một vòng REST qua MSW rồi render. Đo bằng đầu dò tạm trong
+  `pnpm turbo run typecheck lint test build --force`: lần chờ tải đầu tới 1489 ms ở local (10 lõi), trên CI test đỏ sau
+  1821 ms. Log CI cho thấy test đã chạy chồng lên typecheck/lint/build từ trước D-126, và các file có `Profiler` (T21)
+  không chậm đi; thứ làm hết khoảng dư là tải chung tăng dần (ví dụ `InboxPage.test` 10 s → 14–16 s trên CI).
+- **Quyết định:** `configure({ asyncUtilTimeout: 5_000 })` trong `apps/admin/src/test/setup.ts` và
+  `apps/customer/src/test/setup.ts`, chỉ ở hai chỗ đó. Đây là trần chờ: điều kiện đạt sớm thì xong sớm, nên test xanh
+  không chậm đi. `testTimeout` giữ 15 s (lỗi vẫn là lời báo của `waitFor`, không phải hết giờ của test); không retry.
+- **Khẳng định phủ định:** không viết "chờ cho tới khi hết giờ rồi coi là không có" (`rejects` của `findBy*`/`waitFor`).
+  Chờ một mốc kết quả (sentinel: request đã về, phần tử khác đã hiện) rồi `queryBy*` một lần. `waitFor` chờ phần tử
+  **biến mất** vẫn dùng được: nó qua khi đạt điều kiện, không dựa vào hết giờ.
+- **Không phải lý do timeout:** đếm render mà lệch theo thời điểm thì tìm nguồn commit, không nới. Ví dụ `next/link`
+  trong jsdom (không có `IntersectionObserver`) tự commit qua `setTimeout(1)`; test đếm commit của AppBar cho jsdom
+  một `IntersectionObserver` không bao giờ báo giao nhau.
