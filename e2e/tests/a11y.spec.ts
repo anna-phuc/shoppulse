@@ -3,7 +3,8 @@
  *
  * Phạm vi: 5 trang × theme sáng/tối (Admin `/admin/login`, Admin `/admin`, Admin `/admin/orders`, Customer
  * `/orders`, Customer `/orders/[id]`), thêm Admin có Drawer chi tiết đơn đang mở và Customer có widget chat
- * đang mở. Luật: WCAG 2.0/2.1/2.2 mức A và AA. Test đỏ khi có vi phạm `serious` hoặc `critical`; vi phạm
+ * đang mở, và Admin `/admin/login` khi lỗi validate của form đang hiện (chữ lỗi màu `colorError`, D-127).
+ * Luật: WCAG 2.0/2.1/2.2 mức A và AA. Test đỏ khi có vi phạm `serious` hoặc `critical`; vi phạm
  * `moderate` và `minor` ghi vào annotation để xem trong report, không làm đỏ. Số kết quả `incomplete` (axe
  * không tự kết luận được, ví dụ tương phản chữ trên nền ảnh/gradient) cũng ghi annotation, để biết còn bao
  * nhiêu chỗ phải kiểm tay.
@@ -117,6 +118,26 @@ for (const theme of THEMES) {
       await expectAdminTheme(adminPage, theme);
       await expect(adminPage.getByRole('button', { name: 'Đăng nhập', exact: true })).toBeVisible();
       await scan(adminPage, testInfo);
+    });
+
+    test(`Admin /admin/login có lỗi form (${theme})`, async ({
+      adminContext,
+      adminPage,
+    }, testInfo) => {
+      const loginRequests: string[] = [];
+      adminPage.on('request', (request) => {
+        if (request.url().includes('/auth/login')) loginRequests.push(request.url());
+      });
+      await setAdminTheme(adminContext, adminPage, theme);
+      await adminPage.goto('/admin/login');
+      await expectAdminTheme(adminPage, theme);
+      // Submit form rỗng: lỗi validate phía client hiện ngay, không gửi request đăng nhập (không gõ mật khẩu,
+      // không đụng rate limit của server).
+      await adminPage.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
+      await expect(adminPage.getByText('Vui lòng nhập email', { exact: true })).toBeVisible();
+      await expect(adminPage.getByText('Vui lòng nhập mật khẩu', { exact: true })).toBeVisible();
+      await scan(adminPage, testInfo);
+      expect(loginRequests, 'form rỗng không được gửi request đăng nhập').toEqual([]);
     });
 
     test(`Admin /admin (${theme})`, async ({ adminContext, adminPage }, testInfo) => {
