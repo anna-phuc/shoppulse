@@ -373,6 +373,27 @@ Sửa tạm `KpiCards.tsx`/`Kpi.module.css`, chạy `KpiCards.test` (unit) và `
 | S4 | Bỏ `aria-busy` | Unit (2 test) | Bắt |
 | S5 | Dòng giữ chỗ delta dùng `font-size: 16px` (thẻ thật 13 px) | E2E (lệch > 1 px) | Bắt (E2E 2: lệch 3,1 px ở 412, 4,7 px ở 1280) |
 
+### 5.10 Mutation của D-135 (panel chat Customer tải lười)
+
+Sửa tạm `chatPanelLoader.ts`, `ChatWidget.tsx` hoặc `OrderDetailScreen.tsx`, chạy 5 file `ChatWidget.lazy*.test.tsx`
+(test 1–8), khôi phục; `git status` sạch sau cùng. Mỗi file test đếm số lần module `./ChatPanel` được tải bằng factory
+của `vi.mock` và giữ hoặc làm lỗi lần tải bằng promise do test điều khiển (`chatPanel.test-utils.ts`). Các test cần
+"panel chưa tải" nằm ở file riêng vì Vitest chỉ tải module một lần trong một file.
+
+| # | Mutant | Test bắt | Kết quả |
+| --- | --- | --- | --- |
+| C1 | Loader import tĩnh `./ChatPanel` (panel về lại first-load) | (1) và mọi test có "đang tải" | Bắt (5 test: 1, 4, 6, 7, 8) |
+| C2 | Badge chỉ render khi panel đã tải (Fab/Badge dời vào phần tải lười) | (1) | Bắt |
+| C3 | Bỏ tải trước theo ý định ở Fab | (4) | Bắt |
+| C4 | `aria-controls` có cả khi panel chưa có trong DOM | (6) | Bắt |
+| C5 | Bỏ trả focus về Fab khi đóng panel desktop | (3) | Bắt |
+| C6 | Bỏ trạng thái "đang tải" (`role="status"`) | (6), (7), (8) | Bắt (3 test) |
+| C7 | "Hỏi shop" chỉ điền sẵn mã đơn khi panel đã tải lúc bấm | (7) | Bắt |
+| C8 | Tải lỗi không bỏ promise: "Thử lại" dùng lại promise đã lỗi | (8) | Bắt |
+
+Sửa test có sẵn (duyệt ở Q40): test (4) của `ChatWidget.test.tsx` chờ dialog bằng `findByRole` thay vì đọc ngay sau
+click, vì panel tới sau một lần tải. Giá trị "Đơn SP1024: " và focus vẫn kiểm nguyên văn.
+
 ## 6. Bug tìm được trong T20
 
 Không tìm thấy lỗi trong code ứng dụng. Mọi test E2E và case QC xanh trên code hiện tại; các mutant sống đều có
