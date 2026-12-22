@@ -92,10 +92,23 @@ test('C6: nút "Giả lập mất mạng 10 giây" → vàng → tự nối lạ
   // đẩy 2 đơn này ra khỏi 20 dòng đầu trong 10 giây chờ.
   await adminPage.getByRole('link', { name: 'Đơn hàng' }).click();
   const search = adminPage.getByRole('searchbox', { name: 'Tìm mã đơn hoặc tên khách' });
+  // Dòng đơn của bảng (ô mã đơn `SP…`); hàng tiêu đề không có ô này.
+  const orderRows = adminPage
+    .getByRole('main')
+    .getByRole('row')
+    .filter({ has: adminPage.getByText(/^SP\d+$/) });
   for (const order of offlineOrders) {
     await search.fill(order.code);
     await search.press('Enter');
+    // Mỗi lần tìm phải áp dụng xong rồi mới gõ mã tiếp. Chờ URL một mình KHÔNG đủ: app đổi URL bằng
+    // `history.replaceState` (URL đổi ngay), còn `useSearchParams` của Next về sau một Transition.
+    // Gõ mã sau trong khoảng đó thì lần đồng bộ URL → ô của lần tìm trước ghi đè ô tìm kiếm (C6 đỏ
+    // trên CI, run 51074270726). Chỉ khi bảng còn đúng một dòng là mã này thì state lọc mới đã về
+    // (trang chưa lọc luôn có 20 dòng), và mới kiểm giá trị ô sau lần đồng bộ đó.
+    await expect(adminPage).toHaveURL((url) => url.searchParams.get('q') === order.code);
+    await expect(orderRows).toHaveText([new RegExp(`${order.code}(?!\\d)`)]);
     await expect(adminOrderRow(adminPage, order.code)).toHaveCount(1);
+    await expect(search).toHaveValue(order.code);
   }
 });
 
