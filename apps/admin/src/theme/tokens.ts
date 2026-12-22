@@ -85,6 +85,15 @@ export const THEMES: Record<ThemeMode, ThemeConfig> = {
       Button: {
         dangerColor: 'rgba(0, 0, 0, 0.88)',
       },
+      // Cùng luật "nền đỏ sáng → chữ tối" (D-127): số đếm của Badge (chuông thông báo, Inbox) vẽ chữ
+      // `colorTextLightSolid` trên nền `colorError`; chữ trắng trên #dc6966 chỉ 3,36:1, chữ tối 5,65:1.
+      // Badge.Ribbon nhận chung token này (cssinjs-utils lấy tên đầu 'Badge' của ['Badge', 'Ribbon'],
+      // genStyleUtils.js:108-110): ở theme tối chữ Ribbon sẽ tối trên nền tím, 2,63:1. Không dùng Badge.Ribbon,
+      // hoặc đổi cách ghi đè này trước khi dùng.
+      Badge: { colorTextLightSolid: 'rgba(0, 0, 0, 0.88)' },
+      // Dropdown chỉ dùng `colorTextLightSolid` cho mục danger khi hover (chữ trên nền `colorError`, ví dụ
+      // "Đăng xuất"); menu bên trong là style của Menu, không bị ảnh hưởng.
+      Dropdown: { colorTextLightSolid: 'rgba(0, 0, 0, 0.88)' },
     },
   },
 };

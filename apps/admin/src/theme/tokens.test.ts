@@ -137,6 +137,21 @@ describe('theme tokens', () => {
       expect(contrastRatio(tagRed, t.colorErrorBg)).toBeGreaterThanOrEqual(AA);
     });
 
+    // Chữ trên nền đỏ `colorError`: số đếm Badge (chuông, Inbox) và mục danger của Dropdown khi hover. Đọc ghi đè
+    // của chính component nếu có, không thì token toàn cục (D-127).
+    it.each(THEME_MODES)(
+      '%s: chữ số đếm Badge và mục danger Dropdown khi hover trên nền đỏ',
+      (mode) => {
+        const t = theme.getDesignToken(THEMES[mode]);
+        const components = THEMES[mode].components;
+        for (const name of ['Badge', 'Dropdown'] as const) {
+          const text = components?.[name]?.colorTextLightSolid ?? t.colorTextLightSolid;
+          const bg = components?.[name]?.colorError ?? t.colorError;
+          expect(contrastRatio(text, bg), `${mode} ${name}`).toBeGreaterThanOrEqual(AA);
+        }
+      },
+    );
+
     // Chữ lỗi form (`.ant-form-item-explain-error`) và `Typography type="danger"` dùng thẳng token toàn cục
     // `colorError`/`colorErrorText`, không qua ghi đè của Button/Tag (D-127). Nền: Card đăng nhập và bảng
     // (container), Drawer/Popover (nổi), nền trang.
