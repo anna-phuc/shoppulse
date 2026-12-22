@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/anna-phuc/shoppulse/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/anna-phuc/shoppulse/actions/workflows/ci.yml)
 [![E2E](https://github.com/anna-phuc/shoppulse/actions/workflows/e2e.yml/badge.svg?branch=main)](https://github.com/anna-phuc/shoppulse/actions/workflows/e2e.yml)
+[![Docker Compose](https://github.com/anna-phuc/shoppulse/actions/workflows/compose.yml/badge.svg?branch=main)](https://github.com/anna-phuc/shoppulse/actions/workflows/compose.yml)
 
 A real-time sales dashboard and customer portal: orders, KPIs, inventory and chat stream live over Socket.IO, with automatic reconnect and replay of missed events.
 
@@ -111,7 +112,7 @@ Both apps use the framework-free [`RealtimeClient`](packages/realtime-client/src
 ## Accessibility
 
 - Every CI run scans the app with [axe-core](https://github.com/dequelabs/axe-core) inside the Playwright E2E suite ([`e2e/tests/a11y.spec.ts`](e2e/tests/a11y.spec.ts)). Any `serious` or `critical` violation of WCAG 2.0/2.1/2.2 A and AA fails the build.
-- Scope, each in light and dark theme: Admin sign-in (including button hover states), Overview, and Orders (with and without the order drawer); Customer order list, order detail, and the chat widget open.
+- Scope, each in light and dark theme: Admin sign-in (also with form errors and with buttons hovered), Overview, and Orders (with and without the order drawer); Customer order list, order detail, and the chat widget open.
 - The Admin announces new orders and realtime status changes through a polite live region.
 - Theme colour pairs, including hover and active states, are checked for 4.5:1 contrast in unit tests for light and dark themes ([D-127, D-134](docs/DECISIONS.md)).
 - Automated checks cover names, roles, ARIA and contrast; screen-reader behaviour is still checked by hand.
@@ -133,15 +134,17 @@ pnpm turbo run typecheck lint test build   # what CI runs on every pull request
 
 ## Run locally
 
-<!-- CHỜ: mục Docker Compose, chốt khi PR #54 (feat/docker-compose) merge. Bản nháp:
-With Docker only:
+With Docker only (Compose v2; no Node.js or pnpm needed). The first build of the three images takes a few minutes.
 
 ```bash
 docker compose up --build
 ```
 
-Admin: <http://localhost:3000/admin> · Customer portal: <http://localhost:3001> · API: <http://localhost:4000/health>. `docker compose down -v` removes the data.
--->
+Admin: <http://localhost:3000/admin> · Customer portal: <http://localhost:3001> · API: <http://localhost:4000/health>. Sign in with the demo accounts above.
+
+- `JWT_SECRET` is generated on first start and kept in the `shoppulse-data` volume with the database, so no `.env` is needed and sessions survive a restart. `docker compose down -v` removes the data.
+- It uses the same ports as `pnpm dev`: stop one before starting the other. `NEXT_PUBLIC_*` values are baked in at build time, so changing a port or URL needs `docker compose build`.
+- Tested in CI on amd64 and arm64 ([`compose.yml`](.github/workflows/compose.yml)): build, start, and a smoke test ([`docker/smoke.sh`](docker/smoke.sh)) for the URLs, CORS, cookies, token refresh and the secret ([D-130](docs/DECISIONS.md)).
 
 With Node.js 26 and pnpm 12, see [docs/LOCAL-DEV.md](docs/LOCAL-DEV.md) (in Vietnamese): `pnpm install`, copy the `.env.example` files, `pnpm db:reset`, `pnpm dev`.
 
