@@ -22,5 +22,4 @@ keywords = ["jwt_secret"]
 [[allowlists]]
 description = "Fixture công khai của test server (apps/server/test), không phải secret thật"
 regexes = ['''^test-secret-chi-dung-cho-vitest-0123456789abcdef$''']
-paths = ['''apps/server/test''']
 # END allowlist
