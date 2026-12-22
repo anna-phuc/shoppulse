@@ -2203,3 +2203,83 @@ Bổ sung (T10), không đổi mục 1–5:
   cửa sổ (1 commit mỗi lần đổi đích). Phiên `--reduced-motion` (3 lượt): A 10 (10–10), B 10 (10–10), batch bật.
   **Verdict (Q39 mục 6): đạt.** `overview.kpi` giảm 96% (≥ 25%), min–max không chồng nhau, rAF ≥ 59,2/giây ở mọi lượt
   của cả A và B. LoAF median B (2,5; 140,6 ms) ≤ max A (3; 161,6 ms), blocking 0 ở mọi lượt; chỉ là số tham khảo.
+
+## D-138 – Tối ưu hoãn lại: mục 1 (socket lười Admin) không làm, mục 3 (Orders bớt commit) để sau launch (PR `docs/perf-deferred`)
+- **Bối cảnh:** chuỗi 5 đề xuất tối ưu sau T21. Đã làm: mục 5 (D-133), mục 2 (D-135), mục 4 (D-137). Mục này ghi hai
+  đề xuất không làm trước launch, kèm số của bước 0, để người làm sau không phải đo lại từ đầu. Cố vấn chốt ở Q38
+  (mục 1) và Q49 (mục 3).
+- **Mục 1, Admin tải lười `socket.io-client` sau khi đăng nhập: không làm.** Bước 0 (`next analyze`, route
+  `/admin/login`): `socket.io-client`, `engine.io-client`, các parser, `@socket.io/component-emitter` và
+  `packages/realtime-client` chỉ rời first-load khoảng 15 KB gzip (49,7 KB thô), tức khoảng 3,5% của 423,5 KB gzip.
+  Dưới cả hai ngưỡng (20 KB gzip và 5%). Số "71 KB" ở plan T21 là ước lượng cũ ở mức chunk, đã thay bằng số này.
+- **Mục 3, Orders bớt commit `orders-table` khi batch bật: để sau launch.** Số trước (D-124, PR #40): 225 commit
+  trong 10 s burst, gồm 33 lô × khoảng 4,2 commit, 26 lần hết highlight × 3 commit, và 8 commit khác; 142 là
+  nested-update.
+  - **Cách đo bước 0 (jsdom, Vitest; làm lại được):** probe tạm, không commit, đo trên `abce230`.
+    - Render `OrdersPage` như `OrdersPage.realtime.test`: `renderWithStore` (store thật), `mockOrdersApi` với 20
+      dòng (pageSize 20, total 45), URL `/admin/orders`.
+    - Có 2 Profiler: một bọc `<OrdersPage />`, một ở đúng chỗ `RenderCounter id="orders-table"` (`vi.mock`
+      `RenderCounter` thành `<Profiler>` cùng id, cùng vị trí). Mỗi commit ghi lại `phase`.
+    - Sự kiện đi qua đường thật: `act(() => store.dispatch(eventsReceived([...])))`, tức reducer `newOrders` cộng
+      listener vá cache bằng `upsertQueryEntries`. Không `setState` tay.
+    - Sau lần tải đầu: bật đồng hồ giả (`enableRtlFakeTimers`), xả microtask, rồi xoá sample.
+    - **K-lô:** một lô gồm `order:created` (đơn mới) và `order:updated` (một dòng sang `confirmed`, version 2). Tiến
+      từng hẹn giờ kế tiếp cho tới khi dòng mới có `data-highlighted` và dòng sửa hiện "Đã xác nhận". Thực tế cần 0
+      bước: kết quả đã có ngay sau `act`.
+    - **K-hết:** tua đồng hồ giả tới mốc `HIGHLIGHT_MS` (2 s là chính kịch bản), chờ dòng mới hết
+      `data-highlighted`.
+    - **Đối chứng:** tua thêm 2 s không có sự kiện, ra 0 commit ở mọi bước.
+    - Mỗi bước chạy 2 lần, số giống hệt nhau. Có thêm biến thể đã chọn 1 dòng.
+  - **Ablation cộng dồn** (`git restore` giữa các lần):
+    - A1: `EMPTY_IDS` hằng mức module thay `[]` ở `OrdersPage`, cộng `useMemo` cho `selectedRowKeys`;
+    - A2: thêm `useMemo` cho `columns`;
+    - A3: thêm `useMemo`/`useCallback` cho `pagination`, `onRow`, `locale`, `handleChange`, cùng các callback của
+      `OrdersPage`;
+    - A4: thêm `Typography.Link` ở cột "Mã đơn" thay bằng `<a><strong>`, chỉ để đo.
+
+    | Bước (vùng `orders-table`, chưa chọn dòng) | K-lô: commit / nested | K-hết: commit / nested |
+    | --- | --- | --- |
+    | A0 (`main`) | 3 / 1 | 3 / 0 |
+    | A1 | 2 / 1 | 2 / 0 |
+    | A2 | 2 / 1 | 2 / 0 |
+    | A3 | 2 / 1 | 2 / 0 |
+    | A4 (chỉ đo) | 2 / 1 | 1 / 0 |
+
+    Khi đã chọn 1 dòng, số giống hệt, trừ A4 K-hết vẫn là 2.
+  - **X1/X2** (A4 cộng `scroll` là hằng; A4 bỏ hẳn `scroll`): K-lô vẫn 2 / 1. Vậy nested-update **không** đến từ
+    việc đo cột với `scroll.x`.
+  - **Nhận xét:**
+    - Toàn bộ phần giảm đến từ A1. Commit A1 bỏ được là một commit `update` thường ở cuối, không phải nested-update,
+      nên giả thuyết H1 của plan chỉ đúng một nửa.
+    - A2 và A3 (`columns`, `pagination`, `onRow`, `locale`, `handleChange`) **không bớt được commit nào**. Vì vậy
+      không memo tràn lan các prop này.
+    - Nguồn nested-update ở K-lô (1 mỗi lô) chưa rõ.
+    - `Typography.Link` gây 1 commit `update` mỗi lần hết highlight (khi chưa chọn dòng).
+  - **Ước tính:** áp tỉ lệ r = commit sau / commit trước trong jsdom vào phân rã của trình duyệt:
+    `B_ước = 33 × 4,2 × r_lô + 26 × 3 × r_hết + 8`. A0 tính ra 224,6, khớp số đo 225.
+    - "Chỉ O2" (A3, r_lô = r_hết = 2/3): **152,4 (−32,3%)**.
+    - "O1 + O2" (r_lô = 2/3 đo ở A3; r_hết = 1/3 **theo mô hình 3 → 1** của O1, không đo được bằng probe):
+      **126,4 (−43,8%)**.
+  - **Cổng (Q41):**
+    - G1 đạt: ở A0, K-lô có 1 nested-update mỗi lô.
+    - G2 (≤ 146, tức giảm ≥ 35%): chỉ O2 không đạt; O1 + O2 đạt, nhưng **chỉ nhờ phần mô hình** của O1.
+    - G3: riêng O2 không đạt, nên phạm vi code sẽ phải là O1 + O2.
+  - **Giới hạn của jsdom:** K-lô ra 3 commit mỗi lô, còn trình duyệt khoảng 4,2. Trong `act`, thông báo của
+    `upsertQueryEntries` (autoBatch) được xả ngay; trên trình duyệt có thể tách thành thêm commit. Tỉ lệ r_lô giả
+    định commit A1 bỏ được cũng xảy ra đúng 1 lần mỗi lô trên trình duyệt.
+  - **Lý do để sau launch:**
+    - G2 chỉ đạt nhờ phần O1, mà phần đó chưa đo.
+    - O1 rủi ro nhất: thay `<tr>` của rc-table (`HighlightRow`), chạm selection, bulk action (D-054) và Drawer.
+    - Nguồn nested-update chưa rõ.
+    - Người dùng không thấy khác: rAF khoảng 55,7/giây, lô và hết highlight đều theo hẹn giờ.
+  - **Follow-up, theo thứ tự ưu tiên:**
+    1. A1: `EMPTY_IDS` cộng `useMemo` cho `selectedRowKeys`. Test 2 chạy cả khi chưa chọn và đã chọn dòng; mutant
+       O-M2 (`selectedRowKeys` mới mỗi render) và O-M2b (`[]` mới mỗi render). Đo render-burst ABBA, đạt khi
+       giảm ≥ 25% (ước 32,3%, sát ngưỡng, nên phải đo mới biết).
+    2. Tìm nguồn nested-update ở K-lô. Cần kiểm: object `rowSelection` cùng `onChange`, bên trong rc-table, và RTK
+       Query `upsertQueryEntries`. Nên chẩn đoán bằng render-burst bản `--profile` trên trình duyệt (jsdom ra 3 commit
+       mỗi lô, không phải 4,2).
+    3. O1 (`HighlightRow` đọc highlight theo từng dòng), chỉ làm sau khi có 2. Kèm mutant O-M1, O-M3 đến O-M8.
+    4. `Typography.Link` gây 1 commit mỗi lần hết highlight. Xem cùng follow-up "commit thêm từ `DeltaIndicator`"
+       của D-137, vì có thể chung nguồn trong AntD Typography.
+  - **Số ở đây là jsdom, không dùng cho README.**
