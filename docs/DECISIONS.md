@@ -1899,3 +1899,34 @@ Bổ sung (T10), không đổi mục 1–5:
   chỉ quét commit của PR/push).
 - **Đổi phiên bản gitleaks:** đổi `GITLEAKS_VERSION` và `GITLEAKS_SHA256` (lấy từ `gitleaks_<v>_checksums.txt` của
   release), chạy lại workflow; self-test phải vẫn xanh.
+
+## D-129 – Ô tìm kiếm Orders không ghi đè chữ đang gõ khi `useSearchParams` về trễ (PR `fix/admin-search-sync`)
+- **Bối cảnh:** `OrderFiltersBar` ghi URL bằng `replaceState` (URL đổi ngay), còn `useSearchParams` của Next về sau
+  một Transition. Khối đồng bộ cũ `if (filters.q !== syncedQ) setText(filters.q ?? '')` coi mọi lần `filters.q` đổi
+  là thay đổi từ ngoài. Gõ tiếp ngay sau Enter (hoặc sau debounce) mà state của lần trước chưa về thì chữ bị ghi đè
+  và debounce của chữ mới bị huỷ. Đây là nguyên nhân E2E C6 đỏ trên CI (PR #45). Thêm nữa, Enter và debounce so với
+  `filters.q` có thể đã cũ: URL `q=A`, Enter B rồi Enter A trước khi state về thì lần A không được ghi.
+- **Quyết định:**
+  - **(a) Hàng đợi.** `pending` (state) giữ các giá trị `q` mà chính ô đã ghi lên URL, theo thứ tự. Khi `filters.q`
+    về (khối "điều chỉnh state khi prop đổi" trong render): nếu giá trị có trong hàng đợi thì là của ô, bỏ phần tử
+    khớp **đầu tiên** và mọi phần tử trước nó, giữ chữ đang gõ. Nếu không có thì là thay đổi từ ngoài (Back/Forward,
+    banner đơn mới, link): xoá hàng đợi, ô theo URL. Ô ghi theo thứ tự, nên giá trị gửi trước một giá trị đã về sẽ
+    không về nữa (Next có thể gộp nhiều lần ghi). Lấy khớp đầu tiên để thứ tự về lần lượt A, B, A vẫn khớp từng cái.
+    Hàng đợi là state, không phải ref, vì render đọc nó (`react-hooks/refs`). Ghi vào hàng đợi chỉ trong handler và
+    callback timer, và chỉ khi URL thật sự đổi. Không dùng quy tắc theo focus. Không chỉ nhớ giá trị gửi gần nhất.
+    Nút "Xoá lọc" của thanh lọc tự xoá hàng đợi và ô, vì bấm trước khi state về thì `filters.q` có thể không đổi.
+  - **(b) Không có race giữa `setPending` và Transition của Next.** `setPending` và `replaceState` chạy trong cùng
+    một handler hoặc callback timer, nên React gom chung (automatic batching). Cập nhật router của Next là
+    Transition, ưu tiên thấp hơn, nên hàng đợi luôn có giá trị trước khi `filters.q` mới tới render. Test H2 (hook
+    thật, `pauseUrlSync`) kiểm gián tiếp điều này.
+  - **(c) URL thật quyết định có ghi hay không.** `submit` gọi `setFilters` với hàm cập nhật so với URL hiện tại
+    (`locationNow`). Hàm trả `null` thì không ghi URL, không về trang 1. `setFilters` trả `boolean` (đã ghi hay
+    chưa). Debounce chỉ phụ thuộc `text`: mỗi lần `text` đổi thì đặt lại timer, không đọc hàng đợi hay `filters.q`.
+- **Rủi ro còn lại (d):**
+  - Hàng đợi có thể còn phần tử thừa sau khi Next gộp (URL `q=A`, Enter B, Enter A, chỉ một lần commit nên
+    `filters.q` không đổi). Chỉ ảnh hưởng khi một thay đổi từ ngoài trùng đúng giá trị thừa (ví dụ Back về `q=B`):
+    ô giữ chữ đang gõ thay vì theo URL. URL vẫn đúng, và gõ tiếp vẫn được ghi (test 10). Phần thừa bị xoá ở lần
+    về kế tiếp của ô, hoặc ở thay đổi từ ngoài không có trong hàng đợi.
+  - Khe khoảng 150 ms khi bấm "Xoá lọc" ở bảng rỗng hoặc Back ngay lúc một lần tìm đang chờ, mà `filters.q` không đổi:
+    ô có thể giữ chữ cũ. URL vẫn đúng. Bịt hẳn thì phải đưa sự kiện từ `OrdersPage`/`OrdersTable` vào, vượt phạm vi.
+- **Test và mutation:** `OrderFiltersBar.test.tsx` (10 test, đồng hồ giả). Mutant S1–S10 trong mô tả PR.
