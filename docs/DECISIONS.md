@@ -1770,6 +1770,27 @@ Bổ sung (T10), không đổi mục 1–5:
   - HUD vẽ khung bằng token thay `Card`: `Card` kéo `Tabs` vào chunk shell, làm Orders, Inventory, Inbox (trang
     vốn không dùng `Card`) tăng 43,4 KB thô (~13 KB gzip ước lượng), đo bằng `bundle --compare` giữa 6824a63^ và
     6824a63 (build cùng env).
+- **Cách đo sau review phương pháp (PR #40):** cửa sổ đo bằng nhau theo đồng hồ của trang (gửi `paused` đúng mốc,
+  chờ trang nhận, rồi chỉ giữ commit/rAF/LoAF/sự kiện trong `[resetAt, resetAt + 10 s]`); mỗi lượt ghi trễ đọc số và
+  `paused → trang nhận`, lượt > 500 ms đánh dấu ⏱; lượt nền (simulator paused); đếm action Redux qua móc devtools
+  của RTK (init script, không sửa app) và gán mỗi commit cho action ngay trước nó (≤ 100 ms); cảnh báo pin, HEAD
+  khác build, cây bẩn; `--no-hud`.
+- **Vì sao Orders batch bật là ~225 commit/10 s, không phải ~80 như plan ước:** (lần đo 2026-12-22, máy chạy pin,
+  số thử)
+  - Nền (simulator paused 10 s): 0 commit ở mọi vùng. Không có commit do đồng hồ hay hẹn giờ khi yên.
+  - Plan tính 40 lô × 2 commit (D-053). Thực tế 33 lô/10 s (`socket/eventsReceived`), vì cửa sổ 250 ms bắt đầu ở sự
+    kiện đầu tiên của lô nên các lô cách nhau hơn 250 ms.
+  - Hết highlight (`newOrders/highlightsExpired` của `useHighlightedOrders`, 2 giây sau mỗi lô có `order:created`):
+    26 action, **78 commit** (3 commit mỗi lần).
+  - Lô sự kiện (`socket/eventsReceived` rồi listener vá cache, `cacheEntriesUpserted`): **139 commit**, khoảng 4 mỗi
+    lô thay vì 2.
+  - 142/225 commit là `nested-update`: setState trong layout effect của cây con ngay sau commit do Redux (cây con
+    là AntD `Table`). Bỏ phần dây chuyền này thì còn ~83, gần mức plan ước cộng thêm phần hết highlight.
+  - Batch tắt: không có action hết highlight nào vì reducer của `eventsReceived` đã xoá highlight hết hạn trước khi
+    hẹn giờ kịp chạy. Trang chỉ xử lý được ~300/500 sự kiện đơn trong 10 s, tồn ~200 sự kiện và trễ ~6,5 s lúc hết
+    cửa sổ: đây là kết quả đo, không phải lỗi đo.
+  - Overview batch bật: 65 commit của vùng `overview` không có action Redux nào ngay trước, khớp với animation đếm số
+    của KPI (state nội bộ). Đề xuất tối ưu (nested-update của bảng, highlight, KPI) để PR riêng.
 - **Ghi nhận, không sửa ở đây:** Admin không có live region cho đơn mới (feed Overview, bảng Orders trang 1) và
   cho đổi trạng thái tới từ realtime (tab/admin khác); chỉ thao tác của chính mình có `message` (role `alert`).
   Làm ở PR live region riêng (D-125).
