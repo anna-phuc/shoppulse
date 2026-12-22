@@ -1,0 +1,22 @@
+# Ignore file riêng của docker/web.Dockerfile (T22, D-130). BuildKit dùng file này THAY CHO .dockerignore gốc
+# (của image server), nên image server không đổi. Danh sách cho phép: chỉ manifest, lockfile, 2 app Next và packages.
+*
+
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!apps/admin/**
+!apps/customer/**
+!packages/**
+
+# Loại lại thứ không bao giờ được vào build context. `next build` tự đọc `.env*` và sẽ nhúng URL của máy dev
+# vào bundle, nên loại hết, kể cả `.env.example` (image không cần).
+**/.env*
+**/node_modules
+**/.next
+**/dist
+**/coverage
+**/.turbo
+**/*.db
+**/*.db-*
+**/*.tsbuildinfo
