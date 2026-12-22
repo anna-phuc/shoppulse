@@ -427,14 +427,15 @@ sau cùng.
 
 | # | Mutant | Test bắt | Kết quả |
 | --- | --- | --- | --- |
-| K1 | Quay lại `setState` mỗi khung (`useCountUp` cũ) | (1) | Bắt: 27 commit so với 2 |
+| K1 | Quay lại `setState` mỗi khung (`useCountUp` cũ) | (1) | Bắt: 79 commit so với 4 (3 lần đổi) |
 | K2 | Khung cuối không ghi `format(target)` | (2) và các test chờ tới đích | Bắt (6 test) |
-| K3 | Bỏ nhánh giảm chuyển động | "giảm chuyển động", (3) | Bắt (2 test) |
+| K3 | Bỏ nhánh giảm chuyển động | "giảm chuyển động", (1), (3) | Bắt (3 test) |
 | K4 | Bật giảm chuyển động giữa chừng không ghi số cuối | (3) | Bắt |
 | K5 | `from` lấy đích cũ thay vì số đang hiện | "đổi tiếp khi đang chạy" | Bắt |
 | K6 | Bỏ `cancelAnimationFrame` | (4), (3) | Bắt (2 test) |
 | K7 | Ghi `textContent` thay vì `nodeValue` | (5) và mọi test có hiệu ứng | Bắt (8 test: text node gốc bị thay, lần ghi sau lỗi) |
 | K8 | Effect chạy mỗi lần render (bỏ deps), đặt lại mốc thời gian | (6) | Bắt |
+| K9 | Khung cuối gọi thêm 1 `setState` (Q47) | (1) | Bắt: 7 commit so với 4 |
 
 Sửa test có sẵn (duyệt ở Q39 mục 3): `useCountUp.test.tsx` kiểm số hook trả về; hook bị thay nên 3 test chuyển sang
 kiểm text DOM của thẻ (`KpiCards.countUp.test.tsx`), giữ nguyên kỳ vọng. Bảng "assertion cũ → assertion mới" ở D-137.

@@ -52,6 +52,18 @@ const advance = (ms: number) => {
   });
 };
 
+/**
+ * Như `advance`, nhưng mỗi khung hình trong một `act` riêng: `act` gộp mọi `setState` bên trong nó thành một lần
+ * render, nên đếm commit theo khung hình phải tách từng khung như trình duyệt thật.
+ */
+const advanceFrameByFrame = (ms: number) => {
+  for (let elapsed = 0; elapsed < ms; elapsed += FRAME_MS) {
+    act(() => {
+      vi.advanceTimersByTime(Math.min(FRAME_MS, ms - elapsed));
+    });
+  }
+};
+
 async function renderCards(onCommit: () => void = () => undefined) {
   mockKpiApi({});
   const view = renderWithStore(
@@ -127,39 +139,46 @@ describe('KpiCards: hiệu ứng đếm số (chuyển từ useCountUp.test, ki�
 });
 
 describe('KpiCards: đếm số qua text node, không re-render (D-137)', () => {
-  it('(1) hiệu ứng không thêm commit React nào: một lần số đổi có hiệu ứng = cùng số commit như khi không có hiệu ứng', async () => {
-    // Mốc so sánh: cùng lần đổi số khi bật "giảm chuyển động" (không có hiệu ứng). Mốc này là 2 commit, cả trước
-    // D-137: commit thứ hai đến từ cây dòng delta, không liên quan hiệu ứng đếm (D-137, ngoài phạm vi).
-    const reduced = controlReducedMotion(true);
+  it('(1) hiệu ứng không thêm commit React nào: 3 lần đổi số có hiệu ứng = đúng tổng commit khi giảm chuyển động', async () => {
+    // So sánh bằng nhau (Q47): tổng commit khi có hiệu ứng phải BẰNG tổng commit của cùng các lần đổi khi giảm chuyển
+    // động (không có hiệu ứng). Không so với một số tuyệt đối: ngoài 1 commit mỗi lần đổi, cây `DeltaIndicator` thêm
+    // 1 commit (đo được ở lần đổi đầu sau khi mount: 2, 1, 1, 1), có cả ở bản giảm chuyển động, ở cả bản cũ lẫn bản
+    // mới, ngoài phạm vi D-137 (follow-up ghi trong D-137). Số tuyệt đối đó phụ thuộc chi tiết bên trong AntD.
+    const TARGETS = [20_000_000, 15_000_000, 18_000_000];
     let commits = 0;
     const onCommit = () => {
       commits += 1;
     };
-    const first = await renderCards(onCommit);
-    commits = 0;
-    patchToday(first.store, (draft) => {
-      draft.revenue = 20_000_000;
-    });
-    advance(COUNT_UP_MS + 2 * FRAME_MS);
-    const withoutAnimation = commits;
+
+    /** Đổi đích lần lượt; mỗi lần tiến đồng hồ giả qua hết hiệu ứng (432 ms, xem đầu file): thời gian là kịch bản. */
+    async function commitsFor3Changes(animated: boolean) {
+      const { store, unmount } = await renderCards(onCommit);
+      commits = 0;
+      for (const target of TARGETS) {
+        patchToday(store, (draft) => {
+          draft.revenue = target;
+        });
+        advanceFrameByFrame(COUNT_UP_MS / 2);
+        // Giữa chừng: có hiệu ứng thì còn là số giữa, giảm chuyển động thì đã là số cuối.
+        if (animated) expect(valueSpan().textContent).not.toBe(formatVnd(target));
+        else expect(valueSpan().textContent).toBe(formatVnd(target));
+        advanceFrameByFrame(COUNT_UP_MS / 2 + FRAME_MS);
+        expect(valueSpan().textContent).toBe(formatVnd(target));
+      }
+      const total = commits;
+      unmount();
+      return total;
+    }
+
+    const motion = controlReducedMotion(true);
+    const withoutAnimation = await commitsFor3Changes(false);
     expect(withoutAnimation).toBeGreaterThan(0);
-    first.unmount();
 
     act(() => {
-      reduced.set(false);
+      motion.set(false);
     });
-    const second = await renderCards(onCommit);
-    commits = 0;
-    patchToday(second.store, (draft) => {
-      draft.revenue = 20_000_000;
-    });
-    advance(COUNT_UP_MS / 2);
-    // Đang chạy thật (số giữa), không phải hiện ngay.
-    expect(shown()).toBeGreaterThan(START);
-    expect(shown()).toBeLessThan(20_000_000);
-    advance(COUNT_UP_MS / 2 + 2 * FRAME_MS);
-    expect(valueSpan().textContent).toBe(formatVnd(20_000_000));
-    expect(commits).toBe(withoutAnimation);
+    const withAnimation = await commitsFor3Changes(true);
+    expect(withAnimation).toBe(withoutAnimation);
   });
 
   it('(2) srOnly luôn là số cuối trong lúc chạy; hết hiệu ứng thì số hiện = format(target)', async () => {
