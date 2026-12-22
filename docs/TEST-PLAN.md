@@ -78,7 +78,7 @@ do; **Chưa phủ** = không có test tự động, có lý do và nơi xử lý
 | Bảo mật: endpoint E2E không tồn tại ngoài E2E | `e2e-routes.test` (404 khi không đặt / `false` / `1` / `TRUE`; production + E2E bị từ chối) | Phủ |
 | A11y: Chip/Tag luôn có chữ | **`StatusChip.test`, `OrderStatusTag.test`** (6 trạng thái), `OrderStatusSteps.test` | Phủ |
 | A11y: live region, bàn phím, focus khi đóng Drawer, `prefers-reduced-motion` | Test component của T13–T19 (`LiveRegion`, Drawer, `reducedMotion`); Admin `OrderLiveRegion.test` (D-125: gộp theo lô, giới hạn 5 s, tab ẩn, bỏ thay đổi của chính mình) | Phủ ở jsdom. Giọng đọc thật vẫn thử tay |
-| A11y: quét tự động (tên, role, ARIA, tương phản) | **E2E `a11y.spec.ts`**: Admin login, Overview, Orders (không Drawer), Drawer; Customer `/orders`, `/orders/[id]`, chat đang mở; sáng + tối; WCAG 2.0/2.1/2.2 A + AA | Phủ phần máy kiểm được; trình đọc màn hình vẫn thử tay |
+| A11y: quét tự động (tên, role, ARIA, tương phản) | **E2E `a11y.spec.ts`**: Admin login (form sạch và khi lỗi validate đang hiện, D-127), Overview, Orders (không Drawer), Drawer; Customer `/orders`, `/orders/[id]`, chat đang mở; sáng + tối; WCAG 2.0/2.1/2.2 A + AA | Phủ phần máy kiểm được; trình đọc màn hình vẫn thử tay |
 | Tình huống realtime (backoff, heartbeat, `sync:since`, token hết hạn, offline, tab ẩn, StrictMode, batch, `version`) | realtime-client (130 test), server `socket-sync`, `token-expiry`; E2E Luồng 3, C5, C6 | Phủ |
 | Hiệu năng (Profiler, bundle, Lighthouse) | `@shoppulse/perf` (`render-burst`, `lighthouse`, `bundle`), test của thư viện tóm tắt số đo | Đo local, không pass/fail (D-124) |
 
@@ -341,6 +341,25 @@ Script sửa tạm từng chỗ, chạy `src/features/announcements` + `OrdersPa
 | M11 | `NewOrdersBanner` vẫn `role="status"` | `OrdersPage.realtime.test` "ở trang 2 … banner" (không thuộc tính live) | Bắt |
 | M12 | Đặt region trong trang Orders (trong `RenderCounter`) thay vì AdminShell | "trang Orders (trong Profiler) không có thêm commit nào" (9 → 11 commit) và 15 test khác | Bắt (16 test) |
 | M13 | Luôn dùng câu đếm số | Hai test "đúng 1 đơn đổi trạng thái", "đổi do chính admin…", M12, `formatOrderAnnouncement` | Bắt (5 test) |
+
+### 5.8 Mutation của D-127 (đỏ theme tối của Admin)
+
+Script sửa tạm từng chỗ, chạy `src/theme` + `OverviewPage.test` (unit), hoặc build lại Admin rồi chạy E2E
+`a11y.spec.ts -g "có lỗi form"` ở máy; `git checkout -- <file>`, `git status` sạch sau mỗi lần.
+
+| # | Mutant | Test bắt | Không được đỏ | Kết quả |
+| --- | --- | --- | --- | --- |
+| M1a | Bỏ seed `colorError` tối (về `#dc4446`) | `tokens.test` tối: chữ đỏ 3 nền, seed red-4, "đỏ (nút danger, Tag)". E2E: run CI của commit test trước fix, chỉ login lỗi form (dark) đỏ, 4,34:1 | bản sáng | Bắt |
+| M1b | Seed tối `'#dc4446'` | Như M1a, thêm test chung `ALLOWED_THEME_DIFF` tối | bản sáng | Bắt |
+| M2 | Chuyển `'#ff7875'` sang theme sáng, tối không đặt | Unit: chữ đỏ sáng và tối, `ALLOWED_THEME_DIFF` sáng, "đỏ (…)" sáng và tối. E2E ở máy: login lỗi form sáng (2,56:1) và tối (4,34:1) | | Bắt |
+| M2' | Tối không đặt `colorError`, sáng giữ `#cf1322` | Unit tối: chữ đỏ, seed red-4, "đỏ (…)" | mọi test sáng | Bắt, sáng xanh |
+| M3 | Khôi phục ghi đè Button/Tag như `main`, bỏ seed toàn cục | Unit tối: chữ đỏ 3 nền, seed red-4 | "đỏ (nút danger, Tag)" (ghi đè vẫn đạt) | Bắt, test "đỏ" xanh đúng chủ đích |
+| M4 | Bỏ `Button.dangerColor` tối | "đỏ (nút danger, Tag)" tối | | Bắt |
+| M5 | `DeltaIndicator` tối dùng `colorErrorText` | `OverviewPage.test` tối (không còn hex ghim) | | Bắt |
+| M6 | Tag tối ghi đè lại `colorError: '#dc4446'` | "đỏ (nút danger, Tag)" tối | | Bắt |
+| M7 | Xoá `'colorError'` khỏi `ALLOWED_THEME_DIFF` | "cùng token ngoài ALLOWED_THEME_DIFF" | | Bắt |
+| M8 | E2E bỏ bước submit (quét form sạch) | E2E ở máy: login lỗi form sáng và tối đỏ ở `toBeVisible` | | Bắt (2 test) |
+| M9 | Bỏ `Badge.colorTextLightSolid` / `Dropdown.colorTextLightSolid` tối (từng cái) | "chữ số đếm Badge và mục danger Dropdown" tối | bản sáng | Bắt (mỗi cái 1 test) |
 
 ## 6. Bug tìm được trong T20
 
