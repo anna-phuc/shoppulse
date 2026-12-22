@@ -225,6 +225,14 @@ describe('theme tokens', () => {
       );
     });
 
+    it.each(THEME_MODES)('%s: số trang đang chọn của Pagination (trạng thái thường)', (mode) => {
+      const t = theme.getDesignToken(THEMES[mode]);
+      const color = THEMES[mode].components?.Pagination?.itemActiveColor ?? t.colorPrimary;
+      expect(contrastRatio(color, t.colorBgContainer), `${mode} ${color}`).toBeGreaterThanOrEqual(
+        AA,
+      );
+    });
+
     it.each(THEME_MODES)('%s: link khi hover và active trên nền container và nền nổi', (mode) => {
       const t = theme.getDesignToken(THEMES[mode]);
       for (const color of [t.colorLinkHover, t.colorLinkActive]) {

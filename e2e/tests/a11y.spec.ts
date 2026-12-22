@@ -224,6 +224,13 @@ for (const theme of THEMES) {
       // Bảng đã có dữ liệu thật: đơn vừa tạo là đơn mới nhất, nằm ở trang 1. Không mở Drawer.
       await expect(adminPage.getByRole('row').filter({ hasText: order.code })).toBeVisible();
       await expect(adminPage.getByRole('dialog')).toHaveCount(0);
+      // Số trang đang chọn: axe không chấm chữ chỉ 1 ký tự (để ở `incomplete`, "content is too short"), nên kiểm
+      // màu trực tiếp (D-134). Theme tối: DARK_BRAND_TEXT #9590ff (6,76:1 trên #141414); mặc định `colorPrimary`
+      // tối #463fc6 chỉ 2,44:1. Theme sáng giữ `colorPrimary` #4f46e5 (6,29:1 trên nền trắng).
+      await expect(adminPage.getByRole('button', { name: 'Trang 1', exact: true })).toHaveCSS(
+        'color',
+        theme === 'dark' ? 'rgb(149, 144, 255)' : 'rgb(79, 70, 229)',
+      );
       await scan(adminPage, testInfo);
     });
 
