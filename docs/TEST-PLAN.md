@@ -304,6 +304,23 @@ Cùng cách làm: sửa tạm, chạy test liên quan, `git checkout -- <file>`,
 | A4 | Bỏ CSS nới vùng bấm nút hiện/ẩn mật khẩu (`LoginScreen.module.css`), build lại Admin | E2E `a11y.spec.ts` Admin `/admin/login` sáng và tối (`target-size`) | Bắt (2 test) |
 | T7 | Theme tối đổi `borderRadius` (token ngoài `ALLOWED_THEME_DIFF`) | `tokens.test` "cùng token ngoài ALLOWED_THEME_DIFF" | Bắt |
 
+Sau review phương pháp đo (PR #40), chạy bằng script sửa tạm từng chỗ rồi khôi phục, `git status` sạch sau cùng:
+
+| # | Mutant | Test bắt | Kết quả |
+| --- | --- | --- | --- |
+| M11 | `clipToWindow` bỏ lọc theo cửa sổ (mọi commit/rAF/LoAF/action/sự kiện đều tính) | `measureWindow.test` | Bắt (5 test) |
+| M12 | `isLagging` bỏ qua trễ nhận `paused` và lượt không ghi nhận `paused` | `burstSummary.test` "đánh dấu lượt trễ" | Bắt |
+| M13 | Bỏ mức sàn tuyệt đối của ⚠ (chỉ còn > 20%) | `stats.test` "số nhỏ", "mức sàn riêng cho tỉ lệ" | Bắt (2 test) |
+| M14 | Thứ tự lượt về ABAB | `args.test` thứ tự ABBA, "thứ tự trung bình bằng nhau" | Bắt (2 test) |
+| M15 | `PerfHud` bỏ qua khoá ẩn HUD | `PerfHud.test` "khoá ẩn HUD → vẫn đo, không hiện" | Bắt |
+| M16 | Không nhận ra máy chạy pin | `warnings.test` "chạy pin và Low Power Mode" | Bắt |
+| M17 | Không cảnh báo HEAD lúc đo khác HEAD lúc build | `warnings.test` "HEAD lúc đo khác lúc build" | Bắt |
+| M18 | `crossCheckRaw` không bao giờ báo lệch | `bundle.test` "lệch → liệt kê route" | Bắt |
+| M19 | `attributeCommit` bỏ giới hạn 100 ms | `measureWindow.test` "gán commit cho action gần nhất" | Bắt |
+| M20 | `benchmarkIndex` tính cả lượt Lighthouse hỏng | `lighthouseSummary.test` "min–max … benchmarkIndex" | Bắt |
+| M21 | rAF/giây chia cho `elapsedMs` thay vì cửa sổ | `burstSummary.test` (2) | Bắt (2 test) |
+| M22 | Không đếm sự kiện tồn sau mốc | `measureWindow.test` "tồn đọng" | Bắt |
+
 ## 6. Bug tìm được trong T20
 
 Không tìm thấy lỗi trong code ứng dụng. Mọi test E2E và case QC xanh trên code hiện tại; các mutant sống đều có
