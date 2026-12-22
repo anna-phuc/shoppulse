@@ -2310,10 +2310,24 @@ Bổ sung (T10), không đổi mục 1–5:
     2 origin, chặn origin lạ; cookie `sp_refresh` Lax, không `Secure`/`Partitioned`; refresh 200; **tạo lại** container
     server (`up --force-recreate`, không chỉ `restart`: `restart` giữ lớp ghi của container nên secret lỡ ghi ngoài
     volume vẫn còn), rồi access token cấp trước đó vẫn được `/auth/me` nhận (cùng JWT secret) và refresh vẫn 200
-    (cùng DB); log server không chứa giá trị secret. Chỉ refresh thì không chứng minh được secret: refresh token lưu
-    dạng hash trong DB, không ký bằng `JWT_SECRET` (CM3 lần đầu sống vì vậy).
+    (cùng DB); log server không chứa giá trị secret, kiểm hai lần (xem QM1 dưới); file secret quyền `600`. Chỉ refresh
+    thì không chứng minh được secret: refresh token lưu dạng hash trong DB, không ký bằng `JWT_SECRET` (CM3 lần đầu
+    sống vì vậy).
+- **QM1 (QC tìm ra, Q52):** bản đầu grep log **sau** `--force-recreate`, mà `docker compose logs` chỉ giữ log của
+  container hiện tại, nên log của container đầu (nơi sinh secret) đã mất: dòng kiểm bỏ sót đúng phần code mới. Sửa:
+  đọc secret và grep log **trước** khi tạo lại ("log server (container đầu, lúc sinh secret)"), giữ lần grep sau
+  ("log server (sau khi tạo lại)"). Chỉ in OK/FAIL và độ dài secret.
+- **Quyền 600 (QM2, Q52):** sau khi tạo lại container, `stat -c '%a' /data/.jwt-secret` phải là `600` (chỉ in mode).
 - **Mutant trên CI (amd64):** CM1 `ALLOWED_ORIGINS` thêm `https://evil.example`, CM2 `NODE_ENV: production`, CM3
-  secret ghi vào `/tmp`, CM4 Admin map `3002:3000`; mỗi mutant phải đỏ đúng dòng kiểm tương ứng (run id trong PR).
-- **Rủi ro còn lại (chấp nhận):** kiểm "log không chứa secret" không có mutant, vì mutant đó phải in secret vào log CI
-  công khai. Kiểm này chỉ so đúng chuỗi secret: secret bị in dưới dạng khác (cắt, mã hoá lại) sẽ lọt. Smoke không mở
-  trình duyệt: đăng nhập bằng UI, realtime và nút demo trong image chưa được kiểm tự động.
+  secret ghi vào `/tmp`, CM4 Admin map `3002:3000`, CM5 entrypoint ghi chuỗi giả cố định
+  `NOT-A-SECRET-cm5-dummy-value-0123456789abcdef` vào file secret rồi `echo` ra stdout, CM6 bỏ `umask 077` (file
+  `644`); mỗi mutant phải đỏ đúng dòng kiểm tương ứng (run id trong PR). CM5 dùng chuỗi giả vì log CI công khai: chuỗi
+  đó đã nằm sẵn trong commit mutant nên in ra không lộ gì, và nó phải là chính nội dung file secret thì smoke mới so
+  được. Không mutant nào in secret ngẫu nhiên thật.
+- **Trigger trên PR lọc hẹp là chủ ý (Q25):** PR chỉ sửa `apps/*/src` hay `packages/**` không chạy Compose; Compose
+  chạy sau khi merge (push lên `main`, lọc rộng). Compose trên `main` đỏ thì xử lý như CI `main` đỏ: dừng merge tiếp,
+  sửa ngay.
+- **Rủi ro còn lại (chấp nhận):** smoke chỉ đọc log của container server: secret in ra ở chỗ khác (log build, container
+  khác, log của Docker daemon) thì không thấy. Kiểm này chỉ so đúng chuỗi secret: secret bị in dưới dạng khác (cắt, mã
+  hoá lại) sẽ lọt. Smoke không mở trình duyệt: đăng nhập bằng UI, realtime và nút demo trong image chưa được kiểm tự
+  động.

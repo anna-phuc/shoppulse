@@ -2,7 +2,8 @@
 # Smoke test cho `docker compose up` (T22, D-130). Chạy sau `docker compose up -d --wait`, từ gốc repo.
 # Kiểm: 3 URL trả 200; CORS chỉ cho 2 origin; cookie refresh trên http://localhost là Lax, không Secure,
 # không Partitioned; refresh chạy; JWT secret giữ khi tạo lại container server (refresh sau đó vẫn 200);
-# log server không chứa JWT secret. Không in giá trị secret hay token nào.
+# log server không chứa JWT secret (cả container đầu lẫn container tạo lại); file secret quyền 600.
+# Không in giá trị secret hay token nào.
 # Dùng: docker/smoke.sh            (mặc định có bước tạo lại container server)
 #       SKIP_RESTART=1 docker/smoke.sh
 set -euo pipefail
@@ -90,6 +91,25 @@ access_token="$(jq -r '.accessToken // empty' "$WORK/login.json" 2>/dev/null || 
 code="$(refresh_status)"
 if [ "$code" = 200 ]; then pass "POST /auth/refresh → 200"; else fail "POST /auth/refresh → $code"; fi
 
+# Secret chỉ nằm trong biến của script này, không in ra (chỉ in độ dài). Đọc và grep log TRƯỚC khi tạo lại
+# container: `docker compose logs` chỉ giữ log của container hiện tại, nên sau `--force-recreate` log của container
+# đầu (nơi sinh secret) đã mất.
+secret="$(docker compose exec -T server cat /data/.jwt-secret 2>/dev/null || true)"
+# grep_server_log <tên dòng>: FAIL nếu log server hiện tại chứa secret.
+grep_server_log() {
+  if docker compose logs --no-color server 2>&1 | grep -qF -- "$secret"; then
+    fail "$1 chứa JWT secret"
+  else
+    pass "$1 không chứa JWT secret (${#secret} ký tự)"
+  fi
+}
+if [ "${#secret}" -lt 32 ]; then
+  fail "JWT secret không có trong volume (/data/.jwt-secret) hoặc ngắn hơn 32 ký tự"
+  secret=""
+else
+  grep_server_log "log server (container đầu, lúc sinh secret)"
+fi
+
 # Tạo lại container server (không chỉ `restart`): `restart` giữ lớp ghi của container, nên secret lỡ ghi ra ngoài
 # volume (ví dụ /tmp) vẫn còn và bước này sẽ xanh oan. Container mới chỉ còn những gì nằm trong volume.
 if [ "${SKIP_RESTART:-0}" != "1" ]; then
@@ -107,19 +127,14 @@ if [ "${SKIP_RESTART:-0}" != "1" ]; then
   else
     fail "restart server → refresh $code (container tạo lại)"
   fi
+  if [ -n "$secret" ]; then grep_server_log "log server (sau khi tạo lại)"; fi
 fi
-unset access_token
+unset access_token secret
 
-# Secret chỉ nằm trong biến của script này, không in ra.
-secret="$(docker compose exec -T server cat /data/.jwt-secret 2>/dev/null || true)"
-if [ "${#secret}" -lt 32 ]; then
-  fail "JWT secret không có trong volume (/data/.jwt-secret) hoặc ngắn hơn 32 ký tự"
-elif docker compose logs --no-color server 2>&1 | grep -qF -- "$secret"; then
-  fail "log server chứa JWT secret"
-else
-  pass "log server không chứa JWT secret (${#secret} ký tự)"
-fi
-unset secret
+# Quyền file secret trong volume. Chỉ in mode, không in nội dung.
+mode="$(docker compose exec -T server stat -c '%a' /data/.jwt-secret 2>/dev/null || true)"
+mode="$(printf '%s' "$mode" | tr -d '\r\n')"
+if [ "$mode" = 600 ]; then pass "file JWT secret quyền 600"; else fail "file JWT secret quyền '${mode}' (cần 600)"; fi
 
 if [ "$failures" -ne 0 ]; then
   echo "Smoke: $failures kiểm tra đỏ." >&2
