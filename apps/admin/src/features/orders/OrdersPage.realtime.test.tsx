@@ -36,7 +36,16 @@ const rowOf = (code: string) => {
   return row;
 };
 
-const banner = () => screen.queryByRole('status');
+/**
+ * Banner tìm theo chữ (D-125: banner không còn là live region nên không có role `status`). Trả khối
+ * Alert chứa chữ và nút "Xem".
+ */
+const banner = () =>
+  screen.queryByText(/^Có \d+ đơn mới$/)?.closest<HTMLElement>('[data-show]') ?? null;
+
+/** Phần tử live (chính nó hoặc tổ tiên) bao quanh `element`, nếu có. */
+const LIVE = '[aria-live], [role="status"], [role="alert"], [role="log"]';
+const liveContainer = (element: Element) => element.closest(LIVE);
 
 const created = (code: string, overrides: Partial<OrderListItem> = {}) =>
   orderCreated(
@@ -62,6 +71,10 @@ describe('Orders: banner đơn mới', () => {
     expect(screen.queryByText('SP9001')).toBeNull();
     const status = banner();
     expect(status && within(status).getByText('Có 2 đơn mới')).toBeTruthy();
+    // Không là live region (D-125): đơn mới do live region của AdminShell báo, có giới hạn tần suất.
+    expect(status && liveContainer(status)).toBeNull();
+    expect(status && status.querySelector(LIVE)).toBeNull();
+    expect(status && within(status).getByRole('button', { name: 'Xem' })).toBeTruthy();
 
     const before = calls.list.length;
     await user.click(screen.getByRole('button', { name: 'Xem' }));

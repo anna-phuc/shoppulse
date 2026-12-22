@@ -8,15 +8,19 @@ import { selectNewOrdersPending } from './newOrdersSlice';
 
 /**
  * "Có N đơn mới · Xem" khi bảng đang xem không hiện được đơn mới (trang khác, đang lọc, sort khác).
- * `role="status"` (không phải `alert` mặc định của Alert): khi burst, số đổi liên tục, trình đọc
- * màn hình chỉ báo lúc rảnh, không cắt lời người dùng.
+ *
+ * **Không phải live region** (D-125): đơn mới được báo một lần, có gộp và giới hạn tần suất, ở
+ * `OrderLiveRegion` của AdminShell. Banner mà là `status`/`alert` thì mỗi lô đọc lại "Có N đơn mới",
+ * trùng câu của live region và không bị giới hạn khi burst. Alert của AntD mặc định `role="alert"`;
+ * truyền `role={undefined}` ghi đè giá trị đó (AntD chép cả key `role` có giá trị `undefined`), nên
+ * thẻ không có `role`. Banner vẫn hiện, nút "Xem" vẫn bấm được.
  */
 export function NewOrdersBanner({ onView }: { onView: () => void }) {
   const pending = useAppSelector(selectNewOrdersPending);
   if (pending === 0) return null;
   return (
     <Alert
-      role="status"
+      role={undefined}
       type="info"
       showIcon
       style={{ marginBottom: 16 }}
