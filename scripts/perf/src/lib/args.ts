@@ -90,13 +90,16 @@ export function parseLighthouseArgs(argv: readonly string[]): LighthouseOptions 
 }
 
 /**
- * Thứ tự lượt đo: xen kẽ batch bật/tắt (ABAB…) để độ trôi theo thời gian (máy nóng lên, DB lớn dần)
- * chia đều cho hai điều kiện. Lượt khởi động (bỏ khỏi thống kê) đứng đầu.
+ * Thứ tự lượt đo: mỗi điều kiện một lượt khởi động (bỏ khỏi thống kê) rồi ABBA ABBA… (bật, tắt, tắt,
+ * bật). ABAB để điều kiện A luôn đi trước nên độ trôi tuyến tính (máy nóng lên, DB lớn dần) dồn hết về
+ * B; ABBA cân bằng độ trôi tuyến tính giữa hai điều kiện sau mỗi 4 lượt.
  */
 export function runOrder(runs: number): Array<{ batch: 'on' | 'off'; warmup: boolean }> {
-  const order: Array<{ batch: 'on' | 'off'; warmup: boolean }> = [{ batch: 'on', warmup: true }];
-  for (let i = 0; i < runs; i++) {
-    order.push({ batch: 'on', warmup: false }, { batch: 'off', warmup: false });
-  }
+  const order: Array<{ batch: 'on' | 'off'; warmup: boolean }> = [
+    { batch: 'on', warmup: true },
+    { batch: 'off', warmup: true },
+  ];
+  const abba = ['on', 'off', 'off', 'on'] as const;
+  for (let i = 0; i < runs * 2; i++) order.push({ batch: abba[i % 4] ?? 'on', warmup: false });
   return order;
 }

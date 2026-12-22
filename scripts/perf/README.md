@@ -59,8 +59,9 @@ Mỗi lượt: mở `/admin/settings` (F5) → bật **"Bộ đếm render"** �
 tắt = 0 ms, mỗi sự kiện một lần cập nhật) → sang Orders hoặc Overview bằng menu (không F5: F5 đưa batch về
 bật) → chờ dữ liệu thật → đặt CPU throttle → đặt lại bộ đếm → `POST /simulator/mode burst` → hết đúng
 `--duration-ms` (mặc định 10 giây đầu của burst 30 giây) thì dừng đếm frame WebSocket và gửi `paused`
-ngay → chờ trang nhận sự kiện `simulator:mode` paused → đọc số. Mỗi trang 1 lượt khởi động (bỏ khỏi bảng)
-rồi xen kẽ bật/tắt, để nhiệt độ máy và JIT ảnh hưởng đều hai điều kiện.
+ngay → chờ trang nhận sự kiện `simulator:mode` paused → đọc số. Mỗi trang: 1 lượt khởi động cho mỗi điều
+kiện (bỏ khỏi bảng), lượt nền, rồi thứ tự ABBA (bật, tắt, tắt, bật, …). ABAB để "bật" luôn đi trước nên độ
+trôi theo thời gian (máy nóng lên, DB lớn dần) dồn về "tắt"; ABBA cân bằng độ trôi tuyến tính.
 
 **Cửa sổ đo bằng nhau.** Khi main thread bão hoà (batch tắt), lệnh đọc số có thể tới trễ vài giây. Vì vậy
 script không tin vào lúc đọc: mỗi commit (`commitTime`), mỗi callback rAF và mỗi LoAF (`startTime`) được

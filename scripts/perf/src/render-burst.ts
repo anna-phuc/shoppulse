@@ -435,16 +435,13 @@ try {
 
   for (const target of options.pages) {
     const order: Array<{ kind: BurstRun['kind']; batch: 'on' | 'off'; warmup: boolean }> = [];
-    const [warmup, ...rest] = runOrder(options.runs).map((step) => ({
-      kind: 'burst' as const,
-      ...step,
-    }));
-    if (warmup) order.push(warmup);
+    const steps = runOrder(options.runs).map((step) => ({ kind: 'burst' as const, ...step }));
+    order.push(...steps.filter((step) => step.warmup));
     // Nền ngay sau khởi động (trang đã nóng, DB chưa lớn thêm bởi các lượt burst).
     for (let i = 0; i < options.baselineRuns; i++) {
       order.push({ kind: 'baseline', batch: 'on', warmup: false });
     }
-    order.push(...rest);
+    order.push(...steps.filter((step) => !step.warmup));
     for (const [index, step] of order.entries()) {
       const label =
         step.kind === 'baseline'
@@ -476,7 +473,7 @@ const conditions = {
   pageSize: options.pageSize,
   durationMs: options.durationMs,
   runsPerCondition: options.runs,
-  order: 'khởi động + nền (paused) + xen kẽ bật/tắt',
+  order: 'khởi động bật + tắt, nền (paused), rồi ABBA',
   baselineRuns: options.baselineRuns,
   build: marker,
   git,
@@ -510,7 +507,7 @@ ${warningsSection(warnings)}
 - Node ${conditions.machine.node}, Chromium ${conditions.chromium} (${conditions.headless ? 'headless' : 'headed'})
 - Build: ${marker ? `${marker.profile ? 'next build --profile' : 'KHÔNG profile'}, demo tools, ${marker.builtAt}, git ${marker.gitHead}${marker.gitDirty ? ' (dirty)' : ''}` : 'không rõ'}; git lúc đo ${git.head}${git.dirty ? ' (dirty)' : ''}
 - CPU throttle ${String(options.cpu)}×, viewport 1280×800, reduced motion: ${String(options.reducedMotion)}, pageSize ${String(options.pageSize)}
-- Cửa sổ đo ${String(options.durationMs)} ms đầu của burst; ${String(options.runs)} lượt mỗi điều kiện + 1 lượt khởi động mỗi trang, xen kẽ bật/tắt
+- Cửa sổ đo ${String(options.durationMs)} ms đầu của burst; ${String(options.runs)} lượt mỗi điều kiện + 1 lượt khởi động mỗi điều kiện, thứ tự ABBA (bật, tắt, tắt, bật); ${String(options.baselineRuns)} lượt nền mỗi trang
 - Cổng server ${String(PERF_PORTS.server)}, Admin ${String(PERF_PORTS.admin)}; DB perf.db seed lại đầu phiên; đơn lúc bắt đầu: ${runs.map((r) => String(r.ordersAtStart)).join(', ')}
 - Simulator theo log server: ${serverRates.length > 0 ? `${formatDescribed(describe(serverRates))} sự kiện/giây (${String(serverRates.length)} giây có log)` : 'không có log'}
 
