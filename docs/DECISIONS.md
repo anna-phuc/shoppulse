@@ -2136,3 +2136,70 @@ Bổ sung (T10), không đổi mục 1–5:
     trang đang chọn. Trạng thái active chỉ kiểm bằng unit, vì giữ `:active` bằng `mouse.down` dễ chập chờn.
   - Mutant P1–P10: xem TEST-PLAN 5.12.
 - **Chưa kiểm:** trạng thái hover/active của Customer (MUI).
+
+## D-137 – KPI đếm số qua text node, không commit React mỗi khung hình (PR `perf/admin-kpi-countup-ref`)
+- **Bối cảnh:** T21 (PR #40, render-burst Overview) đo `overview.kpi` khoảng 237 commit trong 10 s burst, chủ yếu do
+  `useCountUp`: mỗi khung hình của hiệu ứng đếm là một `setState`, tức một commit (khoảng 25 commit cho mỗi lần số
+  đổi). rAF 59,5/s và blocking 0, nên người dùng gần như không thấy khác. Lợi ích là bớt CPU. Cố vấn duyệt ở Q39.
+- **Cách làm:** `useCountUpText(ref, target, format)` thay `useCountUp`. `KpiCard` render số cuối
+  `format(target)` vào `<span ref aria-hidden data-kpi-value>` (qua `formatter` của `Statistic`, `value={target}`).
+  - `useLayoutEffect` khi `target` đổi: lấy `from` = số đang hiện, ghi `format(from)` vào text node trước khi vẽ
+    (không chớp số cuối), rồi vòng rAF ease-out 400 ms chỉ ghi `nodeValue` của text node duy nhất. Khung cuối ghi
+    `format(target)`, trùng chữ React đã render. Cleanup huỷ rAF.
+  - Re-render vì lý do khác (thẻ khác, dòng delta): deps không đổi nên effect không chạy lại, và React không đụng
+    text node vì chuỗi không đổi. Số đang chạy giữ nguyên.
+  - Giảm chuyển động: không chạy rAF; bật giữa chừng thì huỷ vòng đang chạy và ghi ngay số cuối.
+  - Lần render đầu hiện ngay. Span `srOnly` (số cuối cho trình đọc màn hình) giữ nguyên.
+  - Ghi `nodeValue`, không ghi `textContent` (thay text node, React mất node nó quản lý). Span không còn đúng một
+    text node thì hook không ghi gì, React hiện số cuối. `Statistic` của AntD không bọc thêm phần tử: test (5) kiểm span
+    có đúng một text node và đó là node React đã render.
+  - Xoá `useCountUp.ts`. Không chạm `store/realtime/**`, không thêm thư viện.
+- **Sửa test có sẵn (Q39 mục 3):** `useCountUp.test.tsx` (hook trả số) chuyển sang `KpiCards.countUp.test.tsx`, kiểm
+  text DOM của thẻ "Doanh thu hôm nay"; số đổi bằng `updateQueryData` như `kpi:tick`. Store (RTK, `autoBatchEnhancer`
+  mặc định `raf`) báo component ở khung hình kế tiếp, nên mỗi lần đổi số có thêm đúng một khung 16 ms trước commit;
+  mốc thời gian ghi ở đầu file test. Kỳ vọng giữ nguyên:
+
+  | Test cũ | Assertion cũ (`result.current` của hook) | Assertion mới (text `[data-kpi-value]` của thẻ) |
+  | --- | --- | --- |
+  | lần đầu / tới đích | `toBe(1_000)` ngay khi render | `textContent` = `formatVnd(12_500_000)` ngay khi có dữ liệu |
+  | lần đầu / tới đích | sau 200 ms `toBeGreaterThan(1_000)` | sau 200 ms số đang hiện `> 12_500_000` |
+  | lần đầu / tới đích | sau 200 ms `toBeLessThan(2_000)` | sau 200 ms số đang hiện `< 13_500_000` |
+  | lần đầu / tới đích | sau 200 + 16 ms `toBe(2_000)` | sau 200 + 16 ms `textContent` = `formatVnd(13_500_000)` |
+  | đổi tiếp khi đang chạy | sau 1 khung `toBeGreaterThanOrEqual(midway)` | sau 1 khung số đang hiện `>= midway`; thêm: ngay sau commit `>= midway` và `< 14_500_000` |
+  | đổi tiếp khi đang chạy | sau 400 + 16 ms `toBe(3_000)` | sau 400 + 16 ms `textContent` = `formatVnd(16_500_000)` |
+  | giảm chuyển động | `toBe(2_000)` ngay sau rerender | `textContent` = `formatVnd(13_500_000)` ngay sau commit |
+  | giảm chuyển động | `vi.getTimerCount()` = 0 | giữ nguyên |
+
+- **Test mới 1–6** (`KpiCards.countUp.test.tsx`): (1) hiệu ứng không thêm commit; (2) srOnly luôn là số cuối, hết
+  hiệu ứng thì số hiện = `format(target)`; (3) bật giảm chuyển động giữa chừng; (4) unmount huỷ rAF; (5) A → B → A,
+  text node giữ nguyên; (6) re-render giữa chừng (thẻ "Số đơn" đổi): không nhảy, không chạy lại, tới đích đúng mốc
+  400 ms tính từ lần đổi gốc. Mutant K1–K9: TEST-PLAN §5.13.
+- **Lệch plan, test (1) (duyệt ở Q47):** plan ghi "đúng 1 commit cho mỗi lần đổi". Đo trong jsdom: lần đổi đầu tiên
+  sau khi mount là **2 commit** cả khi không có hiệu ứng (các lần sau 1), ở cả `origin/main` lẫn nhánh. Test (1) vì
+  vậy dùng khẳng định tương đối: đổi doanh thu 3 lần, mỗi lần qua hết 400 ms (từng khung một `act`, vì `act` gộp các
+  `setState` bên trong nó), rồi so **tổng** commit có hiệu ứng với tổng commit khi giảm chuyển động bằng `toBe`
+  (4 = 4). Không thêm điều kiện tuyệt đối `≤ 2`. K1 (bản cũ): 79 so với 4; K9 (thêm 1 `setState` ở khung cuối): 7 so
+  với 4; cả hai đỏ.
+- **Follow-up (mức thấp, ngoài phạm vi):** commit thứ hai ở lần đổi đầu đến từ cây `DeltaIndicator` (bỏ nó khỏi thẻ
+  thì còn 1; nghi `Typography`/`theme.useToken` của AntD, chưa chẩn đoán). Có ở cả A lẫn B nên không làm sai verdict.
+- **Số đo render-burst** (Overview, CPU 4×, pageSize 20, cửa sổ 10 s; ABBA cấp phiên: S1 A `d28a562`, S2 B `f60077b`,
+  S3 B không build lại, S4 A build lại; `--runs 3` mỗi phiên, S1/S2 `--baseline-runs 2`; 6 lượt mỗi điều kiện, median
+  (min–max); máy chạy pin, ổ khoảng 5,2 GB nên actualDuration và LoAF chỉ để tham khảo):
+
+  | Batch | Số đo | A (`origin/main`) | B (nhánh) |
+  | --- | --- | --- | --- |
+  | bật | commit `overview.kpi` | 248 (235–261) | **10 (10–10)** |
+  | bật | commit `overview` | 364,5 (346–376) | 138 (130–143) |
+  | bật | commit/sự kiện (`overview`) | 0,73 (0,69–0,75) | 0,28 (0,26–0,29) |
+  | bật | commit `overview` không có action trước | 65,5 (60–71) | 0 (0–0) |
+  | bật | rAF/giây | 59,4 (59,3–59,6) | 59,6 (59,4–59,7) |
+  | bật | actualDuration `overview.kpi` (tham khảo) | 235,3 ms (218,1–253,1) | 15,3 ms (13,3–18,6) |
+  | bật | LoAF (tham khảo) | 1,5 (1–3), 88,7 ms (53,4–161,6), blocking 0 | 2,5 (1–5), 140,6 ms (52,5–263,2), blocking 0 |
+  | tắt | commit `overview.kpi` | 258 (256–262) | **10 (10–10)** |
+  | tắt | commit `overview` | 1154 (1116–1180) | 957 (920–980) |
+  | tắt | rAF/giây | 59,6 (59,2–59,7) | 59,7 (59,5–59,9) |
+
+  Median từng phiên, `overview.kpi` batch bật: S1 236, S2 10, S3 10, S4 259. 10 commit của B là 10 `kpi:tick` trong
+  cửa sổ (1 commit mỗi lần đổi đích). Phiên `--reduced-motion` (3 lượt): A 10 (10–10), B 10 (10–10), batch bật.
+  **Verdict (Q39 mục 6): đạt.** `overview.kpi` giảm 96% (≥ 25%), min–max không chồng nhau, rAF ≥ 59,2/giây ở mọi lượt
+  của cả A và B. LoAF median B (2,5; 140,6 ms) ≤ max A (3; 161,6 ms), blocking 0 ở mọi lượt; chỉ là số tham khảo.

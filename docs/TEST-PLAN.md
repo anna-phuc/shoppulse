@@ -437,6 +437,27 @@ máy. Sau mỗi lần `git checkout -- <file>`, `git status` sạch.
 | P9 | Bỏ `colorLinkHover` sáng | Unit sáng link (2,26) | tối | Bắt |
 | P10 | Bỏ `Pagination.itemActiveColor` tối | Unit tối số trang (2,44). E2E `/admin/orders (dark)` `toHaveCSS` (đo trên build trước fix: `rgb(70, 63, 198)`) | sáng | Bắt |
 
+### 5.13 Mutation của D-137 (đếm số KPI qua text node)
+
+§5.12 dành cho D-134. Sửa tạm `useCountUpText.ts` (K1: trả `KpiCards.tsx` và `useCountUp.ts` về bản `origin/main`),
+chạy `KpiCards.countUp.test.tsx` (3 test chuyển từ `useCountUp.test.tsx` + test 1–6), khôi phục; `git status` sạch
+sau cùng.
+
+| # | Mutant | Test bắt | Kết quả |
+| --- | --- | --- | --- |
+| K1 | Quay lại `setState` mỗi khung (`useCountUp` cũ) | (1) | Bắt: 79 commit so với 4 (3 lần đổi) |
+| K2 | Khung cuối không ghi `format(target)` | (2) và các test chờ tới đích | Bắt (6 test) |
+| K3 | Bỏ nhánh giảm chuyển động | "giảm chuyển động", (1), (3) | Bắt (3 test) |
+| K4 | Bật giảm chuyển động giữa chừng không ghi số cuối | (3) | Bắt |
+| K5 | `from` lấy đích cũ thay vì số đang hiện | "đổi tiếp khi đang chạy" | Bắt |
+| K6 | Bỏ `cancelAnimationFrame` | (4), (3) | Bắt (2 test) |
+| K7 | Ghi `textContent` thay vì `nodeValue` | (5) và mọi test có hiệu ứng | Bắt (8 test: text node gốc bị thay, lần ghi sau lỗi) |
+| K8 | Effect chạy mỗi lần render (bỏ deps), đặt lại mốc thời gian | (6) | Bắt |
+| K9 | Khung cuối gọi thêm 1 `setState` (Q47) | (1) | Bắt: 7 commit so với 4 |
+
+Sửa test có sẵn (duyệt ở Q39 mục 3): `useCountUp.test.tsx` kiểm số hook trả về; hook bị thay nên 3 test chuyển sang
+kiểm text DOM của thẻ (`KpiCards.countUp.test.tsx`), giữ nguyên kỳ vọng. Bảng "assertion cũ → assertion mới" ở D-137.
+
 ## 6. Bug tìm được trong T20
 
 Không tìm thấy lỗi trong code ứng dụng. Mọi test E2E và case QC xanh trên code hiện tại; các mutant sống đều có

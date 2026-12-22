@@ -2,7 +2,7 @@
 
 import type { KpiMetric, KpiToday } from '@shoppulse/shared-types';
 import { Card, Col, Row, Statistic, Typography } from 'antd';
-import { useId } from 'react';
+import { useId, useRef } from 'react';
 
 import { BlockError } from '@/features/overview/BlockError';
 import { formatVnd } from '@/shared/formatVnd';
@@ -11,7 +11,7 @@ import { DeltaIndicator } from './DeltaIndicator';
 import styles from './Kpi.module.css';
 import { useGetKpiTodayQuery } from './kpiApi';
 import { formatCount } from './kpiFormat';
-import { useCountUp } from './useCountUp';
+import { useCountUpText } from './useCountUpText';
 
 type KpiCardSpec = { metric: KpiMetric; title: string; format: (value: number) => string };
 
@@ -28,16 +28,19 @@ const COL = { xs: 24, md: 12, xl: 6 } as const;
 function KpiCard({ spec, today }: { spec: KpiCardSpec; today: KpiToday }) {
   const titleId = useId();
   const target = today[spec.metric];
-  const shown = useCountUp(target);
+  const valueRef = useRef<HTMLSpanElement>(null);
+  // React render số cuối; hiệu ứng đếm ghi thẳng vào text node của span, không re-render (D-137).
+  useCountUpText(valueRef, target, spec.format);
   return (
     <Card role="group" aria-labelledby={titleId} data-metric={spec.metric}>
       <Statistic
         title={<span id={titleId}>{spec.title}</span>}
-        value={shown}
-        formatter={(value) => (
-          // Số đang đếm chỉ để nhìn; trình đọc màn hình đọc số cuối ở dưới.
-          <span className={styles.value} aria-hidden data-kpi-value>
-            {spec.format(Number(value))}
+        value={target}
+        formatter={() => (
+          // Số đang đếm chỉ để nhìn; trình đọc màn hình đọc số cuối ở dưới. Đúng một text node (hook ghi
+          // `nodeValue` của nó): không thêm phần tử con vào span này.
+          <span ref={valueRef} className={styles.value} aria-hidden data-kpi-value>
+            {spec.format(target)}
           </span>
         )}
       />
