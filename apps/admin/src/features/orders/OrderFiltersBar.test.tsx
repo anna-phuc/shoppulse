@@ -262,4 +262,40 @@ describe('OrderFiltersBar: ô tìm kiếm khi useSearchParams về trễ (D-129)
     tick(SEARCH_DEBOUNCE_MS);
     expect(urlQ()).toBe('A');
   });
+
+  it('11. ô theo URL từ ngoài (q=Z) không đặt hẹn giờ: URL đổi tiếp trước khi state về → không ghi lại q=Z', () => {
+    enableRtlFakeTimers();
+    const { url, arrive } = renderBar();
+    url.q = 'Z';
+    arrive('Z');
+    expect(boxValue()).toBe('Z');
+
+    // Banner "Xem đơn mới" hoặc "Xoá lọc" ở bảng rỗng bỏ q; state chưa về.
+    url.q = undefined;
+    tick(SEARCH_DEBOUNCE_MS);
+    expect(url.writes).toEqual([]);
+    expect(url.q).toBeUndefined();
+  });
+
+  it('12. lúc mount với q=Z không đặt hẹn giờ: URL đổi trước khi state về → không ghi gì', () => {
+    enableRtlFakeTimers();
+    const { url } = renderBar('Z');
+    url.q = undefined;
+    tick(SEARCH_DEBOUNCE_MS);
+    expect(url.writes).toEqual([]);
+    expect(url.q).toBeUndefined();
+  });
+
+  it('13. vào bằng link ?q=A&page=3: chờ debounce, rồi Enter lại đúng A → không ghi URL, vẫn ở trang 3', async () => {
+    const user = setupUser();
+    setLocation('/admin/orders', '?q=A&page=3');
+    render(<Harness />);
+
+    tick(SEARCH_DEBOUNCE_MS);
+    await user.type(searchBox(), '{Enter}');
+    tick(SEARCH_DEBOUNCE_MS);
+
+    expect(navigation.history.replaceState).not.toHaveBeenCalled();
+    expect(window.location.search).toBe('?q=A&page=3');
+  });
 });
