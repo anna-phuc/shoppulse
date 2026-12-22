@@ -11,6 +11,7 @@ import Typography from '@mui/material/Typography';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
+import { preloadChatPanelProps } from '@/components/chat/chatPanelLoader';
 import { useAuth } from '@/contexts/AuthContext';
 import { useChatDispatch } from '@/contexts/ChatContext';
 import { useT } from '@/contexts/LocaleContext';
@@ -72,6 +73,7 @@ export function AppHeader() {
                   label={t(item.label)}
                   icon={item.icon}
                   iconPosition="start"
+                  {...preloadChatPanelProps}
                   onClick={() => openChat()}
                   sx={{ minHeight: 64 }}
                 />
