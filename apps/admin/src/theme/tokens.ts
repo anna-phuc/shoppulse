@@ -42,6 +42,10 @@ const contrastToken: Record<ThemeMode, ThemeConfig['token']> = {
     colorLinkHover: '#c4c1ff',
     colorLinkActive: DARK_BRAND_TEXT,
     colorPrimaryText: DARK_BRAND_TEXT,
+    // Đỏ mặc định (seed #ff4d4f → #dc4446) chỉ 4,35:1 trên nền container, 3,89:1 trên nền nổi: chữ lỗi form,
+    // `Typography type="danger"`, Steps đơn huỷ. Seed red-4 của bảng màu AntD; algorithm tối pha 15 % nền nên
+    // map token ra #dc6966: 5,49:1 trên container, 4,91:1 trên nền nổi, 4,88:1 trên nền Tag đỏ (D-127).
+    colorError: '#ff7875',
   },
 };
 
@@ -61,8 +65,6 @@ const tagToken: Record<ThemeMode, NonNullable<ThemeConfig['components']>['Tag']>
   },
   dark: {
     geekblue7: '#7f9ef3',
-    // "Mất kết nối": đỏ của theme tối trên nền đỏ tối chỉ 4,0:1.
-    colorError: '#f37370',
   },
 };
 
@@ -78,15 +80,20 @@ export const THEMES: Record<ThemeMode, ThemeConfig> = {
     components: {
       Menu: { itemSelectedColor: DARK_BRAND_TEXT },
       Tag: tagToken.dark,
-      // Nút danger ("Huỷ đơn" trong Drawer): đỏ của theme tối #dc4446 chỉ 3,9:1 trên nền nổi. Đỏ sáng hơn (bảng
-      // màu tối của seed #ff7875) đạt 4,9:1; trên nền đỏ đó chữ trắng chỉ 3,4:1 nên nút danger chính dùng chữ
-      // tối, như AntD tự chọn cho Tag solid trên nền sáng. Chỉ trong `Button`: màu đỏ của chỗ khác giữ nguyên.
+      // Nút danger chính (nút OK của Popconfirm "Huỷ đơn"): chữ trắng trên đỏ #dc6966 của theme tối chỉ 3,4:1
+      // nên dùng chữ tối (5,65:1), như AntD tự chọn cho Tag solid trên nền sáng (D-124, D-127).
       Button: {
-        colorError: '#dc6966',
-        colorErrorHover: '#e89590',
-        colorErrorActive: '#ad5553',
         dangerColor: 'rgba(0, 0, 0, 0.88)',
       },
+      // Cùng luật "nền đỏ sáng → chữ tối" (D-127): số đếm của Badge (chuông thông báo, Inbox) vẽ chữ
+      // `colorTextLightSolid` trên nền `colorError`; chữ trắng trên #dc6966 chỉ 3,36:1, chữ tối 5,65:1.
+      // Badge.Ribbon nhận chung token này (cssinjs-utils lấy tên đầu 'Badge' của ['Badge', 'Ribbon'],
+      // genStyleUtils.js:108-110): ở theme tối chữ Ribbon sẽ tối trên nền tím, 2,63:1. Không dùng Badge.Ribbon,
+      // hoặc đổi cách ghi đè này trước khi dùng.
+      Badge: { colorTextLightSolid: 'rgba(0, 0, 0, 0.88)' },
+      // Dropdown chỉ dùng `colorTextLightSolid` cho mục danger khi hover (chữ trên nền `colorError`, ví dụ
+      // "Đăng xuất"); menu bên trong là style của Menu, không bị ảnh hưởng.
+      Dropdown: { colorTextLightSolid: 'rgba(0, 0, 0, 0.88)' },
     },
   },
 };

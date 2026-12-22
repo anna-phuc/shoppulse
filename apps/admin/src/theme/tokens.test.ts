@@ -25,8 +25,8 @@ describe('theme tokens', () => {
     'colorLinkActive',
     // Chỉ theme tối đặt: chữ màu thương hiệu (logo); theme sáng dùng màu thương hiệu gốc.
     'colorPrimaryText',
-    // Chỉ theme sáng đặt: đỏ dùng cả làm chữ (nút danger, Tag lỗi, lỗi form) và nền nút danger chính chữ
-    // trắng; theme tối chỉ đổi đỏ trong Button và Tag (component token).
+    // Cả hai theme đặt, khác giá trị: sáng red-7 (chữ đỏ và nền nút danger chính chữ trắng); tối là seed red-4,
+    // algorithm tối pha thành đỏ sáng cho chữ (D-127). Test bên dưới vì thế phủ cả `colorError` của theme tối.
     'colorError',
   ] as const;
 
@@ -135,6 +135,45 @@ describe('theme tokens', () => {
       expect(contrastRatio(dangerText, buttonRed)).toBeGreaterThanOrEqual(AA);
       const tagRed = THEMES[mode].components?.Tag?.colorError ?? t.colorError;
       expect(contrastRatio(tagRed, t.colorErrorBg)).toBeGreaterThanOrEqual(AA);
+    });
+
+    // Chữ trên nền đỏ `colorError`: số đếm Badge (chuông, Inbox) và mục danger của Dropdown khi hover. Đọc ghi đè
+    // của chính component nếu có, không thì token toàn cục (D-127).
+    it.each(THEME_MODES)(
+      '%s: chữ số đếm Badge và mục danger Dropdown khi hover trên nền đỏ',
+      (mode) => {
+        const t = theme.getDesignToken(THEMES[mode]);
+        const components = THEMES[mode].components;
+        for (const name of ['Badge', 'Dropdown'] as const) {
+          const text = components?.[name]?.colorTextLightSolid ?? t.colorTextLightSolid;
+          const bg = components?.[name]?.colorError ?? t.colorError;
+          expect(contrastRatio(text, bg), `${mode} ${name}`).toBeGreaterThanOrEqual(AA);
+        }
+      },
+    );
+
+    // Chữ lỗi form (`.ant-form-item-explain-error`) và `Typography type="danger"` dùng thẳng token toàn cục
+    // `colorError`/`colorErrorText`, không qua ghi đè của Button/Tag (D-127). Nền: Card đăng nhập và bảng
+    // (container), Drawer/Popover (nổi), nền trang.
+    it.each(THEME_MODES)(
+      '%s: chữ đỏ (lỗi form, Typography danger) trên nền container, nền nổi và nền trang',
+      (mode) => {
+        const t = theme.getDesignToken(THEMES[mode]);
+        for (const bg of [t.colorBgContainer, t.colorBgElevated, t.colorBgLayout]) {
+          expect(
+            contrastRatio(t.colorError, bg),
+            `${mode} colorError trên ${bg}`,
+          ).toBeGreaterThanOrEqual(AA);
+          expect(
+            contrastRatio(t.colorErrorText, bg),
+            `${mode} colorErrorText trên ${bg}`,
+          ).toBeGreaterThanOrEqual(AA);
+        }
+      },
+    );
+
+    it('dark: seed colorError là màu của bảng màu đỏ AntD (red-4)', () => {
+      expect(THEMES.dark.token?.colorError).toBe(theme.getDesignToken().red4);
     });
 
     it.each(THEME_MODES)('%s: placeholder trên nền ô nhập', (mode) => {

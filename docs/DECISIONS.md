@@ -1933,3 +1933,52 @@ Bổ sung (T10), không đổi mục 1–5:
   - Khe khoảng 150 ms khi bấm "Xoá lọc" ở bảng rỗng hoặc Back ngay lúc một lần tìm đang chờ, mà `filters.q` không đổi:
     ô có thể giữ chữ cũ. URL vẫn đúng. Bịt hẳn thì phải đưa sự kiện từ `OrdersPage`/`OrdersTable` vào, vượt phạm vi.
 - **Test và mutation:** `OrderFiltersBar.test.tsx` (10 test, đồng hồ giả). Mutant S1–S10 trong mô tả PR.
+
+## D-127 – Admin theme tối: `colorError` toàn cục đạt 4,5:1, chữ tối trên nền đỏ (PR `fix/admin-dark-error-contrast`, thay phần đỏ tối của D-124)
+- **Bối cảnh:** D-124 chỉ đổi đỏ của theme tối trong `Button` và `Tag`. Những chỗ khác dùng đỏ mặc định của
+  `darkAlgorithm` (seed `#ff4d4f` → `#dc4446`): chữ lỗi form (`.ant-form-item-explain-error`), `Typography
+  type="danger"`, Steps của đơn huỷ. Màu này chỉ đạt 4,35:1 trên nền container `#141414` và 3,89:1 trên nền nổi
+  `#1f1f1f`. Axe không bắt được vì không trang nào được quét khi đang có lỗi form.
+- **Quyết định:**
+  - **Seed `colorError` của theme tối là `#ff7875`** (red-4 của bảng màu đỏ AntD, test so với
+    `getDesignToken().red4`). Áp toàn cục. Algorithm tối pha 15 % nền nên map token ra `#dc6966`.
+    Số đo (WCAG 2):
+
+    | Màu chữ | `#141414` container | `#1f1f1f` nền nổi | `colorErrorBg` (Tag) | `#000` trang |
+    | --- | --- | --- | --- | --- |
+    | `#dc4446` (mặc định cũ) | 4,35 | 3,89 | 4,01 | 4,96 |
+    | `#dc6966` (seed red-4) | 5,49 | 4,91 | 4,88 | 6,26 |
+
+    Token dẫn xuất mới: hover `#e89590`, active `#ad5553`, `colorErrorBg` `#2c1b1c`, `colorErrorBorder` `#5b3231`.
+    KPI giảm (`colorErrorTextHover`) đổi `#e86e6b` → `#e89590`. Cố vấn chấp nhận màu hồng hơn này (Q32).
+  - **Bỏ ghi đè đã thừa:**
+    - bỏ `Button.colorError/colorErrorHover/colorErrorActive`: đúng bằng giá trị dẫn xuất, nút danger không đổi
+      pixel nào;
+    - bỏ `Tag.colorError` (`#f37370`): Tag "Mất kết nối" giờ là 4,88:1.
+
+    **Giữ `Button.dangerColor`** (chữ tối, 5,65:1): chữ trắng trên `#dc6966` chỉ 3,36:1.
+  - **Chữ tối trên nền đỏ cho Badge và Dropdown** (`colorTextLightSolid: 'rgba(0, 0, 0, 0.88)'`, theme tối): số đếm
+    Badge (chuông, Inbox) và mục danger của Dropdown khi hover vẽ chữ trắng trên `colorError`. Với đỏ mới, chữ
+    trắng tụt từ 4,24 xuống 3,36:1; chữ tối đạt 5,65:1. Cùng luật với nút danger chính: nền đỏ sáng thì chữ tối.
+    Chỗ dùng `colorTextLightSolid` trong antd 6.7.4:
+    - `badge/style/index.js:285` (`badgeTextColor`, dùng ở 108/119/122: số đếm và link trong số đếm);
+    - `badge/style/ribbon.js:45`: chữ `Badge.Ribbon`. Ribbon nhận chung ghi đè của `Badge`, vì cssinjs-utils lấy
+      tên đầu `'Badge'` của `['Badge', 'Ribbon']` (`genStyleUtils.js:108-110`). Ở theme tối chữ Ribbon sẽ tối trên
+      nền tím, 2,63:1. App không dùng Ribbon. Có comment tại chỗ ghi đè: không dùng `Badge.Ribbon`, hoặc đổi cách
+      ghi đè trước khi dùng. Không thêm test chặn (Q34);
+    - `dropdown/style/status.js:21`: chỉ mục danger khi hover. Menu bên trong có style riêng, không bị ảnh hưởng.
+- **Chấp nhận, không sửa ở đây:**
+  - Hover/active dưới 4,5:1 là trạng thái tạm thời, axe không quét, và không tệ hơn trước:
+    - `colorErrorActive` `#ad5553` 3,30:1 trên nền nổi;
+    - chữ đỏ trên nền hover `controlItemBgHover` 4,45:1.
+  - Nút primary khi hover: chữ trắng 3,77:1 (sáng, `#7d72f2`) / 4,39:1 (tối, `#7369dc`). Lỗi có từ trước, lộ ra khi
+    E2E click nút "Đăng nhập". Sửa ở PR riêng `fix/admin-primary-hover-contrast`. Vì vậy E2E mới submit bằng Enter.
+- **Test:**
+  - `tokens.test`:
+    - chữ đỏ (`colorError`, `colorErrorText`) ≥ 4,5:1 trên nền container, nền nổi và nền trang, cả hai theme;
+    - seed tối là red-4;
+    - chữ Badge/Dropdown trên nền đỏ;
+    - test chung của `ALLOWED_THEME_DIFF` giờ phủ cả `colorError` của theme tối.
+  - E2E `a11y.spec.ts`: `/admin/login` khi lỗi validate đang hiện (submit rỗng bằng Enter, không gửi request
+    đăng nhập), sáng và tối.
+  - Mutant M1a–M9: xem TEST-PLAN 5.8.
