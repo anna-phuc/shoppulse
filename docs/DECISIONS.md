@@ -1890,6 +1890,10 @@ Bổ sung (T10), không đổi mục 1–5:
     fixture: allowlist là cần thiết và hẹp). Có repo đối chứng K không có secret phải xanh. gitleaks chạy với
     `--exit-code 3` trong self-test để tách "có phát hiện" khỏi lỗi chạy (exit 1), và kiểm đúng `RuleID`.
     S7 (lịch sử thật, cấu hình thật, phải xanh) là bước scan chính.
+- **Bổ sung sau QC (Q27):** luật `shoppulse-jwt-secret-literal` bắt cả giá trị dự phòng `JWT_SECRET ?? "…"`,
+  `JWT_SECRET || '…'` và `${JWT_SECRET:-…}`. Self-test thêm S8a–S8c (ba dạng đó), S9 (fixture thật cạnh một secret
+  trong `apps/server/test/leak.ts` → đúng 1 phát hiện, ở `leak.ts`), K2 (chỉ fixture → xanh) và S10 (mọi lệnh
+  `gitleaks git` trong workflow có `--redact`). S9 và K2 chứng minh allowlist hẹp theo giá trị, không theo thư mục.
 - **Nếu scan ra secret thật trong lịch sử:** repo đã public nên đổi secret trên dashboard; không viết lại lịch sử.
 - **Loại:** script `grep` riêng (phủ hẹp, tự giữ regex); `gitleaks-action` (chạy code bên thứ ba với token, mặc định
   chỉ quét commit của PR/push).
