@@ -419,7 +419,7 @@ của `vi.mock` và giữ hoặc làm lỗi lần tải bằng promise do test �
 Sửa test có sẵn (duyệt ở Q40): test (4) của `ChatWidget.test.tsx` chờ dialog bằng `findByRole` thay vì đọc ngay sau
 click, vì panel tới sau một lần tải. Giá trị "Đơn SP1024: " và focus vẫn kiểm nguyên văn.
 
-### 5.10 Mutation của D-134 (hover/active của nút, số trang, link)
+### 5.12 Mutation của D-134 (hover/active của nút, số trang, link)
 
 Script sửa tạm từng chỗ, chạy `src/theme` (unit), hoặc build lại Admin rồi chạy E2E `a11y.spec.ts -g "khi hover"` ở
 máy. Sau mỗi lần `git checkout -- <file>`, `git status` sạch.

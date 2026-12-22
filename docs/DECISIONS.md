@@ -2134,5 +2134,5 @@ Bổ sung (T10), không đổi mục 1–5:
   - E2E `a11y.spec.ts`: `/admin/login` với chuột nằm trên nút primary và nút default. Trước `scan()`, `toHaveCSS`
     khẳng định màu hover đã được áp; màu mong đợi đọc từ biến CSS hover của chính nút. `/admin/orders` kiểm màu số
     trang đang chọn. Trạng thái active chỉ kiểm bằng unit, vì giữ `:active` bằng `mouse.down` dễ chập chờn.
-  - Mutant P1–P10: xem TEST-PLAN 5.10.
+  - Mutant P1–P10: xem TEST-PLAN 5.12.
 - **Chưa kiểm:** trạng thái hover/active của Customer (MUI).
