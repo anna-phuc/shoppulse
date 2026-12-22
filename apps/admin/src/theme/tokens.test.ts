@@ -20,7 +20,8 @@ describe('theme tokens', () => {
     'colorTextTertiary',
     'colorTextPlaceholder',
     'colorLink',
-    // Chỉ theme tối đặt: hover/active là map token, đặt thẳng để không tối hơn link.
+    // Theme tối: hover/active là map token, đặt thẳng để không tối hơn link. Theme sáng đặt `colorLinkHover`
+    // (#645ce8, D-134) vì màu dẫn xuất #aca1ff chỉ 2,26:1.
     'colorLinkHover',
     'colorLinkActive',
     // Chỉ theme tối đặt: chữ màu thương hiệu (logo); theme sáng dùng màu thương hiệu gốc.
@@ -28,6 +29,9 @@ describe('theme tokens', () => {
     // Cả hai theme đặt, khác giá trị: sáng red-7 (chữ đỏ và nền nút danger chính chữ trắng); tối là seed red-4,
     // algorithm tối pha thành đỏ sáng cho chữ (D-127). Test bên dưới vì thế phủ cả `colorError` của theme tối.
     'colorError',
+    // Chỉ theme sáng đặt: hover màu thương hiệu (nền nút primary, chữ nút default, viền ô nhập); theme tối tách
+    // theo component trong Button và Pagination vì một màu không vừa làm nền chữ trắng vừa làm chữ (D-134).
+    'colorPrimaryHover',
   ] as const;
 
   /** Bỏ các key trong `keys` khỏi object (hàm thuần cho test, không thêm thư viện). */
