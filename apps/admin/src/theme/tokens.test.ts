@@ -181,8 +181,9 @@ describe('theme tokens', () => {
     });
 
     // Trạng thái hover/active (D-134). Component token của antd (`defaultHoverColor`, `itemActiveColorHover`…) mặc
-    // định tính từ token **toàn cục** (`getDefaultComponentToken(component, realToken)`), không từ ghi đè cùng tên
-    // trong `components.Button`; fallback dưới đây theo đúng thứ tự đó.
+    // định là biến CSS của token cùng nghĩa (`colorPrimaryHover`…), nên ghi đè token đó trong `components.Button`
+    // lan xuống (đo bằng axe ở mutant P3). Fallback dưới đây theo đúng thứ tự: component token → ghi đè cùng tên
+    // của component → token toàn cục.
     it.each(THEME_MODES)('%s: nút primary khi hover và active: chữ trên nền nút', (mode) => {
       const t = theme.getDesignToken(THEMES[mode]);
       const button = THEMES[mode].components?.Button;
@@ -202,8 +203,11 @@ describe('theme tokens', () => {
         const t = theme.getDesignToken(THEMES[mode]);
         const button = THEMES[mode].components?.Button;
         const states = [
-          ['hover', button?.defaultHoverColor ?? t.colorPrimaryHover],
-          ['active', button?.defaultActiveColor ?? t.colorPrimaryActive],
+          ['hover', button?.defaultHoverColor ?? button?.colorPrimaryHover ?? t.colorPrimaryHover],
+          [
+            'active',
+            button?.defaultActiveColor ?? button?.colorPrimaryActive ?? t.colorPrimaryActive,
+          ],
         ] as const;
         for (const [state, color] of states) {
           for (const bg of [t.colorBgContainer, t.colorBgElevated]) {

@@ -99,10 +99,10 @@ export const THEMES: Record<ThemeMode, ThemeConfig> = {
         // - Nền nút primary khi hover: mặc định #7369dc chỉ 4,39:1 với chữ trắng. Trộn #463fc6 (màu gốc tối) với
         //   70 % #7369dc: #665cd5, 5,18:1, vẫn sáng hơn màu gốc. Active giữ mặc định #3a359c (9,68:1).
         colorPrimaryHover: '#665cd5',
-        // - Chữ và viền nút default: antd tính `defaultHover*`/`defaultActive*` từ token toàn cục, không từ ghi đè
-        //   `colorPrimaryHover` ở trên, nên phải đặt tường minh. Mặc định #7369dc (3,75:1 trên nền nổi) và
-        //   #3a359c (1,90:1). Dùng màu link của theme tối: hover #c4c1ff (9,75:1 trên nền nổi), active
-        //   DARK_BRAND_TEXT #9590ff (6,05:1).
+        // - Chữ và viền nút default: `defaultHoverColor` mặc định là biến CSS của `colorPrimaryHover`, nên trong
+        //   Button nó nhận luôn ghi đè #665cd5 ở trên: 3,55:1 trên #141414 (axe đo được khi bỏ dòng dưới, mutant
+        //   P3). Active mặc định #3a359c chỉ 1,90:1. Vì vậy đặt tường minh, dùng màu link của theme tối: hover
+        //   #c4c1ff (9,75:1 trên nền nổi), active DARK_BRAND_TEXT #9590ff (6,05:1).
         defaultHoverColor: '#c4c1ff',
         defaultHoverBorderColor: '#c4c1ff',
         defaultActiveColor: DARK_BRAND_TEXT,
