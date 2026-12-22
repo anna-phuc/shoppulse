@@ -1,6 +1,8 @@
 import { theme } from 'antd';
 import { describe, expect, it } from 'vitest';
 
+import { ORDER_STATUS_COLOR } from '@/shared/orderStatus';
+import { contrastRatio } from '@/test/contrast';
 import { parseThemeMode } from './themeCookie';
 import { PAGE_BACKGROUND, THEMES, THEME_MODES } from './tokens';
 
@@ -9,11 +11,61 @@ describe('theme tokens', () => {
     expect(PAGE_BACKGROUND[mode]).toBe(theme.getDesignToken(THEMES[mode]).colorBgLayout);
   });
 
-  it('cùng màu thương hiệu, khác algorithm', () => {
-    expect(THEMES.light.token).toEqual(THEMES.dark.token);
+  /**
+   * Token mà theme sáng và tối cố ý đặt khác nhau (tương phản chữ, T21, D-124). Mọi token khác của `token` phải
+   * giống nhau ở hai theme (thương hiệu, bo góc, font). Đây là màu chữ, trừ chỗ ghi chú.
+   */
+  const ALLOWED_THEME_DIFF = [
+    'colorTextDescription',
+    'colorTextTertiary',
+    'colorTextPlaceholder',
+    'colorLink',
+    // Chỉ theme tối đặt: hover/active là map token, đặt thẳng để không tối hơn link.
+    'colorLinkHover',
+    'colorLinkActive',
+    // Chỉ theme tối đặt: chữ màu thương hiệu (logo); theme sáng dùng màu thương hiệu gốc.
+    'colorPrimaryText',
+    // Chỉ theme sáng đặt: đỏ dùng cả làm chữ (nút danger, Tag lỗi, lỗi form) và nền nút danger chính chữ
+    // trắng; theme tối chỉ đổi đỏ trong Button và Tag (component token).
+    'colorError',
+  ] as const;
+
+  /** Bỏ các key trong `keys` khỏi object (hàm thuần cho test, không thêm thư viện). */
+  function omit<T extends object>(value: T | undefined, keys: readonly string[]): Partial<T> {
+    return Object.fromEntries(
+      Object.entries(value ?? {}).filter(([key]) => !keys.includes(key)),
+    ) as Partial<T>;
+  }
+
+  it('cùng token ngoài ALLOWED_THEME_DIFF, khác algorithm', () => {
+    expect(omit(THEMES.light.token, ALLOWED_THEME_DIFF)).toEqual(
+      omit(THEMES.dark.token, ALLOWED_THEME_DIFF),
+    );
+    // Danh sách không thừa: mỗi token trong đó thật sự khác nhau giữa hai theme.
+    for (const key of ALLOWED_THEME_DIFF) {
+      expect(THEMES.light.token?.[key], key).not.toEqual(THEMES.dark.token?.[key]);
+    }
     expect(THEMES.dark.algorithm).toBe(theme.darkAlgorithm);
     expect(THEMES.light.algorithm).toBe(theme.defaultAlgorithm);
   });
+
+  it.each(THEME_MODES)(
+    '%s: mỗi token trong ALLOWED_THEME_DIFF theme này đặt ≥ 4,5:1 trên nền container và nền nổi',
+    (mode) => {
+      const t: Record<string, unknown> = { ...theme.getDesignToken(THEMES[mode]) };
+      const own = Object.keys(THEMES[mode].token ?? {});
+      const keys = ALLOWED_THEME_DIFF.filter((key) => own.includes(key));
+      expect(keys.length).toBeGreaterThan(0);
+      for (const key of keys) {
+        const color = t[key];
+        if (typeof color !== 'string') throw new Error(`thiếu token ${key}`);
+        for (const bg of [t.colorBgContainer, t.colorBgElevated]) {
+          if (typeof bg !== 'string') throw new Error('thiếu màu nền');
+          expect(contrastRatio(color, bg), `${mode} ${key} trên ${bg}`).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+    },
+  );
 
   it.each([
     ['dark', 'dark'],
@@ -23,5 +75,71 @@ describe('theme tokens', () => {
     ['system', 'light'],
   ])('parseThemeMode(%s) → %s', (value, expected) => {
     expect(parseThemeMode(value)).toBe(expected);
+  });
+
+  describe('tương phản chữ ≥ 4,5:1 (WCAG AA, axe)', () => {
+    const AA = 4.5;
+    it.each(THEME_MODES)('%s: chữ mô tả và chữ cấp 3 trên nền container và nền nổi', (mode) => {
+      const t = theme.getDesignToken(THEMES[mode]);
+      for (const bg of [t.colorBgContainer, t.colorBgElevated, t.colorBgLayout]) {
+        expect(contrastRatio(t.colorTextDescription, bg)).toBeGreaterThanOrEqual(AA);
+        expect(contrastRatio(t.colorTextTertiary, bg)).toBeGreaterThanOrEqual(AA);
+      }
+    });
+
+    it.each(THEME_MODES)('%s: link và chữ màu thương hiệu', (mode) => {
+      const t = theme.getDesignToken(THEMES[mode]);
+      // Nền dòng đơn vừa tới (highlight) là colorWarningBg; mục menu đang chọn là colorPrimaryBg.
+      for (const bg of [t.colorBgContainer, t.colorBgElevated, t.colorWarningBg]) {
+        expect(contrastRatio(t.colorLink, bg)).toBeGreaterThanOrEqual(AA);
+      }
+      expect(contrastRatio(t.colorPrimaryText, t.colorBgContainer)).toBeGreaterThanOrEqual(AA);
+      const selected = THEMES[mode].components?.Menu?.itemSelectedColor ?? t.colorPrimary;
+      expect(contrastRatio(selected, t.colorPrimaryBg)).toBeGreaterThanOrEqual(AA);
+    });
+
+    // Preset dùng trong app: trạng thái đơn (`ORDER_STATUS_COLOR`) và "Sắp hết" (orange).
+    const PRESETS = [...new Set([...Object.values(ORDER_STATUS_COLOR), 'orange'])];
+
+    it.each(THEME_MODES)('%s: chữ Tag preset và Tag trạng thái trên nền của chính Tag', (mode) => {
+      const t: Record<string, unknown> = { ...theme.getDesignToken(THEMES[mode]) };
+      const tag: Record<string, unknown> = { ...t, ...THEMES[mode].components?.Tag };
+      const color = (source: Record<string, unknown>, key: string) => {
+        const value = source[key];
+        if (typeof value !== 'string') throw new Error(`thiếu token ${key}`);
+        return value;
+      };
+      for (const preset of PRESETS) {
+        expect(
+          contrastRatio(color(tag, `${preset}7`), color(t, `${preset}1`)),
+          preset,
+        ).toBeGreaterThanOrEqual(AA);
+      }
+      // Badge kết nối: Live (success), Đang kết nối (warning). `error` thuộc colorError (test riêng).
+      for (const status of ['Success', 'Warning']) {
+        expect(
+          contrastRatio(color(tag, `color${status}`), color(t, `color${status}Bg`)),
+          status,
+        ).toBeGreaterThanOrEqual(AA);
+      }
+    });
+
+    it.each(THEME_MODES)('%s: đỏ (nút danger, Tag "Mất kết nối")', (mode) => {
+      const t = theme.getDesignToken(THEMES[mode]);
+      const button = THEMES[mode].components?.Button;
+      const buttonRed = button?.colorError ?? t.colorError;
+      for (const bg of [t.colorBgContainer, t.colorBgElevated]) {
+        expect(contrastRatio(buttonRed, bg)).toBeGreaterThanOrEqual(AA);
+      }
+      const dangerText = button?.dangerColor ?? t.colorTextLightSolid;
+      expect(contrastRatio(dangerText, buttonRed)).toBeGreaterThanOrEqual(AA);
+      const tagRed = THEMES[mode].components?.Tag?.colorError ?? t.colorError;
+      expect(contrastRatio(tagRed, t.colorErrorBg)).toBeGreaterThanOrEqual(AA);
+    });
+
+    it.each(THEME_MODES)('%s: placeholder trên nền ô nhập', (mode) => {
+      const t = theme.getDesignToken(THEMES[mode]);
+      expect(contrastRatio(t.colorTextPlaceholder, t.colorBgContainer)).toBeGreaterThanOrEqual(AA);
+    });
   });
 });

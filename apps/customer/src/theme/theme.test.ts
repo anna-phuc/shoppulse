@@ -1,4 +1,7 @@
+import { createTheme, getContrastRatio } from '@mui/material/styles';
 import { describe, expect, it } from 'vitest';
+
+import type { ChipColor } from '@/components/orders/statusMeta';
 
 import { CUSTOMER_PALETTE } from './palette';
 import { THEME_OPTIONS, theme } from './theme';
@@ -24,4 +27,22 @@ describe('theme Customer (D-118)', () => {
     expect(theme.components?.MuiCard?.styleOverrides?.root).toBeDefined();
     expect(theme.components?.MuiChip?.styleOverrides?.root).toBeDefined();
   });
+
+  it.each(['light', 'dark'] as const)(
+    '%s: chữ trên nền Chip trạng thái đạt 4,5:1 (WCAG AA, axe)',
+    (scheme) => {
+      const { palette } = createTheme({ palette: { mode: scheme, ...CUSTOMER_PALETTE[scheme] } });
+      const colors: Exclude<ChipColor, 'default'>[] = [
+        'info',
+        'primary',
+        'warning',
+        'success',
+        'error',
+      ];
+      for (const color of colors) {
+        const { main, contrastText } = palette[color];
+        expect(getContrastRatio(contrastText, main), color).toBeGreaterThanOrEqual(4.5);
+      }
+    },
+  );
 });

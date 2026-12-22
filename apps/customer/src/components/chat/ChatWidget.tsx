@@ -109,9 +109,15 @@ export function ChatWidget() {
           zIndex: (theme) => theme.zIndex.speedDial,
         }}
       >
-        <Badge badgeContent={unread} max={99} color="error" overlap="circular">
+        {/* Chỉ render Badge khi có tin chưa đọc: Badge ẩn (`badgeContent` 0) vẫn giữ số cũ trong DOM để chạy
+            hiệu ứng thu nhỏ, nên chữ trong nút ("2") không còn khớp tên đọc được "Chat với shop" (WCAG 2.5.3). */}
+        {unread > 0 ? (
+          <Badge badgeContent={unread} max={99} color="error" overlap="circular">
+            <ChatBubbleOutlineOutlined />
+          </Badge>
+        ) : (
           <ChatBubbleOutlineOutlined />
-        </Badge>
+        )}
       </Fab>
 
       {desktop ? (

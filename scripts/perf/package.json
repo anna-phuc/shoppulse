@@ -1,0 +1,26 @@
+{
+  "name": "@shoppulse/perf",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:deploy": "node src/build.ts",
+    "build:profile": "node src/build.ts --profile",
+    "serve": "node src/serve.ts",
+    "render-burst": "node src/render-burst.ts",
+    "lighthouse": "node src/lighthouse.ts",
+    "bundle": "node src/bundle-report.ts",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0",
+    "@shoppulse/config": "workspace:*",
+    "@types/node": "^26.6.11",
+    "eslint": "^10.16.0",
+    "lighthouse": "13.8.0",
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2"
+  }
+}

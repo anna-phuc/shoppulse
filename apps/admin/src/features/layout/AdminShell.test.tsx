@@ -83,6 +83,13 @@ describe('AdminShell', () => {
     });
     expect(logoutCalls).toBe(1);
   });
+
+  it('nút tài khoản: tên đọc được chứa email đang hiện (WCAG 2.5.3, axe label-content-name-mismatch)', () => {
+    renderWithStore(<AdminShell>x</AdminShell>, { auth: authenticated() });
+    const button = screen.getByRole('button', { name: /Tài khoản/ });
+    expect(button.textContent).toContain('admin@shoppulse.dev');
+    expect(button.getAttribute('aria-label')).toContain(button.textContent?.trim());
+  });
 });
 
 /**
