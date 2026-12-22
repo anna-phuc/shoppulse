@@ -10,6 +10,7 @@ JS tải lần đầu. Chỉ chạy local, không chạy trên CI. Kết quả g
 pnpm -F @shoppulse/perf build:profile
 pnpm -F @shoppulse/perf render-burst                  # mặc định: 5 lượt/điều kiện, CPU 4×, pageSize 20
 pnpm -F @shoppulse/perf render-burst --cpu 1 --pages orders --page-size 50
+pnpm -F @shoppulse/perf render-burst --no-hud         # vẫn đo nhưng ẩn HUD (so ảnh hưởng của HUD)
 
 # 2. Lighthouse và bundle (cần bản giống deploy)
 pnpm -F @shoppulse/perf build:deploy

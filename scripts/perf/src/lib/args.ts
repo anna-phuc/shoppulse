@@ -19,6 +19,8 @@ export type RenderBurstOptions = {
   reducedMotion: boolean;
   /** Số lượt nền mỗi trang (simulator paused suốt cửa sổ); 0 = bỏ. */
   baselineRuns: number;
+  /** `false` (`--no-hud`): vẫn đo nhưng ẩn HUD, để so ảnh hưởng của chính HUD. */
+  hud: boolean;
 };
 
 export type LighthouseOptions = { runs: number };
@@ -53,6 +55,7 @@ export function parseRenderBurstArgs(argv: readonly string[]): RenderBurstOption
       headed: { type: 'boolean', default: false },
       'reduced-motion': { type: 'boolean', default: false },
       'baseline-runs': { type: 'string', default: '2' },
+      'no-hud': { type: 'boolean', default: false },
     },
     strict: true,
   });
@@ -77,6 +80,7 @@ export function parseRenderBurstArgs(argv: readonly string[]): RenderBurstOption
     headed: values.headed,
     reducedMotion: values['reduced-motion'],
     baselineRuns: nonNegativeInt('baseline-runs', values['baseline-runs']),
+    hud: !values['no-hud'],
   };
 }
 

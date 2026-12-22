@@ -13,6 +13,7 @@ describe('parseRenderBurstArgs', () => {
       headed: false,
       reducedMotion: false,
       baselineRuns: 2,
+      hud: true,
     });
   });
 
@@ -29,6 +30,7 @@ describe('parseRenderBurstArgs', () => {
         '--headed',
         '--baseline-runs',
         '0',
+        '--no-hud',
       ]),
     ).toMatchObject({
       runs: 3,
@@ -37,6 +39,7 @@ describe('parseRenderBurstArgs', () => {
       pages: ['orders'],
       headed: true,
       baselineRuns: 0,
+      hud: false,
     });
   });
 

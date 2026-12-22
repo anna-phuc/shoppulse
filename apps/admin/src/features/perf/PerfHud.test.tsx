@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { disableRtlFakeTimers, enableRtlFakeTimers } from '@/test/fakeTimers';
 
 import { HUD_REFRESH_MS, PerfHud } from './PerfHud';
-import { PERF_TOGGLE_KEY } from './perfToggle';
+import { PERF_HUD_HIDDEN_KEY, PERF_TOGGLE_KEY } from './perfToggle';
 import { renderStats, type RenderSample } from './renderStats';
 
 const commit = (id: string, actualDuration: number): RenderSample => ({
@@ -47,6 +47,21 @@ describe('PerfHud', () => {
     render(<PerfHud />);
     expect(await screen.findByRole('complementary', { name: 'Bộ đếm render' })).toBeTruthy();
     expect(renderStats.isEnabled()).toBe(true);
+  });
+
+  it('tab đặt khoá ẩn HUD → vẫn bật đo nhưng không hiện HUD (đo không HUD)', async () => {
+    window.sessionStorage.setItem(PERF_TOGGLE_KEY, 'true');
+    window.sessionStorage.setItem(PERF_HUD_HIDDEN_KEY, 'true');
+    render(<PerfHud />);
+    await vi.waitFor(() => {
+      expect(renderStats.isEnabled()).toBe(true);
+    });
+    expect(hud()).toBeNull();
+    act(() => {
+      renderStats.record(commit('orders-table', 3));
+    });
+    expect(hud()).toBeNull();
+    expect(renderStats.summary().byId['orders-table']?.commits).toBe(1);
   });
 
   it('production không có cờ demo → không hiện, không bật đo dù đã lưu bật', () => {

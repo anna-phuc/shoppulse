@@ -29,6 +29,20 @@ export function setPerfEnabled(enabled: boolean): void {
   renderStats.setEnabled(enabled);
 }
 
+/**
+ * Ẩn HUD nhưng vẫn đo (`render-burst --no-hud`, so số commit có/không HUD, D-124). Không có UI: script
+ * đặt khoá này trong `sessionStorage` của tab đo trước khi trang chạy.
+ */
+export const PERF_HUD_HIDDEN_KEY = 'shoppulse.admin.perfHud.hidden';
+
+export function readStoredHudHidden(): boolean {
+  try {
+    return window.sessionStorage.getItem(PERF_HUD_HIDDEN_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
 const getServerEnabled = () => false;
 
 /** Đang bật đo không. Server và lần hydrate luôn là `false` (D-112). */

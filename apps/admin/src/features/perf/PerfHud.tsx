@@ -6,7 +6,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { demoToolsAvailable } from '@/socket/config';
 
 import { installPerfBridge } from './perfBridge';
-import { usePerfEnabled, useRestorePerfToggle } from './perfToggle';
+import { readStoredHudHidden, usePerfEnabled, useRestorePerfToggle } from './perfToggle';
 import { renderStats, type IdSummary, type ProfilerStatus } from './renderStats';
 
 /** HUD đọc số theo nhịp này, không theo từng commit, để chính HUD không chiếm main thread khi burst. */
@@ -23,6 +23,8 @@ function readRows(): Row[] {
 }
 
 const getServerStatus = (): ProfilerStatus => 'unknown';
+const getServerHidden = () => false;
+const subscribeNever = () => () => undefined;
 
 function PerfHudPanel() {
   const profiler = useSyncExternalStore(
@@ -123,11 +125,14 @@ function PerfHudPanel() {
 
 /**
  * HUD góc màn hình của bộ đếm render (T21, D-124). Chỉ hiện khi công cụ demo dùng được **và** switch
- * "Bộ đếm render" đang bật. Gắn trong `AdminShell`, ngoài mọi cây được đo.
+ * "Bộ đếm render" đang bật, trừ khi tab đặt `PERF_HUD_HIDDEN_KEY` (đo không HUD). Gắn trong
+ * `AdminShell`, ngoài mọi cây được đo.
  */
 export function PerfHud() {
   useRestorePerfToggle();
   const enabled = usePerfEnabled();
-  if (!enabled || !demoToolsAvailable()) return null;
+  // Server và lần hydrate là false (D-112); khoá không đổi trong lúc trang chạy nên không cần subscribe.
+  const hidden = useSyncExternalStore(subscribeNever, readStoredHudHidden, getServerHidden);
+  if (!enabled || hidden || !demoToolsAvailable()) return null;
   return <PerfHudPanel />;
 }

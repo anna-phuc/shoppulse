@@ -11,6 +11,7 @@
  *
  *   node src/render-burst.ts [--runs 5] [--cpu 4] [--page-size 20] [--pages orders,overview]
  *                            [--duration-ms 10000] [--headed] [--reduced-motion]
+ *                            [--baseline-runs 2] [--no-hud]
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -149,6 +150,8 @@ function trackSocketFrames(): void {
 }
 
 const options = parseRenderBurstArgs(process.argv.slice(2));
+/** Khớp `PERF_HUD_HIDDEN_KEY` trong `apps/admin/src/features/perf/perfToggle.ts` (script không import app). */
+const PERF_HUD_HIDDEN_KEY = 'shoppulse.admin.perfHud.hidden';
 
 const PAGE_TARGET: Record<BurstPage, { label: string; path: string }> = {
   orders: { label: 'Đơn hàng', path: '/admin/orders' },
@@ -292,6 +295,12 @@ async function measureRun(args: {
   }
   const enabled = await page.evaluate(() => window.__SHOPPULSE_PERF__?.isEnabled());
   if (enabled !== true) throw new Error('Bộ đếm render chưa bật');
+  const hudShown = await page.getByRole('complementary', { name: 'Bộ đếm render' }).isVisible();
+  if (hudShown !== args.options.hud) {
+    throw new Error(
+      `HUD ${hudShown ? 'đang hiện' : 'không hiện'} nhưng --no-hud là ${String(!args.options.hud)}`,
+    );
+  }
 
   const ordersAtStart = await ordersTotal(token);
   const logStart = env.serverLog.length;
@@ -421,6 +430,18 @@ try {
     reducedMotion: options.reducedMotion ? 'reduce' : 'no-preference',
   });
   await context.addInitScript(trackSocketFrames);
+  // `--no-hud`: Admin vẫn đo nhưng không hiện HUD (khoá `PERF_HUD_HIDDEN_KEY` của features/perf).
+  await context.addInitScript(
+    ({ key, hidden }) => {
+      try {
+        if (hidden) window.sessionStorage.setItem(key, 'true');
+        else window.sessionStorage.removeItem(key);
+      } catch {
+        // about:blank và trang khác origin không có sessionStorage.
+      }
+    },
+    { key: PERF_HUD_HIDDEN_KEY, hidden: !options.hud },
+  );
   await context.addInitScript(countReduxActions);
   const page = await context.newPage();
   const frames = frameCounter(page);
@@ -475,6 +496,7 @@ const conditions = {
   runsPerCondition: options.runs,
   order: 'khởi động bật + tắt, nền (paused), rồi ABBA',
   baselineRuns: options.baselineRuns,
+  hud: options.hud,
   build: marker,
   git,
   ports: PERF_PORTS,
@@ -506,6 +528,7 @@ ${warningsSection(warnings)}
 - Nguồn: ${conditions.machine.power ?? 'không rõ'}; Low Power Mode: ${String(conditions.machine.lowPowerMode)}
 - Node ${conditions.machine.node}, Chromium ${conditions.chromium} (${conditions.headless ? 'headless' : 'headed'})
 - Build: ${marker ? `${marker.profile ? 'next build --profile' : 'KHÔNG profile'}, demo tools, ${marker.builtAt}, git ${marker.gitHead}${marker.gitDirty ? ' (dirty)' : ''}` : 'không rõ'}; git lúc đo ${git.head}${git.dirty ? ' (dirty)' : ''}
+- HUD: ${options.hud ? 'hiện' : 'ẩn (--no-hud), vẫn đo'}
 - CPU throttle ${String(options.cpu)}×, viewport 1280×800, reduced motion: ${String(options.reducedMotion)}, pageSize ${String(options.pageSize)}
 - Cửa sổ đo ${String(options.durationMs)} ms đầu của burst; ${String(options.runs)} lượt mỗi điều kiện + 1 lượt khởi động mỗi điều kiện, thứ tự ABBA (bật, tắt, tắt, bật); ${String(options.baselineRuns)} lượt nền mỗi trang
 - Cổng server ${String(PERF_PORTS.server)}, Admin ${String(PERF_PORTS.admin)}; DB perf.db seed lại đầu phiên; đơn lúc bắt đầu: ${runs.map((r) => String(r.ordersAtStart)).join(', ')}
