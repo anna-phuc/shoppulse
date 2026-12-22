@@ -155,7 +155,7 @@ for (const { spec, lhrs } of results) {
   const summary = summarizePage(lhrs, spec.expectedPath);
   problems.push(...summary.invalid.map((reason) => `${spec.name}: ${reason}`));
   if (!summary.median || !summary.ranges) {
-    rows.push([spec.name, '0', '–', '–', '–', '–', '–', '–', '–', '–']);
+    rows.push([spec.name, '0', '–', '–', '–', '–', '–', '–', '–', '–', '–', '–', '–']);
     continue;
   }
   const { scores, metrics } = summary.median;
@@ -165,11 +165,14 @@ for (const { spec, lhrs } of results) {
     String(scores.performance),
     formatDescribed(summary.ranges.performance),
     String(scores.accessibility),
+    formatDescribed(summary.ranges.accessibility),
     String(scores['best-practices']),
+    formatDescribed(summary.ranges['best-practices']),
     `${formatNumber(metrics.fcp / 1000, 2)} s`,
     `${formatNumber(metrics.lcp / 1000, 2)} s`,
     `${formatNumber(metrics.tbt)} ms`,
     formatNumber(metrics.cls, 3),
+    summary.benchmarkIndex ? formatDescribed(summary.benchmarkIndex) : 'không ghi',
   ]);
 }
 
@@ -186,6 +189,7 @@ ${warningsSection(warnings)}
 - Build: ${marker ? `${marker.profile ? 'CÓ --profile (không nên dùng cho Lighthouse)' : 'giống deploy'}, demo tools, ${marker.builtAt}, git ${marker.gitHead}${marker.gitDirty ? ' (dirty)' : ''}` : 'không rõ'}; git lúc đo ${git.head}${git.dirty ? ' (dirty)' : ''}
 - Local: server ${String(PERF_PORTS.server)}, Admin ${String(PERF_PORTS.admin)}, Customer ${String(PERF_PORTS.customer)} (\`next start\`), simulator paused, DB perf.db seed lại
 - ${String(runs)} lượt mỗi trang, tuần tự; lượt median chọn bằng \`computeMedianRun\` của Lighthouse (gần median FCP và TTI nhất)
+- \`benchmarkIndex\`: điểm CPU Lighthouse tự đo đầu mỗi lượt (càng cao càng nhanh); min–max lệch nhiều giữa các lượt hay giữa các trang nghĩa là máy bận lúc đo
 
 ${table(
   [
@@ -194,11 +198,14 @@ ${table(
     'Performance',
     'Performance (median, min–max)',
     'Accessibility',
+    'Accessibility (median, min–max)',
     'Best Practices',
+    'Best Practices (median, min–max)',
     'FCP',
     'LCP',
     'TBT',
     'CLS',
+    'benchmarkIndex (median, min–max)',
   ],
   rows,
 )}

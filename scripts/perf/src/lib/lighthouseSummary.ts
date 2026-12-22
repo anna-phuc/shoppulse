@@ -13,6 +13,8 @@ export type LhrLike = {
   runtimeError?: { code: string; message: string };
   categories: Record<string, { score: number | null }>;
   audits: Record<string, { numericValue?: number }>;
+  /** `benchmarkIndex`: điểm CPU Lighthouse tự đo đầu mỗi lượt; lệch nhiều giữa các lượt = máy bận. */
+  environment?: { benchmarkIndex?: number };
 };
 
 export const CATEGORIES = ['performance', 'accessibility', 'best-practices'] as const;
@@ -79,6 +81,8 @@ export type PageSummary = {
   } | null;
   /** Dao động của điểm qua các lượt hợp lệ. */
   ranges: Record<Category, Described> | null;
+  /** `benchmarkIndex` qua các lượt hợp lệ có ghi; `null` khi không lượt nào có. */
+  benchmarkIndex: Described | null;
 };
 
 export function summarizePage(runs: readonly LhrLike[], expectedPath: string): PageSummary {
@@ -89,7 +93,9 @@ export function summarizePage(runs: readonly LhrLike[], expectedPath: string): P
     if (check.ok) valid.push(lhr);
     else invalid.push(`lượt ${String(index + 1)}: ${check.reason}`);
   });
-  if (valid.length === 0) return { valid: 0, invalid, median: null, ranges: null };
+  if (valid.length === 0) {
+    return { valid: 0, invalid, median: null, ranges: null, benchmarkIndex: null };
+  }
 
   const medianRun = computeMedianRun(valid);
   const scores = Object.fromEntries(CATEGORIES.map((c) => [c, scoreOf(medianRun, c)])) as Record<
@@ -102,5 +108,15 @@ export function summarizePage(runs: readonly LhrLike[], expectedPath: string): P
   const ranges = Object.fromEntries(
     CATEGORIES.map((c) => [c, describe(valid.map((lhr) => scoreOf(lhr, c)))]),
   ) as Record<Category, Described>;
-  return { valid: valid.length, invalid, median: { scores, metrics }, ranges };
+  const benchmarks = valid.flatMap((lhr) => {
+    const index = lhr.environment?.benchmarkIndex;
+    return typeof index === 'number' ? [index] : [];
+  });
+  return {
+    valid: valid.length,
+    invalid,
+    median: { scores, metrics },
+    ranges,
+    benchmarkIndex: benchmarks.length > 0 ? describe(benchmarks) : null,
+  };
 }

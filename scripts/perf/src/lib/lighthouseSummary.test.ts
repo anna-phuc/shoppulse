@@ -10,6 +10,7 @@ type RunInput = {
   fcp?: number;
   tti?: number;
   lcp?: number;
+  benchmark?: number;
 };
 
 /** LHR rút gọn: chỉ các trường công cụ đọc. */
@@ -21,9 +22,11 @@ function lhr({
   fcp = 1000,
   tti = 3000,
   lcp = 2000,
+  benchmark,
 }: RunInput = {}): LhrLike {
   return {
     finalDisplayedUrl: url,
+    ...(benchmark === undefined ? {} : { environment: { benchmarkIndex: benchmark } }),
     categories: {
       performance: { score: perf },
       accessibility: { score: a11y },
@@ -101,7 +104,23 @@ describe('summarizePage', () => {
       [lhr({ url: 'http://localhost:3401/login?next=%2Forders' })],
       '/orders',
     );
-    expect(summary).toMatchObject({ valid: 0, median: null, ranges: null });
+    expect(summary).toMatchObject({ valid: 0, median: null, ranges: null, benchmarkIndex: null });
     expect(summary.invalid).toHaveLength(1);
+  });
+
+  it('min–max cho Accessibility, Best Practices và benchmarkIndex của các lượt hợp lệ', () => {
+    const summary = summarizePage(
+      [
+        lhr({ a11y: 0.95, bp: 0.96, benchmark: 2400 }),
+        lhr({ a11y: 0.98, bp: 1, benchmark: 2600 }),
+        lhr({ url: 'http://localhost:3400/admin/login', a11y: 0.5, bp: 0.5, benchmark: 100 }),
+        lhr({ a11y: 0.95, bp: 0.96 }),
+      ],
+      '/admin',
+    );
+    expect(summary.ranges?.accessibility).toMatchObject({ min: 95, max: 98, median: 95 });
+    expect(summary.ranges?.['best-practices']).toMatchObject({ min: 96, max: 100, median: 96 });
+    // Lượt hỏng và lượt không ghi benchmark không tính.
+    expect(summary.benchmarkIndex).toMatchObject({ n: 2, min: 2400, max: 2600, median: 2500 });
   });
 });

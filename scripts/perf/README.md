@@ -120,7 +120,9 @@ và Customer bằng UI, đóng mọi tab app (tránh hai tab cùng xoay vòng re
 cache, nên mỗi lượt vẫn là lần tải lạnh nhưng còn phiên.
 
 Lượt kết thúc ở trang đăng nhập (mất phiên) hoặc có `runtimeError` bị loại và liệt kê trong `summary.md`.
-Lượt median chọn bằng `computeMedianRun` của Lighthouse. Báo cáo HTML từng lượt nằm cạnh `summary.md`.
+Lượt median chọn bằng `computeMedianRun` của Lighthouse. Bảng ghi median và min–max của cả ba điểm (Performance,
+Accessibility, Best Practices), và `benchmarkIndex` (điểm CPU Lighthouse đo đầu mỗi lượt) để thấy máy có bận
+giữa chừng không. Báo cáo HTML từng lượt nằm cạnh `summary.md`.
 
 ## `bundle`
 
