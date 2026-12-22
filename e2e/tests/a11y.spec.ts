@@ -1,10 +1,12 @@
 /**
  * Quét accessibility tự động bằng axe-core (T21, D-124).
  *
- * Phạm vi: 4 trang × theme sáng/tối (Admin `/admin/login`, Admin `/admin`, Customer `/orders`, Customer
- * `/orders/[id]`), thêm Admin có Drawer chi tiết đơn đang mở và Customer có widget chat đang mở.
- * Luật: WCAG 2.0/2.1/2.2 mức A và AA. Test đỏ khi có vi phạm `serious` hoặc `critical`; vi phạm `moderate`
- * và `minor` ghi vào annotation để xem trong report, không làm đỏ.
+ * Phạm vi: 5 trang × theme sáng/tối (Admin `/admin/login`, Admin `/admin`, Admin `/admin/orders`, Customer
+ * `/orders`, Customer `/orders/[id]`), thêm Admin có Drawer chi tiết đơn đang mở và Customer có widget chat
+ * đang mở. Luật: WCAG 2.0/2.1/2.2 mức A và AA. Test đỏ khi có vi phạm `serious` hoặc `critical`; vi phạm
+ * `moderate` và `minor` ghi vào annotation để xem trong report, không làm đỏ. Số kết quả `incomplete` (axe
+ * không tự kết luận được, ví dụ tương phản chữ trên nền ảnh/gradient) cũng ghi annotation, để biết còn bao
+ * nhiêu chỗ phải kiểm tay.
  *
  * Quét với `prefers-reduced-motion: reduce`: test song song khác tạo đơn, đơn mới trượt vào feed Overview đúng
  * lúc axe đọc màu thì chữ đang mờ dần bị báo thiếu tương phản. App tắt hiệu ứng này khi giảm chuyển động.
@@ -65,6 +67,19 @@ async function scan(page: Page, testInfo: TestInfo): Promise<void> {
     body: JSON.stringify(results.violations, null, 2),
     contentType: 'application/json',
   });
+  await testInfo.attach('axe-incomplete.json', {
+    body: JSON.stringify(results.incomplete, null, 2),
+    contentType: 'application/json',
+  });
+  testInfo.annotations.push({
+    type: 'axe-incomplete',
+    description:
+      results.incomplete.length === 0
+        ? '0'
+        : `${String(results.incomplete.length)}: ${results.incomplete
+            .map((r) => `${r.id} (${String(r.nodes.length)})`)
+            .join(', ')}`,
+  });
   for (const v of results.violations.filter((v) => !BLOCKING_IMPACTS.has(v.impact ?? ''))) {
     testInfo.annotations.push({
       type: `axe-${v.impact ?? 'unknown'}`,
@@ -115,6 +130,17 @@ for (const theme of THEMES) {
       await expect(
         adminPage.locator('[data-block="revenue-chart"] .recharts-surface').first(),
       ).toBeVisible();
+      await scan(adminPage, testInfo);
+    });
+
+    test(`Admin /admin/orders (${theme})`, async ({ api, adminContext, adminPage }, testInfo) => {
+      const order = await createOrder(api);
+      await setAdminTheme(adminContext, adminPage, theme);
+      await loginAdmin(adminPage, '/admin/orders');
+      await expectAdminTheme(adminPage, theme);
+      // Bảng đã có dữ liệu thật: đơn vừa tạo là đơn mới nhất, nằm ở trang 1. Không mở Drawer.
+      await expect(adminPage.getByRole('row').filter({ hasText: order.code })).toBeVisible();
+      await expect(adminPage.getByRole('dialog')).toHaveCount(0);
       await scan(adminPage, testInfo);
     });
 

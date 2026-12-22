@@ -78,7 +78,7 @@ do; **Chưa phủ** = không có test tự động, có lý do và nơi xử lý
 | Bảo mật: endpoint E2E không tồn tại ngoài E2E | `e2e-routes.test` (404 khi không đặt / `false` / `1` / `TRUE`; production + E2E bị từ chối) | Phủ |
 | A11y: Chip/Tag luôn có chữ | **`StatusChip.test`, `OrderStatusTag.test`** (6 trạng thái), `OrderStatusSteps.test` | Phủ |
 | A11y: live region, bàn phím, focus khi đóng Drawer, `prefers-reduced-motion` | Test component của T13–T19 (`LiveRegion`, Drawer, `reducedMotion`) | Phủ ở jsdom. Admin chưa có live region cho đơn mới/đổi trạng thái (T21 ghi nhận, PR riêng, D-125) |
-| A11y: quét tự động (tên, role, ARIA, tương phản) | **E2E `a11y.spec.ts`**: Admin login, Overview, Drawer; Customer `/orders`, `/orders/[id]`, chat đang mở; sáng + tối; WCAG 2.0/2.1/2.2 A + AA | Phủ phần máy kiểm được; trình đọc màn hình vẫn thử tay |
+| A11y: quét tự động (tên, role, ARIA, tương phản) | **E2E `a11y.spec.ts`**: Admin login, Overview, Orders (không Drawer), Drawer; Customer `/orders`, `/orders/[id]`, chat đang mở; sáng + tối; WCAG 2.0/2.1/2.2 A + AA | Phủ phần máy kiểm được; trình đọc màn hình vẫn thử tay |
 | Tình huống realtime (backoff, heartbeat, `sync:since`, token hết hạn, offline, tab ẩn, StrictMode, batch, `version`) | realtime-client (130 test), server `socket-sync`, `token-expiry`; E2E Luồng 3, C5, C6 | Phủ |
 | Hiệu năng (Profiler, bundle, Lighthouse) | `@shoppulse/perf` (`render-burst`, `lighthouse`, `bundle`), test của thư viện tóm tắt số đo | Đo local, không pass/fail (D-124) |
 

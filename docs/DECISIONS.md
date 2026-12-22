@@ -1748,9 +1748,10 @@ Bổ sung (T10), không đổi mục 1–5:
     `.next/diagnostics/route-bundle-stats.json`, gzip/brotli tự tính. Xem module dùng `next analyze` (Turbopack);
     không dùng `@next/bundle-analyzer` (chỉ chạy với Webpack).
 - **Quét axe trong E2E (`e2e/tests/a11y.spec.ts`, project `parallel`, `@axe-core/playwright@4.14.1`):** Admin
-  `/admin/login`, `/admin`, Drawer chi tiết đơn đang mở; Customer `/orders`, `/orders/[id]`, widget chat đang mở;
-  mỗi màn theme sáng và tối. Luật WCAG 2.0/2.1/2.2 A + AA. Đỏ khi có vi phạm `serious`/`critical`; `moderate`/`minor`
-  ghi annotation. Chạy cùng E2E trên CI. axe không thay được thử tay bằng trình đọc màn hình.
+  `/admin/login`, `/admin`, `/admin/orders` (không mở Drawer), Drawer chi tiết đơn đang mở; Customer `/orders`,
+  `/orders/[id]`, widget chat đang mở; mỗi màn theme sáng và tối. Luật WCAG 2.0/2.1/2.2 A + AA. Đỏ khi có vi phạm
+  `serious`/`critical`; `moderate`/`minor` ghi annotation. Số kết quả `incomplete` (axe không tự kết luận, chủ yếu
+  `color-contrast` trên nền chồng lớp và `target-size`) cũng ghi annotation và attachment: đó là danh sách phải kiểm tay. Chạy cùng E2E trên CI. axe không thay được thử tay bằng trình đọc màn hình.
   - Quét với `prefers-reduced-motion: reduce` và chờ các Web Animation có điểm dừng chạy xong (Drawer, mask,
     widget chat): đơn của test song song trượt vào feed, hoặc Drawer đang mở dần, làm axe đọc màu pha với nền.
 - **Sửa a11y trong PR (chỉ token màu, nhãn, markup):**
