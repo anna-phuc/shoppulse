@@ -2089,3 +2089,45 @@ Bổ sung (T10), không đổi mục 1–5:
 - **Giới hạn còn lại:** ở thẻ rộng, một số % cực dài (cần > ~100 px cho riêng phần số) vẫn có thể làm dòng xuống hàng;
   ngoài dữ liệu thực tế.
 
+## D-137 – KPI đếm số qua text node, không commit React mỗi khung hình (PR `perf/admin-kpi-countup-ref`)
+- **Bối cảnh:** T21 (PR #40, render-burst Overview) đo `overview.kpi` khoảng 237 commit trong 10 s burst, chủ yếu do
+  `useCountUp`: mỗi khung hình của hiệu ứng đếm là một `setState`, tức một commit (khoảng 25 commit cho mỗi lần số
+  đổi). rAF 59,5/s và blocking 0, nên người dùng gần như không thấy khác. Lợi ích là bớt CPU. Cố vấn duyệt ở Q39.
+- **Cách làm:** `useCountUpText(ref, target, format)` thay `useCountUp`. `KpiCard` render số cuối
+  `format(target)` vào `<span ref aria-hidden data-kpi-value>` (qua `formatter` của `Statistic`, `value={target}`).
+  - `useLayoutEffect` khi `target` đổi: lấy `from` = số đang hiện, ghi `format(from)` vào text node trước khi vẽ
+    (không chớp số cuối), rồi vòng rAF ease-out 400 ms chỉ ghi `nodeValue` của text node duy nhất. Khung cuối ghi
+    `format(target)`, trùng chữ React đã render. Cleanup huỷ rAF.
+  - Re-render vì lý do khác (thẻ khác, dòng delta): deps không đổi nên effect không chạy lại, và React không đụng
+    text node vì chuỗi không đổi. Số đang chạy giữ nguyên.
+  - Giảm chuyển động: không chạy rAF; bật giữa chừng thì huỷ vòng đang chạy và ghi ngay số cuối.
+  - Lần render đầu hiện ngay. Span `srOnly` (số cuối cho trình đọc màn hình) giữ nguyên.
+  - Ghi `nodeValue`, không ghi `textContent` (thay text node, React mất node nó quản lý). Span không còn đúng một
+    text node thì hook không ghi gì, React hiện số cuối. `Statistic` của AntD không bọc thêm phần tử: test (5) kiểm span
+    có đúng một text node và đó là node React đã render.
+  - Xoá `useCountUp.ts`. Không chạm `store/realtime/**`, không thêm thư viện.
+- **Sửa test có sẵn (Q39 mục 3):** `useCountUp.test.tsx` (hook trả số) chuyển sang `KpiCards.countUp.test.tsx`, kiểm
+  text DOM của thẻ "Doanh thu hôm nay"; số đổi bằng `updateQueryData` như `kpi:tick`. Store (RTK, `autoBatchEnhancer`
+  mặc định `raf`) báo component ở khung hình kế tiếp, nên mỗi lần đổi số có thêm đúng một khung 16 ms trước commit;
+  mốc thời gian ghi ở đầu file test. Kỳ vọng giữ nguyên:
+
+  | Test cũ | Assertion cũ (`result.current` của hook) | Assertion mới (text `[data-kpi-value]` của thẻ) |
+  | --- | --- | --- |
+  | lần đầu / tới đích | `toBe(1_000)` ngay khi render | `textContent` = `formatVnd(12_500_000)` ngay khi có dữ liệu |
+  | lần đầu / tới đích | sau 200 ms `toBeGreaterThan(1_000)` | sau 200 ms số đang hiện `> 12_500_000` |
+  | lần đầu / tới đích | sau 200 ms `toBeLessThan(2_000)` | sau 200 ms số đang hiện `< 13_500_000` |
+  | lần đầu / tới đích | sau 200 + 16 ms `toBe(2_000)` | sau 200 + 16 ms `textContent` = `formatVnd(13_500_000)` |
+  | đổi tiếp khi đang chạy | sau 1 khung `toBeGreaterThanOrEqual(midway)` | sau 1 khung số đang hiện `>= midway`; thêm: ngay sau commit `>= midway` và `< 14_500_000` |
+  | đổi tiếp khi đang chạy | sau 400 + 16 ms `toBe(3_000)` | sau 400 + 16 ms `textContent` = `formatVnd(16_500_000)` |
+  | giảm chuyển động | `toBe(2_000)` ngay sau rerender | `textContent` = `formatVnd(13_500_000)` ngay sau commit |
+  | giảm chuyển động | `vi.getTimerCount()` = 0 | giữ nguyên |
+
+- **Test mới 1–6** (`KpiCards.countUp.test.tsx`): (1) hiệu ứng không thêm commit; (2) srOnly luôn là số cuối, hết
+  hiệu ứng thì số hiện = `format(target)`; (3) bật giảm chuyển động giữa chừng; (4) unmount huỷ rAF; (5) A → B → A,
+  text node giữ nguyên; (6) re-render giữa chừng (thẻ "Số đơn" đổi): không nhảy, không chạy lại, tới đích đúng mốc
+  400 ms tính từ lần đổi gốc. Mutant K1–K8: TEST-PLAN §5.13.
+- **Lệch plan, test (1):** plan ghi "đúng 1 commit cho mỗi lần đổi". Đo thật: một lần đổi doanh thu là **2 commit**
+  cả khi không có hiệu ứng, ở cả `origin/main` (giảm chuyển động: 2; có hiệu ứng: 27) lẫn nhánh (2 và 2). Commit thứ
+  hai đến từ cây dòng delta (bỏ `DeltaIndicator` khỏi thẻ thì còn 1), không liên quan hiệu ứng đếm, ngoài phạm vi
+  (D-136 vừa đổi phần delta). Test (1) vì vậy so số commit có hiệu ứng với số commit của cùng lần đổi khi giảm chuyển
+  động: phải bằng nhau. K1 (bản cũ): 27 so với 2, đỏ.
