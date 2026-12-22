@@ -60,6 +60,9 @@ export const COMMITS_PER_EVENT_MIN_RANGE = 0.05;
 /** Lượt có độ trễ vượt ngưỡng này bị đánh dấu (README, mục `render-burst`). */
 export const LAG_THRESHOLD_MS = 500;
 
+/** Mức sàn của ⚠ cho độ trễ: dao động dưới 100 ms (vài frame) là nhiễu lịch của Node/CDP, không phải máy bận. */
+export const LAG_MIN_RANGE_MS = 100;
+
 /** Trễ đọc số: phần `elapsedMs` vượt cửa sổ đo. */
 export function readLagMs(run: BurstRun): number {
   return run.elapsedMs - run.durationMs;
@@ -129,8 +132,8 @@ function describeActions(group: readonly BurstRun[]): Record<string, Described> 
   return describeCounts(group.map((run) => run.actions));
 }
 
-function describeOrNull(values: readonly number[]): Described | null {
-  return values.length === 0 ? null : describe(values);
+function describeOrNull(values: readonly number[], minRange?: number): Described | null {
+  return values.length === 0 ? null : describe(values, minRange);
 }
 
 export function summarizeBurst(runs: readonly BurstRun[]): ConditionSummary[] {
@@ -164,11 +167,12 @@ export function summarizeBurst(runs: readonly BurstRun[]): ConditionSummary[] {
         loafDurationMs: describe(group.map((run) => run.loafDurationMs)),
         loafBlockingMs: describe(group.map((run) => run.loafBlockingMs)),
         rafFps: describe(group.map((run) => (run.rafFrames * 1000) / run.durationMs)),
-        readLagMs: describe(group.map(readLagMs)),
+        readLagMs: describe(group.map(readLagMs), LAG_MIN_RANGE_MS),
         orderBacklog: describe(group.map((run) => run.orderBacklog)),
         events: describeCounts(group.map((run) => run.eventsByName)),
         pausedLagMs: describeOrNull(
           group.flatMap((run) => (run.pausedLagMs === null ? [] : [run.pausedLagMs])),
+          LAG_MIN_RANGE_MS,
         ),
         laggingRuns: group.filter(isLagging).length,
         actions: describeActions(group),
@@ -256,7 +260,7 @@ export function runTable(runs: readonly BurstRun[]): string {
     return [
       String(index + 1),
       run.page,
-      BATCH_LABEL[run.batch],
+      run.kind === 'baseline' ? 'nền (paused)' : BATCH_LABEL[run.batch],
       run.warmup ? 'khởi động' : '',
       String(run.orderEvents),
       String(run.byId[primary]?.commits ?? 0),

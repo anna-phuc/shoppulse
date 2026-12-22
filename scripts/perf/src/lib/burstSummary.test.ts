@@ -187,3 +187,18 @@ describe('sự kiện không phải đơn', () => {
     );
   });
 });
+
+describe('bảng từng lượt và ⚠ của độ trễ', () => {
+  it('lượt nền ghi "nền (paused)", không ghi điều kiện batch', () => {
+    expect(runTable([run({ kind: 'baseline', pausedLagMs: null })])).toContain(
+      '| 1 | orders | nền (paused) |',
+    );
+  });
+
+  it('độ trễ lệch vài ms không bị ⚠; lệch từ 100 ms thì có', () => {
+    const lag = (elapsed: readonly number[]) =>
+      summarizeBurst(elapsed.map((elapsedMs) => run({ elapsedMs })))[0]?.readLagMs.unstable;
+    expect(lag([10_005, 10_006, 10_015])).toBe(false);
+    expect(lag([16_400, 16_600, 17_900])).toBe(true);
+  });
+});
