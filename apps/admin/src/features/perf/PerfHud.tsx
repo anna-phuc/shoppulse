@@ -51,8 +51,8 @@ function PerfHudPanel() {
       aria-label="Bộ đếm render"
       style={{ position: 'fixed', insetInlineEnd: 16, insetBlockEnd: 16, zIndex: 1100 }}
     >
-      {/* Khung tự vẽ bằng token thay vì AntD `Card`: `Card` kéo theo `Tabs` (~45 KB) vào chunk dùng chung của
-          mọi trang trong shell, kể cả trang vốn không dùng `Card` (Orders, Inventory, Inbox). */}
+      {/* Khung tự vẽ bằng token thay vì AntD `Card`: `Card` kéo theo `Tabs` vào chunk dùng chung của mọi
+          trang trong shell, làm trang vốn không dùng `Card` (Orders, Inventory, Inbox) tăng 43 KB thô (D-124). */}
       <div
         style={{
           width: 320,

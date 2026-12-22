@@ -1766,7 +1766,9 @@ Bổ sung (T10), không đổi mục 1–5:
     trong danh sách thật sự khác nhau và đạt 4,5:1 ở theme đặt nó.
   - Customer: `contrastThreshold: 4.5` (MUI chọn chữ tối khi chữ trắng < 4,5:1: Chip info/warning); Fab chat chỉ
     render `Badge` khi có tin chưa đọc (Badge ẩn vẫn giữ số cũ trong DOM).
-  - HUD vẽ khung bằng token thay `Card`: `Card` kéo `Tabs` (~45 KB thô) vào chunk shell của mọi trang.
+  - HUD vẽ khung bằng token thay `Card`: `Card` kéo `Tabs` vào chunk shell, làm Orders, Inventory, Inbox (trang
+    vốn không dùng `Card`) tăng 43,4 KB thô (~13 KB gzip ước lượng), đo bằng `bundle --compare` giữa 6824a63^ và
+    6824a63 (build cùng env).
 - **Ghi nhận, không sửa ở đây:** Admin không có live region cho đơn mới (feed Overview, bảng Orders trang 1) và
   cho đổi trạng thái tới từ realtime (tab/admin khác); chỉ thao tác của chính mình có `message` (role `alert`).
   Làm ở PR live region riêng (D-125).
