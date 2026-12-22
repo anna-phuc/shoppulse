@@ -31,3 +31,26 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+
+/*
+ * Ô giữ chỗ của thẻ đang tải (KpiCardSkeleton): chữ mẫu từ `data-sample` chiếm đúng hộp dòng như chữ thật
+ * nhưng bị ẩn; chỉ thanh xám (::after) hiện ra. `visibility` của con ghi đè được của cha.
+ */
+.placeholder {
+  position: relative;
+  display: inline-block;
+  visibility: hidden;
+}
+
+.placeholder::before {
+  content: attr(data-sample);
+}
+
+.placeholder::after {
+  position: absolute;
+  inset: 20% 0;
+  border-radius: 4px;
+  background: var(--ant-color-fill-secondary, rgb(0 0 0 / 6%));
+  content: '';
+  visibility: visible;
+}
