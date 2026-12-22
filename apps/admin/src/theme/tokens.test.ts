@@ -25,8 +25,8 @@ describe('theme tokens', () => {
     'colorLinkActive',
     // Chỉ theme tối đặt: chữ màu thương hiệu (logo); theme sáng dùng màu thương hiệu gốc.
     'colorPrimaryText',
-    // Chỉ theme sáng đặt: đỏ dùng cả làm chữ (nút danger, Tag lỗi, lỗi form) và nền nút danger chính chữ
-    // trắng; theme tối chỉ đổi đỏ trong Button và Tag (component token).
+    // Cả hai theme đặt, khác giá trị: sáng red-7 (chữ đỏ và nền nút danger chính chữ trắng); tối là seed red-4,
+    // algorithm tối pha thành đỏ sáng cho chữ (D-127). Test bên dưới vì thế phủ cả `colorError` của theme tối.
     'colorError',
   ] as const;
 
