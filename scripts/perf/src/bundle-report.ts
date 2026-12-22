@@ -5,7 +5,10 @@
  * Build trước bằng `pnpm -F @shoppulse/perf build:deploy` (bản giống deploy: Admin có demo tools). Xem module
  * nào nằm ở đâu: `pnpm -F @shoppulse/admin exec next analyze` (Turbopack, có sẵn trong Next 16).
  *
- *   node src/bundle-report.ts [--compare results/<file>-bundle.json]
+ *   node src/bundle-report.ts [--compare results/<file>-bundle.json] [--root <checkout khác>]
+ *
+ * `--root`: đọc `.next` của một checkout khác (ví dụ worktree của `main` đã build cùng env), để có file
+ * `.json` của `main` mà `--compare`. Gzip/brotli là ước lượng tự nén từng chunk, không phải số server gửi.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -15,11 +18,13 @@ import { brotliCompressSync, gzipSync } from 'node:zlib';
 import {
   buildBundleReport,
   compareReports,
+  crossCheckRaw,
   kb,
   parseRouteBundleStats,
   signedKb,
   type BundleReport,
   type ChunkSize,
+  type RawMismatch,
 } from './lib/bundle.ts';
 import { REPO_ROOT, RESULTS_DIR } from './lib/env.ts';
 import {
@@ -32,19 +37,24 @@ import {
 import { warningsSection } from './lib/warnings.ts';
 import { table } from './lib/markdown.ts';
 
-const { values } = parseArgs({ options: { compare: { type: 'string' } } });
+const { values } = parseArgs({
+  options: { compare: { type: 'string' }, root: { type: 'string' } },
+});
+const root = path.resolve(values.root ?? REPO_ROOT);
+const external = root !== path.resolve(REPO_ROOT);
+const mismatches: Array<RawMismatch & { app: string }> = [];
 
 function reportFor(app: 'admin' | 'customer'): BundleReport {
-  const appDir = path.join(REPO_ROOT, 'apps', app);
+  const appDir = path.join(root, 'apps', app);
   const statsFile = path.join(appDir, '.next/diagnostics/route-bundle-stats.json');
   if (!existsSync(statsFile)) {
     throw new Error(
-      `Không có ${path.relative(REPO_ROOT, statsFile)}. Chạy pnpm -F @shoppulse/perf build:deploy trước. Nếu bản Next mới đổi tên file này, dùng "next analyze --output" rồi "next analyze export".`,
+      `Không có ${statsFile}. Chạy pnpm -F @shoppulse/perf build:deploy trước. Nếu bản Next mới đổi tên file này, dùng "next analyze --output" rồi "next analyze export".`,
     );
   }
   const stats = parseRouteBundleStats(JSON.parse(readFileSync(statsFile, 'utf8')));
   const cache = new Map<string, ChunkSize>();
-  return buildBundleReport(app, stats, (chunkPath) => {
+  const report = buildBundleReport(app, stats, (chunkPath) => {
     let size = cache.get(chunkPath);
     if (!size) {
       const buf = readFileSync(path.join(appDir, chunkPath));
@@ -57,19 +67,29 @@ function reportFor(app: 'admin' | 'customer'): BundleReport {
     }
     return size;
   });
+  mismatches.push(...crossCheckRaw(stats, report).map((m) => ({ app, ...m })));
+  return report;
 }
 
 const reports = [reportFor('admin'), reportFor('customer')];
-const marker = readBuildMarker();
-const git = gitState();
-const warnings = collectWarnings('deploy');
+// Checkout khác: không có marker của @shoppulse/perf; ghi HEAD của chính checkout đó.
+const marker = external ? null : readBuildMarker();
+const git = external ? gitState(root) : gitState();
+const warnings = external ? [] : collectWarnings('deploy');
 const stamp = new Date().toISOString().replaceAll(':', '-');
 
 const sections = reports.map(
   (report) => `### ${report.app === 'admin' ? 'Admin' : 'Customer'}
 
 ${table(
-  ['Route', 'Chunk', 'Thô (KB)', 'Gzip (KB)', 'Brotli (KB)', 'Riêng route, thô (KB)'],
+  [
+    'Route',
+    'Chunk',
+    'Thô (KB)',
+    'Gzip (KB, ước lượng mức 9)',
+    'Brotli (KB, ước lượng mức 11)',
+    'Riêng route, thô (KB)',
+  ],
   report.routes.map((r) => [
     r.route,
     String(r.chunks),
@@ -89,7 +109,16 @@ if (values.compare) {
     .reports;
   const deltas = compareReports(before, reports);
   compareSection = `\n## So với ${path.basename(values.compare)}\n\n${table(
-    ['App', 'Route', 'Thô trước', 'Thô sau', 'Δ thô', 'Gzip trước', 'Gzip sau', 'Δ gzip'],
+    [
+      'App',
+      'Route',
+      'Thô trước',
+      'Thô sau',
+      'Δ thô',
+      'Gzip trước (ước lượng)',
+      'Gzip sau (ước lượng)',
+      'Δ gzip',
+    ],
     deltas.map((d) => [
       d.app,
       d.route,
@@ -103,20 +132,32 @@ if (values.compare) {
   )}\n`;
 }
 
+const sourceNote = external ? ` của checkout ${root}` : '';
+const crossCheckLine =
+  mismatches.length === 0
+    ? 'khớp từng byte ở mọi route.'
+    : `⚠ LỆCH ở ${String(mismatches.length)} route: ${mismatches
+        .map((m) => `${m.app} ${m.route} tự cộng ${String(m.ours)} B, Next ${String(m.next)} B`)
+        .join('; ')}.`;
+
 const md = `# Bundle ${stamp}
 
 ${warningsSection(warnings)}
 
-- Nguồn: \`.next/diagnostics/route-bundle-stats.json\` (Next 16, Turbopack). "First load" = mọi chunk JS route cần lúc tải đầu. Next ≤ 15 in cột này đã nén gzip; ở đây ghi cả thô, gzip (mức 9) và brotli.
-- Admin: ${formatVersions(appVersions('admin'))}; Customer: ${formatVersions(appVersions('customer'))}
-- Build: ${marker ? `${marker.profile ? 'CÓ --profile (không phải bản deploy)' : 'giống deploy'}, demo tools, ${marker.builtAt}, git ${marker.gitHead}${marker.gitDirty ? ' (dirty)' : ''}` : 'không rõ (không phải build của @shoppulse/perf)'}; git lúc đo ${git.head}${git.dirty ? ' (dirty)' : ''}
+- Nguồn: \`.next/diagnostics/route-bundle-stats.json\` (Next 16, Turbopack)${sourceNote}. "First load" = mọi chunk JS route cần lúc tải đầu. Next ≤ 15 in cột này đã nén gzip; ở đây ghi thô (byte trên đĩa) và hai số **ước lượng**: gzip mức 9 và brotli mức 11 tự nén từng chunk bằng \`node:zlib\`, không phải số server gửi (server nén cả gói theo mức của nó).
+- Đối chiếu thô với \`firstLoadUncompressedJsBytes\` của Next: ${crossCheckLine}
+- Admin: ${formatVersions(appVersions('admin', root))}; Customer: ${formatVersions(appVersions('customer', root))}
+- Build: ${external ? 'build ngoài @shoppulse/perf (cùng env với build:deploy)' : marker ? `${marker.profile ? 'CÓ --profile (không phải bản deploy)' : 'giống deploy'}, demo tools, ${marker.builtAt}, git ${marker.gitHead}${marker.gitDirty ? ' (dirty)' : ''}` : 'không rõ (không phải build của @shoppulse/perf)'}; git ${external ? 'của checkout' : 'lúc đo'} ${git.head}${git.dirty ? ' (dirty)' : ''}
 
 ${sections.join('\n\n')}
 ${compareSection}`;
 
 mkdirSync(RESULTS_DIR, { recursive: true });
 const base = path.join(RESULTS_DIR, `${stamp}-bundle`);
-writeFileSync(`${base}.json`, `${JSON.stringify({ marker, git, warnings, reports }, null, 2)}\n`);
+writeFileSync(
+  `${base}.json`,
+  `${JSON.stringify({ root, marker, git, warnings, mismatches, reports }, null, 2)}\n`,
+);
 writeFileSync(`${base}.md`, md);
 console.log(md);
 console.log(`[perf] Kết quả: ${base}.md và .json (dùng .json cho --compare lần sau)`);

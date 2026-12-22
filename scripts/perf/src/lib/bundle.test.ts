@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildBundleReport,
   compareReports,
+  crossCheckRaw,
   parseRouteBundleStats,
   signedKb,
   type ChunkSize,
@@ -113,5 +114,24 @@ describe('signedKb', () => {
     expect(signedKb(4096, 1024)).toBe('−3,0');
     expect(signedKb(10, 10)).toBe('0,0');
     expect(signedKb(null, 10)).toBe('–');
+  });
+});
+
+describe('crossCheckRaw', () => {
+  it('tổng thô tự cộng khớp firstLoadUncompressedJsBytes → không lệch', () => {
+    expect(crossCheckRaw(stats, buildBundleReport('admin', stats, sizeOf))).toEqual([]);
+  });
+
+  it('lệch (thiếu chunk hoặc Next tính khác) → liệt kê route, số tự cộng và số Next', () => {
+    const wrong = parseRouteBundleStats([
+      {
+        route: '/orders',
+        firstLoadUncompressedJsBytes: 4000,
+        firstLoadChunkPaths: ['a.js', 'b.js'],
+      },
+    ]);
+    expect(crossCheckRaw(wrong, buildBundleReport('admin', wrong, sizeOf))).toEqual([
+      { route: '/orders', ours: 3000, next: 4000 },
+    ]);
   });
 });

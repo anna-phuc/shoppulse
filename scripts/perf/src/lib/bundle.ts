@@ -78,6 +78,25 @@ export function buildBundleReport(
   return { app, routes, shared: { chunks: sharedPaths.length, ...sum(sharedPaths) } };
 }
 
+export type RawMismatch = { route: string; ours: number; next: number };
+
+/**
+ * Đối chiếu tổng thô tự cộng với `firstLoadUncompressedJsBytes` Next ghi cho từng route. Lệch nghĩa là
+ * đọc sai danh sách chunk (hoặc Next đổi cách tính): số gzip/brotli suy từ đó cũng sai.
+ */
+export function crossCheckRaw(
+  stats: readonly RouteBundleStat[],
+  report: BundleReport,
+): RawMismatch[] {
+  const ours = new Map(report.routes.map((r) => [r.route, r.raw]));
+  return stats.flatMap((s) => {
+    const raw = ours.get(s.route);
+    return raw === s.firstLoadUncompressedJsBytes
+      ? []
+      : [{ route: s.route, ours: raw ?? 0, next: s.firstLoadUncompressedJsBytes }];
+  });
+}
+
 export type RouteDelta = {
   app: string;
   route: string;

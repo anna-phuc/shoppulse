@@ -127,5 +127,20 @@ giữa chừng không. Báo cáo HTML từng lượt nằm cạnh `summary.md`.
 ## `bundle`
 
 Đọc `.next/diagnostics/route-bundle-stats.json` (Next 16 không còn in cột "First Load JS" sau `next build`),
-cộng mọi chunk JS route cần lúc tải đầu, ghi thô, gzip (mức 9) và brotli. "Dùng chung" là phần mọi route
-cùng tải. `--compare` so với một file `.json` trước đó.
+cộng mọi chunk JS route cần lúc tải đầu. Thô là byte trên đĩa và được đối chiếu với
+`firstLoadUncompressedJsBytes` của Next (lệch thì báo ⚠). Gzip (mức 9) và brotli (mức 11) là **ước lượng**
+tự nén từng chunk, không phải số server gửi. "Dùng chung" là phần mọi route cùng tải. `--compare` so với một
+file `.json` trước đó.
+
+So với `main`: build `main` ở một worktree khác cùng env với `build:deploy`, rồi đọc bằng `--root`:
+
+```bash
+git worktree add ../main-bundle origin/main && (cd ../main-bundle && pnpm install --frozen-lockfile)
+(cd ../main-bundle && NEXT_PUBLIC_API_URL=http://localhost:4400 NEXT_PUBLIC_WS_URL=http://localhost:4400 \
+  NEXT_PUBLIC_DEMO_TOOLS=true pnpm -F @shoppulse/admin exec next build)
+(cd ../main-bundle && NEXT_PUBLIC_API_URL=http://localhost:4400 NEXT_PUBLIC_WS_URL=http://localhost:4400 \
+  pnpm -F @shoppulse/customer exec next build)
+pnpm -F @shoppulse/perf bundle --root ../main-bundle     # ghi results/<…>-bundle.json của main
+pnpm -F @shoppulse/perf build:deploy && pnpm -F @shoppulse/perf bundle --compare results/<…main…>-bundle.json
+git worktree remove ../main-bundle
+```

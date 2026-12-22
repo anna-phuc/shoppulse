@@ -30,9 +30,9 @@ function run(command: string, args: string[]): string | null {
   }
 }
 
-export function gitState(): { head: string; dirty: boolean } {
-  const head = run('git', ['-C', REPO_ROOT, 'rev-parse', '--short', 'HEAD']) ?? 'unknown';
-  const status = run('git', ['-C', REPO_ROOT, 'status', '--porcelain']) ?? '';
+export function gitState(root = REPO_ROOT): { head: string; dirty: boolean } {
+  const head = run('git', ['-C', root, 'rev-parse', '--short', 'HEAD']) ?? 'unknown';
+  const status = run('git', ['-C', root, 'status', '--porcelain']) ?? '';
   return { head, dirty: status !== '' };
 }
 
@@ -95,9 +95,9 @@ export function collectWarnings(expect: 'profile' | 'deploy'): string[] {
 export type AppVersions = { next: string; react: string; reactDom: string };
 
 /** Phiên bản Next/React thật sự cài cho app (đọc `node_modules`, không đọc khoảng semver). */
-export function appVersions(app: 'admin' | 'customer'): AppVersions {
+export function appVersions(app: 'admin' | 'customer', root = REPO_ROOT): AppVersions {
   const version = (pkg: string) => {
-    const file = path.join(REPO_ROOT, 'apps', app, 'node_modules', pkg, 'package.json');
+    const file = path.join(root, 'apps', app, 'node_modules', pkg, 'package.json');
     if (!existsSync(file)) return 'unknown';
     return (JSON.parse(readFileSync(file, 'utf8')) as { version?: string }).version ?? 'unknown';
   };
