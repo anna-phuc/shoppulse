@@ -59,6 +59,31 @@ khi `NODE_ENV=production`, khi URL không phải `file:…db` hoặc file nằm 
 Các lệnh khác: `pnpm build`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm format`.
 Chạy riêng một app/package: `pnpm -F @shoppulse/<tên> <script>`.
 
+## Chạy bằng Docker Compose (một lệnh)
+
+Không cần Node hay pnpm trên máy, chỉ cần Docker (Compose v2). Lần đầu build 3 image mất vài phút.
+
+```bash
+docker compose up --build
+```
+
+| App             | URL                          |
+| --------------- | ---------------------------- |
+| Admin Dashboard | http://localhost:3000/admin  |
+| Customer Portal | http://localhost:3001        |
+| Server          | http://localhost:4000/health |
+
+- Đăng nhập bằng nút "Dùng tài khoản demo" hoặc tài khoản demo ở bảng trên.
+- Dùng cùng cổng với `pnpm dev`: tắt cái này trước khi chạy cái kia.
+- `JWT_SECRET` được sinh ngẫu nhiên ở lần chạy đầu và lưu trong volume `shoppulse-data` cùng DB. Không cần tạo
+  `.env`. Dữ liệu và phiên đăng nhập giữ qua `docker compose restart`/`down`/`up`.
+- Xoá sạch dữ liệu (DB + secret): `docker compose down -v`.
+- `NEXT_PUBLIC_*` được nhúng lúc build image (`docker/web.Dockerfile`): đổi cổng hay URL server thì sửa
+  `docker-compose.yml` rồi `docker compose build`.
+- Server trong compose chạy `NODE_ENV=development` để cookie refresh dùng `SameSite=Lax`, không `Secure`, trên
+  http://localhost (D-130). Bản production dùng `Secure; SameSite=None; Partitioned` (D-114).
+- Kiểm nhanh sau khi chạy: `docker/smoke.sh` (3 URL, CORS, cookie, refresh, secret không nằm trong log).
+
 ## Production (T22A)
 
 Server chạy trên Railway bằng `apps/server/Dockerfile` (D-113, D-115), Admin trên Vercel. Container khởi
