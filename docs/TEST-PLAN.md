@@ -380,6 +380,8 @@ Quan sát (đã ghi vào D-122, không phải lỗi so với SPEC):
   3. Ô tìm kiếm có đúng mã, kiểm sau lần đồng bộ URL → ô.
   4. Đọc cả ba (URL, ô, mã các dòng) trong một lần đọc của trang. Ba bước trên thử lại riêng từng bước, nên một
      trang dao động giữa hai trạng thái có thể cho mỗi bước qua ở một thời điểm khác (mutant M4 dưới đây).
+     Plan ban đầu chỉ có bước 1–3. Bước 4 thêm sau khi chạy mutation: ba bước lẻ bỏ lọt M4 3/3, vì mỗi bước qua
+     ở một thời điểm khác nhau. `expect.poll` dùng timeout mặc định của `expect`, không chờ cố định, không retry.
 
   Lỗi app (gõ tiếp ngay sau Enter hoặc sau debounce thì mất chữ) sửa ở PR `fix/admin-search-sync` (D-129).
 
@@ -402,3 +404,7 @@ Quan sát (đã ghi vào D-122, không phải lỗi so với SPEC):
   | T2 | Bỏ kiểm giá trị ô | M4 lọt 3/3 |
   | T3 | Bỏ "đúng một dòng" (còn `toHaveCount(1)` theo mã như cũ) | Chỉ M3 lọt 3/3. M1 vẫn bị bước URL bắt |
   | T4 | Chỉ giữ bước 1 và 3 (bỏ bước 2 và 4), CPU 4×, `--repeat-each=30` | Đỏ 0/30 (tần suất quan sát được, không phải ngưỡng) |
+  | T5 | Bỏ bước 4 (giữ bước 1–3) | M4 lọt 3/3. Test đầy đủ cùng bản build M4: đỏ 3/3 ở bước 4 |
+
+  M5 (30/30 xanh so với 1/30 đỏ của test cũ) và T4 (0/30) không có ý nghĩa thống kê: lỗi gốc hiếm, 30 lượt
+  không đủ để phân biệt. Bằng chứng chính là M1–M4, T1–T5 và cơ chế lỗi đã tái hiện.
