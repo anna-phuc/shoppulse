@@ -11,3 +11,7 @@ CLAUDE.md
 # Prisma Client sinh tự động (apps/server, T03)
 apps/server/generated
 apps/server/test/.tmp
+
+# Kết quả đo và bản build --profile của scripts/perf (đã gitignore, T21)
+scripts/perf/results
+scripts/perf/.profile
