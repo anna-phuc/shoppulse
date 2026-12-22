@@ -176,6 +176,62 @@ describe('theme tokens', () => {
       expect(THEMES.dark.token?.colorError).toBe(theme.getDesignToken().red4);
     });
 
+    // Trạng thái hover/active (D-134). Component token của antd (`defaultHoverColor`, `itemActiveColorHover`…) mặc
+    // định tính từ token **toàn cục** (`getDefaultComponentToken(component, realToken)`), không từ ghi đè cùng tên
+    // trong `components.Button`; fallback dưới đây theo đúng thứ tự đó.
+    it.each(THEME_MODES)('%s: nút primary khi hover và active: chữ trên nền nút', (mode) => {
+      const t = theme.getDesignToken(THEMES[mode]);
+      const button = THEMES[mode].components?.Button;
+      const text = button?.primaryColor ?? t.colorTextLightSolid;
+      const states = [
+        ['hover', button?.colorPrimaryHover ?? t.colorPrimaryHover],
+        ['active', button?.colorPrimaryActive ?? t.colorPrimaryActive],
+      ] as const;
+      for (const [state, bg] of states) {
+        expect(contrastRatio(text, bg), `${mode} ${state} ${bg}`).toBeGreaterThanOrEqual(AA);
+      }
+    });
+
+    it.each(THEME_MODES)(
+      '%s: nút default khi hover và active: chữ trên nền container và nền nổi',
+      (mode) => {
+        const t = theme.getDesignToken(THEMES[mode]);
+        const button = THEMES[mode].components?.Button;
+        const states = [
+          ['hover', button?.defaultHoverColor ?? t.colorPrimaryHover],
+          ['active', button?.defaultActiveColor ?? t.colorPrimaryActive],
+        ] as const;
+        for (const [state, color] of states) {
+          for (const bg of [t.colorBgContainer, t.colorBgElevated]) {
+            expect(
+              contrastRatio(color, bg),
+              `${mode} ${state} ${color} trên ${bg}`,
+            ).toBeGreaterThanOrEqual(AA);
+          }
+        }
+      },
+    );
+
+    it.each(THEME_MODES)('%s: số trang đang chọn của Pagination khi hover', (mode) => {
+      const t = theme.getDesignToken(THEMES[mode]);
+      const color =
+        THEMES[mode].components?.Pagination?.itemActiveColorHover ?? t.colorPrimaryHover;
+      expect(contrastRatio(color, t.colorBgContainer), `${mode} ${color}`).toBeGreaterThanOrEqual(
+        AA,
+      );
+    });
+
+    it.each(THEME_MODES)('%s: link khi hover và active trên nền container và nền nổi', (mode) => {
+      const t = theme.getDesignToken(THEMES[mode]);
+      for (const color of [t.colorLinkHover, t.colorLinkActive]) {
+        for (const bg of [t.colorBgContainer, t.colorBgElevated]) {
+          expect(contrastRatio(color, bg), `${mode} ${color} trên ${bg}`).toBeGreaterThanOrEqual(
+            AA,
+          );
+        }
+      }
+    });
+
     it.each(THEME_MODES)('%s: placeholder trên nền ô nhập', (mode) => {
       const t = theme.getDesignToken(THEMES[mode]);
       expect(contrastRatio(t.colorTextPlaceholder, t.colorBgContainer)).toBeGreaterThanOrEqual(AA);
