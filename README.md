@@ -7,15 +7,15 @@ A real-time sales dashboard and customer portal: orders, KPIs, inventory and cha
 
 ![ShopPulse demo: changing an order status, a burst of new orders, and a simulated 10-second outage](docs/demo.gif)
 
-| | Link |
-| --- | --- |
-| Admin dashboard | <https://shoppulseanna.vercel.app/admin> |
-| Customer portal | CUSTOMER_URL_TBD |
+|                                                                        | Link                                                          |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------- |
+| Admin dashboard                                                        | <https://shoppulseanna.vercel.app/admin>                      |
+| Customer portal                                                        | CUSTOMER_URL_TBD                                              |
 | API health (opening this wakes the server, first hit may take 30–60 s) | <https://shoppulse-production-1d4c293a.up.railway.app/health> |
 
-| Role | Email | Password |
-| --- | --- | --- |
-| Admin | `admin@shoppulse.dev` | `Admin@12345` |
+| Role     | Email                 | Password      |
+| -------- | --------------------- | ------------- |
+| Admin    | `admin@shoppulse.dev` | `Admin@12345` |
 | Customer | `khach@shoppulse.dev` | `Khach@12345` |
 
 Or click **"Dùng tài khoản demo"** (Use demo account) on either sign-in page. These are public demo accounts.
@@ -66,14 +66,14 @@ flowchart LR
   ST -.-> S
 ```
 
-| Part | Stack |
-| --- | --- |
-| Admin | Next.js 16 (App Router), Ant Design 6, Redux Toolkit + RTK Query, Recharts |
+| Part            | Stack                                                                                      |
+| --------------- | ------------------------------------------------------------------------------------------ |
+| Admin           | Next.js 16 (App Router), Ant Design 6, Redux Toolkit + RTK Query, Recharts                 |
 | Customer portal | Next.js 16 (App Router), MUI 9 (CSS variables, dark mode), Context API, Vietnamese/English |
-| Server | Express 5, Socket.IO 4, Prisma 7 + SQLite (better-sqlite3), Zod |
-| Shared | TypeScript (strict), pnpm + Turborepo monorepo |
-| Testing | Vitest, React Testing Library, MSW, Playwright, axe-core |
-| Hosting | Both frontends on Vercel, server on Railway (Docker, persistent volume) |
+| Server          | Express 5, Socket.IO 4, Prisma 7 + SQLite (better-sqlite3), Zod                            |
+| Shared          | TypeScript (strict), pnpm + Turborepo monorepo                                             |
+| Testing         | Vitest, React Testing Library, MSW, Playwright, axe-core                                   |
+| Hosting         | Both frontends on Vercel, server on Railway (Docker, persistent volume)                    |
 
 ## Design decisions
 
