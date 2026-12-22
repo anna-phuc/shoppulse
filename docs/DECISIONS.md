@@ -2037,3 +2037,13 @@ Bổ sung (T10), không đổi mục 1–5:
   trả focus, mở lại không tải lại; tải trước khi trỏ chuột; Drawer mobile giữ `aria-modal` và focus trap; mở khi đang
   tải bằng Fab và bằng "Hỏi shop"; lỗi rồi "Thử lại"). Mutant C1–C8: TEST-PLAN §5.10.
 - **Không làm:** socket.io-client của Customer ở `/login` (Q38 mục e, chỉ ghi nhận).
+- **Số đo bundle** (`bundle --compare`, cùng env `build:deploy`; BASE `3af1350` → nhánh `617873f`; S1 BASE, S2 nhánh, S4
+  BASE lại = S1 từng byte; ổ khoảng 5 GB). First-load JS, thô / gzip ước lượng (KB):
+  - `/orders`: 1018,6 → 929,1 (−89,5) / 317,3 → 289,1 (**−28,2**);
+  - `/orders/[id]`: 1022,4 → 933,2 (−89,3) / 317,9 → 289,8 (**−28,1**);
+  - `/account`: 1006,2 → 978,2 (−28,0) / 313,6 → 304,3 (−9,3);
+  - `/login`: 880,9 → 881,0 (+0,1) / 271,3 → 271,5 (+0,1 theo bảng so sánh); Admin không đổi.
+  - Verdict Q38 (≥ 20 KB gzip ở `/orders` và `/orders/[id]`): **đạt**.
+- **Lighthouse mobile (tham khảo):** một phiên mỗi bản, 3 lượt; máy chạy pin, ổ < 10 GB (Q35). `customer-orders`:
+  Performance 91 → 93, LCP 3,51 → 3,21 s. `customer-order-detail`: 90 → 91, LCP 3,70 → 3,55 s. Accessibility 98 / 96
+  và CLS 0 không đổi.
