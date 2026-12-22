@@ -1982,3 +1982,28 @@ Bổ sung (T10), không đổi mục 1–5:
   - E2E `a11y.spec.ts`: `/admin/login` khi lỗi validate đang hiện (submit rỗng bằng Enter, không gửi request
     đăng nhập), sáng và tối.
   - Mutant M1a–M9: xem TEST-PLAN 5.8.
+
+## D-133 – Thẻ KPI đang tải cùng cấu trúc với thẻ thật: Overview không dịch layout (PR `perf/admin-overview-cls`)
+- **Bối cảnh:** Lighthouse mobile T21 (D-124, 412 × 823) đo CLS **0,145** ở `/admin`, cả 5 lượt như nhau. Audit
+  `layout-shifts` chỉ có một nguồn: cột thẻ KPI. Skeleton mặc định của `<Card loading>` (đoạn văn giả) thấp hơn thẻ thật
+  (tiêu đề + số 24 px + dòng delta), nên lúc `/kpi/today` về, mọi khối bên dưới bị đẩy xuống. Cố vấn duyệt (Q35):
+  ngưỡng CLS < 0,1.
+- **Cách sửa:** `KpiCardSkeleton` dựng **cùng cấu trúc** với `KpiCard`: `Card` → `Statistic` có tiêu đề thật → dòng số
+  (`.value` trong `ant-statistic-content-value`) → dòng `.delta` có `.deltaValue` và `Typography.Text` như
+  `DeltaIndicator`. Chỉ chữ số được thay bằng ô giữ chỗ.
+  - **Không đặt chiều cao cứng:** ô giữ chỗ là chữ mẫu trong CSS `content: attr(data-sample)`, `visibility: hidden`,
+    nên chiếm đúng hộp dòng của chữ thật cùng cỡ chữ và line-height; thanh xám là `::after` (`visibility: visible`).
+    Chữ mẫu gần bề rộng chữ thật để dòng delta xuống hàng giống thẻ thật khi cột hẹp (xl, 4 cột).
+  - Không dùng `Statistic loading`: Skeleton của nó cao 16 px + padding 16 px, khác dòng số 24 px × 1,5715.
+  - Chữ mẫu không có trong DOM (không bị `getByText` hay trình đọc màn hình bắt); khối giữ chỗ có `aria-hidden`. Thẻ
+    đang tải giữ `aria-busy="true"` và `aria-label` = tiêu đề như trước, thêm `data-metric` để E2E đo cùng một thẻ.
+    Thẻ đang tải vẫn không có `role="group"`: test khác dùng role đó để chờ dữ liệu thật.
+- **Không sửa:** skeleton biểu đồ (đã cố định 280 px), feed và panel sắp hết hàng (dưới màn đầu ở mobile, Lighthouse
+  không thấy dịch). Desktop kiểm bằng E2E 1280 × 800, không đo Lighthouse desktop (Q35).
+- **Test:** `KpiCards.test` (unit: tên, `aria-busy`, tiêu đề thật, cấu trúc giống thẻ thật);
+  `e2e/tests/overview-layout.spec.ts` (giữ `/kpi/today` bằng promise, đo ở 412 × 823 và 1280 × 800: chiều cao mỗi thẻ
+  lệch ≤ 1 px, đỉnh khối biểu đồ không đổi). Mutant S1–S5: TEST-PLAN §5.9.
+- **Số đo (Lighthouse mobile, `admin-overview`, ABBA cấp phiên, 3 lượt mỗi phiên, 6 lượt mỗi bản; máy chạy pin, ổ
+  khoảng 6 GB):** CLS 0,145 (0,145–0,145) ở `8efe7a5` → 0,000 (0,000–0,000) ở nhánh; audit `layout-shifts` của bản
+  mới rỗng. Perf 66 (65–66) → 72 (71–73), chỉ để tham khảo (đo khi ổ < 10 GB và chạy pin, Q35).
+
