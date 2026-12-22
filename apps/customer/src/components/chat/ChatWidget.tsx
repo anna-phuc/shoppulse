@@ -36,8 +36,10 @@ export const FAB_BOTTOM_MOBILE = 'calc(56px + 16px + env(safe-area-inset-bottom)
 const LOADING_BOTTOM_DESKTOP = 96;
 
 /**
- * Mở chat trước khi chunk của panel về (mạng chậm): khung nhỏ cùng chỗ với panel, `role="status"` để trình đọc
- * màn hình đọc "Đang tải…" (Q38). Tải lỗi: báo lỗi + "Thử lại". Panel tới thì Composer tự focus ô nhập.
+ * Mở chat trước khi chunk của panel về (mạng chậm): khung nhỏ cùng chỗ với panel, `role="status"` mang tên
+ * "Chat với shop" để trình đọc màn hình đọc "Đang tải tin nhắn…" (Q38). Tải lỗi: báo lỗi + "Thử lại" (tạo lần
+ * tải mới, Q40). Panel tới thì Composer tự focus ô nhập; nháp điền sẵn ("Hỏi shop") nằm ở ChatState nên còn
+ * nguyên.
  */
 function ChatPanelPending({ failed, onRetry }: { failed: boolean; onRetry: () => void }) {
   const t = useT();
@@ -45,6 +47,7 @@ function ChatPanelPending({ failed, onRetry }: { failed: boolean; onRetry: () =>
     <Paper
       elevation={8}
       role="status"
+      aria-label={t('chat.title')}
       sx={{
         position: 'fixed',
         right: { xs: 16, md: 24 },
@@ -105,7 +108,7 @@ export function ChatWidget() {
   // Mở chat bằng bất kỳ nút nào (Fab, header, BottomNav, chi tiết đơn) mà panel chưa có thì tải. Chỉ chạy khi
   // `open` đổi: tải lỗi thì không tự thử lại liên tục, người dùng bấm "Thử lại" hoặc đóng rồi mở lại.
   useEffect(() => {
-    if (open) loadChatPanel();
+    if (open) void loadChatPanel();
   }, [open]);
 
   const restoreFocus = useCallback(() => {
@@ -175,7 +178,7 @@ export function ChatWidget() {
           onExited={restoreFocus}
         />
       ) : open ? (
-        <ChatPanelPending failed={status === 'failed'} onRetry={loadChatPanel} />
+        <ChatPanelPending failed={status === 'failed'} onRetry={() => void loadChatPanel()} />
       ) : null}
     </>
   );
