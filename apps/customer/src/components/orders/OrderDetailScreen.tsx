@@ -13,6 +13,7 @@ import Typography from '@mui/material/Typography';
 import { orderGroupOf, type OrderDetail } from '@shoppulse/shared-types';
 import Link from 'next/link';
 
+import { preloadChatPanelProps } from '@/components/chat/chatPanelLoader';
 import { useChatDispatch } from '@/contexts/ChatContext';
 import { useT } from '@/contexts/LocaleContext';
 import { useOrder } from '@/hooks/useOrder';
@@ -125,6 +126,7 @@ function OrderBody({ order, pulse }: { order: OrderDetail; pulse: number | null 
         variant="contained"
         size="large"
         startIcon={<ChatBubbleOutlineOutlined />}
+        {...preloadChatPanelProps}
         onClick={() => {
           openChat(t('orders.chatPrefill', { code: order.code }));
         }}

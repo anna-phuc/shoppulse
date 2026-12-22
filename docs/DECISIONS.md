@@ -2007,6 +2007,47 @@ Bổ sung (T10), không đổi mục 1–5:
   khoảng 6 GB):** CLS 0,145 (0,145–0,145) ở `8efe7a5` → 0,000 (0,000–0,000) ở nhánh; audit `layout-shifts` của bản
   mới rỗng. Perf 66 (65–66) → 72 (71–73), chỉ để tham khảo (đo khi ổ < 10 GB và chạy pin, Q35).
 
+## D-135 – Customer: panel chat tải lười, tải trước theo ý định (PR `perf/customer-lazy-chat`)
+- **Bối cảnh:** bước 0 (`_ban-giao/advisor/buoc0-muc1-2.md`): phần chỉ panel chat dùng chiếm khoảng 90 KB thô, khoảng
+  32 KB gzip trong first-load của `/orders` và `/orders/[id]`. Phần lớn là chuỗi TextField của MUI (InputBase, Select,
+  Popover, Menu…), Modal, Drawer, Slide, FocusTrap và khoảng 8,5 KB code chat. Panel chỉ cần khi người dùng mở chat.
+  Cố vấn duyệt ở Q35, Q38, Q40.
+- **Cách làm:**
+  - `ChatPanel.tsx` tách từ `ChatWidget`: khung Paper (desktop) / Drawer (mobile), Esc, và nội dung (header, thông báo
+    kết nối, danh sách tin, đang gõ, ô nhập). `ChatWidget` giữ Fab, Badge, live region và luật trả focus: số tin chưa
+    đọc và thông báo cho trình đọc màn hình có ngay khi vào trang.
+  - `chatPanelLoader.ts` giữ **một promise dùng chung** cho mọi lần gọi (`import('./ChatPanel')` là chỗ import duy
+    nhất). Tải lỗi thì bỏ promise đó: lần gọi sau ("Thử lại", mở lại) tạo `import()` mới. Promise không reject, lỗi
+    nằm ở trạng thái `failed`. Widget đọc trạng thái bằng `useSyncExternalStore`; snapshot ở server là "chưa tải", và
+    loader chỉ chạy trong effect hoặc sự kiện, không chạy khi render.
+  - **Không dùng `next/dynamic`** (lệch plan, duyệt ở Q40): cần tải trước dùng chung promise, cần "Thử lại" sau khi tải
+    lỗi (`React.lazy` giữ lỗi vĩnh viễn), và phải qua 2 rule lint `react-hooks/static-components` và
+    `react-hooks/set-state-in-effect`.
+  - **Tải trước theo ý định** (Q35): `pointerenter`, `focus`, `touchstart` ở Fab, tab Chat của `AppHeader`, mục Chat
+    của `BottomNav` (lệch plan, duyệt ở Q40: lối vào chat chính trên mobile) và nút "Hỏi shop về đơn này". Không tải khi
+    idle: gần như ai vào trang cũng sẽ tải, lợi ích first-load mất.
+  - **Mở trước khi panel về** (Q38): khung nhỏ cùng chỗ panel, `role="status"` tên "Chat với shop", chữ "Đang tải tin
+    nhắn…". Lỗi: "Không tải được tin nhắn…" + "Thử lại". Panel tới thì Composer focus ô nhập như cũ. Nháp điền sẵn của
+    "Hỏi shop" nằm ở ChatState nên còn nguyên qua lần tải. Fab chỉ có `aria-controls` khi panel đã ở trong DOM.
+  - Tải trước lỗi thì im lặng: lần mở sau tạo `import()` mới.
+- **Sửa test có sẵn (Q40):** test (4) T19 của `ChatWidget.test.tsx` đổi `expect(chatDialog()).toBeTruthy()` thành
+  `expect(await screen.findByRole('dialog', { name: 'Chat với shop' })).toBeTruthy()`. Hành vi T19 không đổi, chỉ đổi
+  thời điểm (sau một lần tải). Hai assertion giá trị ô nhập và focus giữ nguyên văn.
+- **Test:** 5 file `ChatWidget.lazy*.test.tsx`, test 1–8 (panel chưa tải khi vào trang; mở bằng Fab tải một lần; Esc,
+  trả focus, mở lại không tải lại; tải trước khi trỏ chuột; Drawer mobile giữ `aria-modal` và focus trap; mở khi đang
+  tải bằng Fab và bằng "Hỏi shop"; lỗi rồi "Thử lại"). Mutant C1–C8: TEST-PLAN §5.11.
+- **Không làm:** socket.io-client của Customer ở `/login` (Q38 mục e, chỉ ghi nhận).
+- **Số đo bundle** (`bundle --compare`, cùng env `build:deploy`; BASE `3af1350` → nhánh `617873f`; S1 BASE, S2 nhánh, S4
+  BASE lại = S1 từng byte; ổ khoảng 5 GB). First-load JS, thô / gzip ước lượng (KB):
+  - `/orders`: 1018,6 → 929,1 (−89,5) / 317,3 → 289,1 (**−28,2**);
+  - `/orders/[id]`: 1022,4 → 933,2 (−89,3) / 317,9 → 289,8 (**−28,1**);
+  - `/account`: 1006,2 → 978,2 (−28,0) / 313,6 → 304,3 (−9,3);
+  - `/login`: 880,9 → 881,0 (+0,1) / 271,3 → 271,5 (+0,1 theo bảng so sánh); Admin không đổi.
+  - Verdict Q38 (≥ 20 KB gzip ở `/orders` và `/orders/[id]`): **đạt**.
+- **Lighthouse mobile (tham khảo):** một phiên mỗi bản, 3 lượt; máy chạy pin, ổ < 10 GB (Q35). `customer-orders`:
+  Performance 91 → 93, LCP 3,51 → 3,21 s. `customer-order-detail`: 90 → 91, LCP 3,70 → 3,55 s. Accessibility 98 / 96
+  và CLS 0 không đổi.
+
 ## D-136 – Thẻ KPI đang tải cao bằng thẻ thật ở MỌI trạng thái delta (PR `fix/admin-kpi-skeleton-delta-states`, sửa D-133)
 - **Bối cảnh:** D-133 dựng skeleton theo trạng thái có số (`.deltaValue` "↑ +00%" + nhãn "so với cùng giờ hôm qua").
   CI của #48 chạy lúc 00:01 giờ VN thì đỏ ở `overview-layout` (run 51114008382 attempt 2): `kpi.service` `getToday`

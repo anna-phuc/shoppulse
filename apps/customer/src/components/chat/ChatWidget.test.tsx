@@ -39,7 +39,7 @@ describe('ChatWidget: test bắt buộc T19', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Hỏi shop về đơn này' }));
 
-    expect(chatDialog()).toBeTruthy();
+    expect(await screen.findByRole('dialog', { name: 'Chat với shop' })).toBeTruthy();
     expect((chatInput() as HTMLTextAreaElement).value).toBe('Đơn SP1024: ');
     await waitFor(() => {
       expect(document.activeElement).toBe(chatInput());

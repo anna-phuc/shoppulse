@@ -6,6 +6,7 @@ import Paper from '@mui/material/Paper';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
+import { preloadChatPanelProps } from '@/components/chat/chatPanelLoader';
 import { useChatDispatch } from '@/contexts/ChatContext';
 import { useT } from '@/contexts/LocaleContext';
 
@@ -51,6 +52,7 @@ export function BottomNav() {
               value={item.value}
               label={t(item.label)}
               icon={item.icon}
+              {...preloadChatPanelProps}
               onClick={() => openChat()}
             />
           ),
