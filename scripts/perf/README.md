@@ -62,6 +62,16 @@ giữ lại chỉ khi nằm trong `[resetAt, resetAt + duration]` theo `performa
 (`src/lib/measureWindow.ts`). LoAF vắt qua mốc cuối bị cắt ở mốc cuối. Số commit bị loại ghi ở
 `droppedCommits` trong JSON.
 
+**Độ trễ từng lượt** (JSON và bảng "Độ trễ", "Từng lượt"):
+
+- _Trễ đọc số_ = `elapsedMs − durationMs`: trang trả lời lệnh đọc số chậm bao lâu sau mốc cuối cửa sổ.
+- _paused → trang nhận_: từ mốc cuối cửa sổ (lúc gửi `paused`) tới lúc main thread xử lý frame
+  `simulator:mode` paused. Đo trong trang bằng một listener gắn vào mọi `WebSocket` lúc tạo (init script
+  của Playwright, không sửa app). Gồm cả thời gian POST tới server, vài ms.
+- Lượt có một trong hai độ trễ **> 500 ms**, hoặc không ghi nhận `paused`, bị đánh dấu ⏱. 500 ms là
+  khoảng 30 frame: trễ hơn mức đó thì người dùng thấy trang đơ, không còn là nhiễu đo. Số của lượt ⏱ vẫn
+  đúng cửa sổ (đã lọc), nên vẫn vào thống kê; độ trễ là một kết quả riêng, không phải lỗi đo.
+
 | Cột                 | Nghĩa                                                                                               |
 | ------------------- | --------------------------------------------------------------------------------------------------- |
 | Sự kiện đơn         | `order:created` + `order:updated` trang nhận qua WebSocket trong cửa sổ đo                          |

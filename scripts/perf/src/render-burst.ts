@@ -23,7 +23,14 @@ import {
   type BurstPage,
   type RenderBurstOptions,
 } from './lib/args.ts';
-import { burstTables, summarizeBurst, type BurstRun } from './lib/burstSummary.ts';
+import {
+  LAG_THRESHOLD_MS,
+  burstTables,
+  isLagging,
+  runTable,
+  summarizeBurst,
+  type BurstRun,
+} from './lib/burstSummary.ts';
 import {
   ADMIN_URL,
   DEMO,
@@ -61,7 +68,29 @@ declare global {
   interface Window {
     __SHOPPULSE_PERF__?: PerfBridge;
     __perfProbe?: Probe;
+    /** Mốc (`performance.now()`) trang xử lý frame `simulator:mode` paused; xem `trackPausedFrames`. */
+    __perfPausedAt?: number[];
   }
+}
+
+/**
+ * Chạy trước mã của trang: mọi WebSocket ghi lại lúc main thread xử lý frame `simulator:mode` paused.
+ * Listener gắn trong constructor nên chạy cùng task với handler của socket.io (ngay trước nó), tức là
+ * đúng lúc trang "nhận" sự kiện. Chỉ đo, không đổi hành vi socket.
+ */
+function trackPausedFrames(): void {
+  const Native = window.WebSocket;
+  window.WebSocket = class extends Native {
+    constructor(url: string | URL, protocols?: string | string[]) {
+      super(url, protocols);
+      this.addEventListener('message', (event: MessageEvent) => {
+        const data: unknown = event.data;
+        if (typeof data !== 'string') return;
+        if (!data.includes('"simulator:mode"') || !data.includes('"paused"')) return;
+        (window.__perfPausedAt ??= []).push(performance.now());
+      });
+    }
+  };
 }
 
 const options = parseRenderBurstArgs(process.argv.slice(2));
@@ -153,6 +182,16 @@ async function ordersTotal(token: string): Promise<number> {
   return body.total ?? -1;
 }
 
+/** Mốc cuối cửa sổ → lần đầu trang xử lý `paused` sau mốc đó (cùng đồng hồ của trang). */
+function pausedLag(
+  measured: { resetAt: number; pausedAt: readonly number[] },
+  durationMs: number,
+): number | null {
+  const end = measured.resetAt + durationMs;
+  const first = measured.pausedAt.find((t) => t >= end);
+  return first === undefined ? null : first - end;
+}
+
 async function measureRun(args: {
   page: Page;
   cdp: CDPSession;
@@ -212,6 +251,7 @@ async function measureRun(args: {
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
+    window.__perfPausedAt = [];
     window.__SHOPPULSE_PERF__?.reset();
   });
   // Mốc đầu cửa sổ phía Node: ngay sau khi trang đặt lại bộ đếm (lúc này trang còn yên).
@@ -241,6 +281,7 @@ async function measureRun(args: {
       samples: snapshot?.samples ?? [],
       rafTimes: probe?.rafTimes ?? [],
       loaf: probe?.loaf ?? [],
+      pausedAt: window.__perfPausedAt ?? [],
       elapsedMs: probe ? performance.now() - probe.startedAt : 0,
     };
   });
@@ -271,7 +312,9 @@ async function measureRun(args: {
     loafBlockingMs: clipped.loafBlockingMs,
     rafFrames: clipped.rafFrames,
     droppedCommits: clipped.droppedCommits,
+    durationMs: args.options.durationMs,
     elapsedMs: measured.elapsedMs,
+    pausedLagMs: pausedLag(measured, args.options.durationMs),
     serverBurstLog: env.serverLog
       .slice(logStart)
       .filter((line) => line.includes('simulator burst:')),
@@ -297,6 +340,7 @@ try {
     timezoneId: 'Asia/Ho_Chi_Minh',
     reducedMotion: options.reducedMotion ? 'reduce' : 'no-preference',
   });
+  await context.addInitScript(trackPausedFrames);
   const page = await context.newPage();
   const frames = frameCounter(page);
   const cdp = await context.newCDPSession(page);
@@ -316,7 +360,7 @@ try {
       const result = await measureRun({ page, cdp, frames, env, token, target, ...step, options });
       const primary = target === 'orders' ? 'orders-table' : 'overview';
       console.log(
-        `[perf]   ${String(result.byId[primary]?.commits ?? 0)} commit, ${(result.byId[primary]?.totalActualMs ?? 0).toFixed(1)} ms, ${String(result.orderEvents)} sự kiện đơn`,
+        `[perf]   ${String(result.byId[primary]?.commits ?? 0)} commit, ${(result.byId[primary]?.totalActualMs ?? 0).toFixed(1)} ms, ${String(result.orderEvents)} sự kiện đơn; trễ đọc số ${(result.elapsedMs - result.durationMs).toFixed(0)} ms, paused → trang ${result.pausedLagMs === null ? 'không ghi nhận' : `${result.pausedLagMs.toFixed(0)} ms`}${isLagging(result) ? ' ⏱' : ''}`,
       );
       runs.push(result);
     }
@@ -369,8 +413,15 @@ const md = `# render-burst ${stamp}
 - Simulator theo log server: ${serverRates.length > 0 ? `${formatDescribed(describe(serverRates))} sự kiện/giây (${String(serverRates.length)} giây có log)` : 'không có log'}
 
 Số là median (min–max) của các lượt không phải khởi động. ⚠ = (max − min)/median > 20%: đo lại.
+Mọi tổng chỉ tính commit, rAF, LoAF trong đúng ${String(options.durationMs)} ms đầu (đồng hồ của trang).
+⏱ = lượt trễ > ${String(LAG_THRESHOLD_MS)} ms (đọc số hoặc nhận paused), hoặc trang không ghi nhận paused:
+số vẫn thuộc đúng cửa sổ, còn độ trễ cho thấy main thread bão hoà.
 
 ${burstTables(summaries)}
+
+## Từng lượt
+
+${runTable(runs)}
 `;
 writeFileSync(`${base}.md`, md);
 console.log(`\n${md}`);

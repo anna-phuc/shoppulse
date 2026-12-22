@@ -2,7 +2,7 @@
  * Tóm tắt các lượt `render-burst` theo trang × điều kiện batch (D-124). Thuần, để test được.
  */
 import { table } from './markdown.ts';
-import { describe, formatDescribed, type Described } from './stats.ts';
+import { describe, formatDescribed, formatNumber, type Described } from './stats.ts';
 
 export type CommitSummary = {
   commits: number;
@@ -30,8 +30,33 @@ export type BurstRun = {
   rafFrames: number;
   /** Commit nằm ngoài cửa sổ đo (đọc số trễ), đã bị `clipToWindow` loại. */
   droppedCommits: number;
+  /** Độ dài cửa sổ đo (`--duration-ms`). Mọi tổng ở trên thuộc đúng cửa sổ này. */
+  durationMs: number;
+  /** Từ lúc đặt lại bộ đếm tới lúc trang trả lời lệnh đọc số (đồng hồ của trang). */
   elapsedMs: number;
+  /**
+   * Từ mốc cuối cửa sổ (lúc script gửi `paused`) tới lúc main thread của trang xử lý frame
+   * `simulator:mode` paused, đồng hồ của trang. `null`: trang không ghi nhận frame đó.
+   */
+  pausedLagMs: number | null;
 };
+
+/** Lượt có độ trễ vượt ngưỡng này bị đánh dấu (README, mục `render-burst`). */
+export const LAG_THRESHOLD_MS = 500;
+
+/** Trễ đọc số: phần `elapsedMs` vượt cửa sổ đo. */
+export function readLagMs(run: BurstRun): number {
+  return run.elapsedMs - run.durationMs;
+}
+
+/** Lượt trễ: đọc số hoặc nhận `paused` chậm hơn ngưỡng, hoặc trang không ghi nhận `paused`. */
+export function isLagging(run: BurstRun): boolean {
+  return (
+    readLagMs(run) > LAG_THRESHOLD_MS ||
+    run.pausedLagMs === null ||
+    run.pausedLagMs > LAG_THRESHOLD_MS
+  );
+}
 
 export const PROFILER_IDS: Record<BurstRun['page'], readonly string[]> = {
   orders: ['orders-table'],
@@ -51,7 +76,15 @@ export type ConditionSummary = {
   loafDurationMs: Described;
   loafBlockingMs: Described;
   rafFps: Described;
+  readLagMs: Described;
+  /** `null` khi không lượt nào ghi nhận `paused`. */
+  pausedLagMs: Described | null;
+  laggingRuns: number;
 };
+
+function describeOrNull(values: readonly number[]): Described | null {
+  return values.length === 0 ? null : describe(values);
+}
 
 export function summarizeBurst(runs: readonly BurstRun[]): ConditionSummary[] {
   const measured = runs.filter((run) => !run.warmup);
@@ -82,7 +115,12 @@ export function summarizeBurst(runs: readonly BurstRun[]): ConditionSummary[] {
         loafCount: describe(group.map((run) => run.loafCount)),
         loafDurationMs: describe(group.map((run) => run.loafDurationMs)),
         loafBlockingMs: describe(group.map((run) => run.loafBlockingMs)),
-        rafFps: describe(group.map((run) => (run.rafFrames * 1000) / run.elapsedMs)),
+        rafFps: describe(group.map((run) => (run.rafFrames * 1000) / run.durationMs)),
+        readLagMs: describe(group.map(readLagMs)),
+        pausedLagMs: describeOrNull(
+          group.flatMap((run) => (run.pausedLagMs === null ? [] : [run.pausedLagMs])),
+        ),
+        laggingRuns: group.filter(isLagging).length,
       });
     }
   }
@@ -116,6 +154,13 @@ export function burstTables(summaries: readonly ConditionSummary[]): string {
         ];
       }),
     );
+    const lagRows = group.map((s) => [
+      BATCH_LABEL[s.batch],
+      String(s.runs),
+      formatDescribed(s.readLagMs),
+      s.pausedLagMs ? formatDescribed(s.pausedLagMs) : 'không ghi nhận',
+      s.laggingRuns > 0 ? `${String(s.laggingRuns)} ⏱` : '0',
+    ]);
     sections.push(
       `### ${page === 'orders' ? 'Orders (bảng)' : 'Overview'}\n\n${table(
         [
@@ -132,8 +177,53 @@ export function burstTables(summaries: readonly ConditionSummary[]): string {
           'rAF/giây',
         ],
         rows,
+      )}\n\nĐộ trễ (ms, là kết quả đo, không phải lỗi):\n\n${table(
+        [
+          'Batch',
+          'Lượt',
+          'Trễ đọc số (elapsed − cửa sổ)',
+          'paused → trang nhận',
+          `Lượt trễ > ${String(LAG_THRESHOLD_MS)} ms`,
+        ],
+        lagRows,
       )}`,
     );
   }
   return sections.join('\n\n');
+}
+
+/** Bảng từng lượt (cả lượt khởi động), lượt trễ có dấu ⏱. */
+export function runTable(runs: readonly BurstRun[]): string {
+  const rows = runs.map((run, index) => {
+    const primary = run.page === 'orders' ? 'orders-table' : 'overview';
+    return [
+      String(index + 1),
+      run.page,
+      BATCH_LABEL[run.batch],
+      run.warmup ? 'khởi động' : '',
+      String(run.orderEvents),
+      String(run.byId[primary]?.commits ?? 0),
+      formatNumber(run.byId[primary]?.totalActualMs ?? 0, 1),
+      String(run.droppedCommits),
+      formatNumber(readLagMs(run)),
+      run.pausedLagMs === null ? 'không ghi nhận' : formatNumber(run.pausedLagMs),
+      isLagging(run) ? '⏱' : '',
+    ];
+  });
+  return table(
+    [
+      '#',
+      'Trang',
+      'Batch',
+      '',
+      'Sự kiện đơn',
+      'Commit (vùng chính)',
+      'actualDuration (ms)',
+      'Commit bị loại',
+      'Trễ đọc số (ms)',
+      'paused → trang (ms)',
+      'Trễ',
+    ],
+    rows,
+  );
 }

@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { burstTables, summarizeBurst, type BurstRun } from './burstSummary.ts';
+import {
+  LAG_THRESHOLD_MS,
+  burstTables,
+  isLagging,
+  readLagMs,
+  runTable,
+  summarizeBurst,
+  type BurstRun,
+} from './burstSummary.ts';
 
 const run = (overrides: Partial<BurstRun>): BurstRun => ({
   page: 'orders',
@@ -14,7 +22,9 @@ const run = (overrides: Partial<BurstRun>): BurstRun => ({
   loafBlockingMs: 0,
   rafFrames: 600,
   droppedCommits: 0,
-  elapsedMs: 10_000,
+  durationMs: 10_000,
+  elapsedMs: 10_050,
+  pausedLagMs: 40,
   ...overrides,
 });
 
@@ -66,5 +76,38 @@ describe('summarizeBurst', () => {
     expect(md).toContain('### Orders (bảng)');
     expect(md).toContain('| orders-table | bật (250 ms) | 1 | 400 (400–400) | 80 (80–80) |');
     expect(md).toContain('tắt (0 ms)');
+  });
+});
+
+describe('độ trễ từng lượt', () => {
+  it('trễ đọc số = elapsed − cửa sổ; rAF/giây chia cho cửa sổ, không cho elapsed', () => {
+    const slow = run({ elapsedMs: 16_500 });
+    expect(readLagMs(slow)).toBe(6_500);
+    const [summary] = summarizeBurst([slow]);
+    expect(summary?.rafFps.median).toBe(60);
+    expect(summary?.readLagMs.median).toBe(6_500);
+  });
+
+  it(`đánh dấu lượt trễ > ${String(LAG_THRESHOLD_MS)} ms ở đọc số hoặc nhận paused, hoặc không ghi nhận paused`, () => {
+    expect(isLagging(run({}))).toBe(false);
+    expect(isLagging(run({ elapsedMs: 10_000 + LAG_THRESHOLD_MS }))).toBe(false);
+    expect(isLagging(run({ elapsedMs: 10_000 + LAG_THRESHOLD_MS + 1 }))).toBe(true);
+    expect(isLagging(run({ pausedLagMs: LAG_THRESHOLD_MS + 1 }))).toBe(true);
+    expect(isLagging(run({ pausedLagMs: null }))).toBe(true);
+  });
+
+  it('bảng tóm tắt đếm lượt trễ; bảng từng lượt có dấu ⏱', () => {
+    const runs = [run({}), run({ batch: 'off', elapsedMs: 16_400, pausedLagMs: 6_300 })];
+    const summaries = summarizeBurst(runs);
+    expect(summaries.map((s) => s.laggingRuns)).toEqual([0, 1]);
+    const md = burstTables(summaries);
+    expect(md).toContain('| tắt (0 ms) | 1 | 6400 (6400–6400) | 6300 (6300–6300) | 1 ⏱ |');
+    const perRun = runTable(runs);
+    expect(perRun).toContain(
+      '| 2 | orders | tắt (0 ms) |  | 400 | 80 | 200,0 | 0 | 6400 | 6300 | ⏱ |',
+    );
+    expect(perRun).toContain(
+      '| 1 | orders | bật (250 ms) |  | 400 | 80 | 200,0 | 0 | 50 | 40 |  |',
+    );
   });
 });
