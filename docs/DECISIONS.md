@@ -774,7 +774,7 @@ Bổ sung (T10), không đổi mục 1–5:
   `order:updated`.
 - Lệch nhỏ khác: slice `connection` có `lastConnectedAt` (theo T11.md), không có `lastSeq` (SPEC);
   badge thêm `connecting` (vàng "Đang kết nối…"), `idle` thì ẩn; banner dùng `role="status"` thay
-  `alert` để burst không đọc to liên tục; highlight 2 giây bằng một hẹn giờ tới mốc hết hạn sớm
+  `alert` để burst không đọc to liên tục (D-125 bỏ hẳn: banner không còn là live region); highlight 2 giây bằng một hẹn giờ tới mốc hết hạn sớm
   nhất, CSS transition tắt khi `prefers-reduced-motion`. Chưa có `socket/emit` (không ack); T15
   thêm khi cần.
 - Rủi ro đã biết: fetch danh sách bắt đầu **trước** khi đơn được tạo mà hạ cánh **sau** lần chèn
@@ -1793,8 +1793,55 @@ Bổ sung (T10), không đổi mục 1–5:
     của KPI (state nội bộ). Đề xuất tối ưu (nested-update của bảng, highlight, KPI) để PR riêng.
 - **Ghi nhận, không sửa ở đây:** Admin không có live region cho đơn mới (feed Overview, bảng Orders trang 1) và
   cho đổi trạng thái tới từ realtime (tab/admin khác); chỉ thao tác của chính mình có `message` (role `alert`).
-  Làm ở PR live region riêng (D-125).
+  Làm ở PR live region riêng (D-125, đã làm).
 - **Không tối ưu trong PR này:** số đo đầu là mốc "trước"; mỗi tối ưu là PR riêng có số trước/sau cùng điều kiện.
+
+## D-125 – Admin: live region cho đơn mới và đổi trạng thái tới qua realtime (PR `fix/admin-live-region`)
+- **Bối cảnh:** SPEC Accessibility ("Live region `aria-live="polite"` thông báo đơn mới và đổi trạng thái"); T21
+  ghi nhận Admin chưa có (D-124). Yêu cầu của cố vấn: polite, một câu cho mỗi lô, giới hạn tần suất (burst 50 sự
+  kiện/giây không đọc liên tục), không đọc khi tab ẩn.
+- **Một node trong AdminShell** (`features/announcements/OrderLiveRegion`), cạnh `PerfHud`, ngoài mọi
+  `RenderCounter`. `div aria-live="polite" aria-atomic="true"`, ẩn bằng mẫu visually-hidden chuẩn, luôn có trong
+  DOM. Không `role="status"` (đã có `getByRole('status')` ở nơi khác). Mỗi câu là một `<span key>` mới, nên câu
+  giống câu trước ("1 đơn mới" hai lần) vẫn được đọc.
+- **Phạm vi:** chỉ bật ở `/admin` (feed Overview) và `/admin/orders` (bảng, kể cả khi Drawer đang mở, `?order=`).
+  Lý do: ngang với người dùng mắt thường; Inbox/Inventory/Settings không hiện đơn. Rời hai trang này: gỡ listener,
+  huỷ câu đang chờ, xoá text (quay lại không đọc câu cũ).
+- **Nguồn dữ liệu:** `dispatch(addListener({ actionCreator: eventsReceived }))` trong effect của component (cùng
+  khuôn `useInboxRealtime`, D-057). Text là state cục bộ: không slice, không action Redux mới, không Context, không
+  sửa `store/realtime/**`.
+- **Câu chữ** (theo đơn, không theo sự kiện): "3 đơn mới, 1 đơn đổi trạng thái" / "3 đơn mới" / "2 đơn đổi trạng
+  thái". Đúng 1 đơn đổi trạng thái và 0 đơn mới (sau khi cộng dồn) → "Đơn SP1024 chuyển sang Đang giao": mã như
+  bảng hiển thị (không thêm `#`), nhãn từ `ORDER_STATUS_LABEL` (cùng nhãn với Tag); Admin không có i18n. Đơn vừa
+  tạo rồi đổi trong cùng câu chỉ tính là mới; một đơn đổi nhiều lần tính một, giữ trạng thái của version cao nhất.
+  `order:created` của đơn đã có trong cache không tính.
+- **Không đọc thay đổi của chính mình** (đã có `message.success`): chỉ tính `order:updated` có `version` lớn hơn
+  hẳn version lớn nhất của đơn đó trong cache `getOrders`/`getOrder` của state **trước** lô
+  (`getOriginalState()`; listener vá cache D-053 đã ghi version mới khi effect này chạy). Cùng quy tắc với D-054:
+  sự kiện của lần đổi mình làm có version bằng version tạm (`saving`) hoặc bằng bản ack đã gộp. Đơn không có trong
+  cache vẫn đọc (tab/admin khác, simulator).
+  - **Ca hiếm (D-054):** refetch hạ cánh trong lúc chờ ack với bản cũ hơn sự kiện thì thay đổi của chính mình có
+    thể bị đọc **một lần**, trùng với `message.success`. Chấp nhận: không có trường người đổi trong payload.
+- **Giới hạn tần suất 5 giây, cạnh đầu + cạnh cuối** (`ANNOUNCE_MIN_INTERVAL_MS`): lô tới khi đã yên ≥ 5 s → đọc
+  ngay; lô tới trong lúc chờ → cộng dồn, đọc một câu khi hết 5 s. Câu dài nhất đọc ~2–3 s ở tốc độ mặc định; 5 s
+  chừa khoảng nghỉ để hàng đợi polite (NVDA xếp hàng) không dồn. Burst 30 s → tối đa 7 câu (thay vì >120 lô ở batch
+  250 ms hay ~1 500 sự kiện khi tắt batch).
+- **Tab ẩn** (`document.visibilityState`): lô tới lúc ẩn bị bỏ, không cộng dồn; tới hẹn mà tab ẩn → bỏ phần đang
+  chờ. Hiện lại **không tóm tắt**: lúc chuyển tab trình đọc màn hình đang đọc tiêu đề trang, và số đếm sau thời gian
+  vắng không dùng được; banner, feed, chuông vẫn giữ trạng thái.
+- **`NewOrdersBanner` không còn là live region** (phương án A, thay một dòng của D-053): trước đây `role="status"`
+  đọc lại "Có N đơn mới" mỗi lô, trùng câu của live region và không bị giới hạn khi burst. Alert của AntD 6.7.4 mặc
+  định `role="alert"` và chép cả key `role` có giá trị `undefined` (`pickAttrs`), nên truyền `role={undefined}` để
+  thẻ không có `role`. Banner vẫn hiện, nút "Xem" vẫn bấm được. `OrdersPage.realtime.test` đổi cách tìm banner
+  (theo chữ) và thêm assertion không có thuộc tính live: đổi theo hành vi mới, cố vấn đã duyệt.
+- **Số đo T21 (D-124):** thêm 0 commit vào `orders-table`/`overview`: region ở ngoài các Profiler đó, `setState`
+  chỉ render lại chính nó; lần đọc ở cạnh đầu cùng task với lô; cạnh cuối ≤ 1 commit/5 s chỉ ở region. Không thêm
+  action Redux trong cửa sổ đo (`addListener` chỉ dispatch lúc mount). Test M12 kiểm bằng `Profiler` bọc trang
+  Orders. Không chạy lại `render-burst` (cố vấn: M12 là đủ).
+- **Test:** `OrderLiveRegion.test` (17, ghi câu bằng `MutationObserver`: mỗi node chèn vào vùng là một lần đọc;
+  đồng hồ giả cho giới hạn tần suất, có comment), `orderAnnouncements.test` (10). Không thêm E2E: logic đã phủ ở
+  jsdom với store/listener thật; E2E không kiểm được giọng đọc hay tab ẩn; `a11y.spec` (axe) quét markup của region.
+  Mutation M1–M13: TEST-PLAN §5.7.
 
 ## D-126 – `lint` và `build` chờ `typecheck` của cùng package (PR `ci/turbo-task-order`)
 - **Bối cảnh:** `typecheck` của Admin/Customer chạy `next typegen`, ghi `.next/types` và `next-env.d.ts`. Trước đây

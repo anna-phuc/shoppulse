@@ -77,7 +77,7 @@ do; **Chưa phủ** = không có test tự động, có lý do và nơi xử lý
 | Bảo mật: chat text thuần, ≤ 1 000 ký tự | Composer (2 app), server `chat.test`, factory test; **E2E C9** (HTML của khách hiện dạng chữ, `onerror` không chạy) | Phủ |
 | Bảo mật: endpoint E2E không tồn tại ngoài E2E | `e2e-routes.test` (404 khi không đặt / `false` / `1` / `TRUE`; production + E2E bị từ chối) | Phủ |
 | A11y: Chip/Tag luôn có chữ | **`StatusChip.test`, `OrderStatusTag.test`** (6 trạng thái), `OrderStatusSteps.test` | Phủ |
-| A11y: live region, bàn phím, focus khi đóng Drawer, `prefers-reduced-motion` | Test component của T13–T19 (`LiveRegion`, Drawer, `reducedMotion`) | Phủ ở jsdom. Admin chưa có live region cho đơn mới/đổi trạng thái (T21 ghi nhận, PR riêng, D-125) |
+| A11y: live region, bàn phím, focus khi đóng Drawer, `prefers-reduced-motion` | Test component của T13–T19 (`LiveRegion`, Drawer, `reducedMotion`); Admin `OrderLiveRegion.test` (D-125: gộp theo lô, giới hạn 5 s, tab ẩn, bỏ thay đổi của chính mình) | Phủ ở jsdom. Giọng đọc thật vẫn thử tay |
 | A11y: quét tự động (tên, role, ARIA, tương phản) | **E2E `a11y.spec.ts`**: Admin login, Overview, Orders (không Drawer), Drawer; Customer `/orders`, `/orders/[id]`, chat đang mở; sáng + tối; WCAG 2.0/2.1/2.2 A + AA | Phủ phần máy kiểm được; trình đọc màn hình vẫn thử tay |
 | Tình huống realtime (backoff, heartbeat, `sync:since`, token hết hạn, offline, tab ẩn, StrictMode, batch, `version`) | realtime-client (130 test), server `socket-sync`, `token-expiry`; E2E Luồng 3, C5, C6 | Phủ |
 | Hiệu năng (Profiler, bundle, Lighthouse) | `@shoppulse/perf` (`render-burst`, `lighthouse`, `bundle`), test của thư viện tóm tắt số đo | Đo local, không pass/fail (D-124) |
@@ -320,6 +320,27 @@ Sau review phương pháp đo (PR #40), chạy bằng script sửa tạm từng 
 | M20 | `benchmarkIndex` tính cả lượt Lighthouse hỏng | `lighthouseSummary.test` "min–max … benchmarkIndex" | Bắt |
 | M21 | rAF/giây chia cho `elapsedMs` thay vì cửa sổ | `burstSummary.test` (2) | Bắt (2 test) |
 | M22 | Không đếm sự kiện tồn sau mốc | `measureWindow.test` "tồn đọng" | Bắt |
+
+### 5.7 Mutation của D-125 (live region đơn hàng của Admin)
+
+Script sửa tạm từng chỗ, chạy `src/features/announcements` + `OrdersPage.realtime.test`, khôi phục; `git status` sạch sau cùng.
+
+| # | Mutant | Test bắt | Kết quả |
+| --- | --- | --- | --- |
+| M1 | Không gộp: từng sự kiện của lô đi qua bộ giới hạn riêng | `OrderLiveRegion.test` "một lô 3 đơn mới + 1 đơn đổi trạng thái → đúng một câu", "đếm theo đơn", "cạnh đầu" | Bắt (3 test) |
+| M2 | Không giới hạn tần suất (mỗi lô đọc ngay) | "burst 10 giây … 3 câu", "lô cộng dồn chỉ gồm một đơn", "tab ẩn trước khi tới hẹn", "rời Orders" | Bắt (4 test) |
+| M3 | Vẫn báo khi tab ẩn (`isVisible` luôn `true`) | Hai test "tab ẩn" | Bắt (2 test) |
+| M4 | Bỏ điều kiện version (đọc cả thay đổi của chính mình) | "đổi do chính admin này làm không đọc lần hai", `orderAnnouncements.test` "version lớn hơn hẳn" | Bắt (2 test) |
+| M5 | `getState()` thay `getOriginalState()` | "… admin khác đổi đơn đang hiện thì đọc" | Bắt |
+| M6 | Đếm theo sự kiện thay vì theo đơn | "đếm theo đơn", "lô cộng dồn chỉ gồm một đơn", 2 test `collectOrderChanges` | Bắt (4 test) |
+| M7 | Bỏ `key` của câu (câu giống câu trước không chèn node mới) | "cùng một câu hai lần", "burst", "cạnh đầu", M12, M13 | Bắt (5 test) |
+| M8 | Bật ở mọi trang | "ở Inbox: … không đọc đơn", "rời Orders" | Bắt (2 test) |
+| M9a | Rời trang không huỷ hẹn giờ, không xoá text | "rời Orders → huỷ câu đang chờ, xoá text" | Bắt |
+| M9b | Không gỡ listener khi dọn effect | "rời Orders …" | Bắt |
+| M10 | Bỏ cạnh cuối (lô trong lúc chờ bị mất) | "burst", "lô cộng dồn chỉ gồm một đơn", M12 | Bắt (3 test) |
+| M11 | `NewOrdersBanner` vẫn `role="status"` | `OrdersPage.realtime.test` "ở trang 2 … banner" (không thuộc tính live) | Bắt |
+| M12 | Đặt region trong trang Orders (trong `RenderCounter`) thay vì AdminShell | "trang Orders (trong Profiler) không có thêm commit nào" (9 → 11 commit) và 15 test khác | Bắt (16 test) |
+| M13 | Luôn dùng câu đếm số | Hai test "đúng 1 đơn đổi trạng thái", "đổi do chính admin…", M12, `formatOrderAnnouncement` | Bắt (5 test) |
 
 ## 6. Bug tìm được trong T20
 
