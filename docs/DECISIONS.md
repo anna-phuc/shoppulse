@@ -2089,6 +2089,54 @@ Bổ sung (T10), không đổi mục 1–5:
 - **Giới hạn còn lại:** ở thẻ rộng, một số % cực dài (cần > ~100 px cho riêng phần số) vẫn có thể làm dòng xuống hàng;
   ngoài dữ liệu thực tế.
 
+## D-134 – Admin: chữ đạt 4,5:1 ở trạng thái hover/active (nút, số trang, link) (PR `fix/admin-primary-hover-contrast`)
+- **Bối cảnh:** axe chỉ chấm màu đang hiển thị, nên trạng thái hover chưa từng được quét. Lộ ra khi E2E của D-127
+  click nút "Đăng nhập": chuột nằm trên nút và axe báo màu hover. Cùng một gốc (màu khi hover dẫn xuất từ
+  `colorPrimaryHover`/`colorLinkHover`), có 4 nhóm lỗi:
+  1. Nút primary khi hover, chữ trắng trên `#7d72f2` (sáng) 3,78:1 / `#7369dc` (tối) 4,39:1.
+  2. Chữ nút default khi hover: sáng 3,78:1; tối 4,20:1 trên `#141414`, 3,75:1 trên `#1f1f1f`. Khi bấm giữ ở theme
+     tối, chữ `#3a359c` chỉ 1,90:1.
+  3. Số trang đang chọn của Pagination khi hover: sáng 3,78:1, tối 4,20:1.
+  4. Link khi hover ở theme sáng: `#aca1ff` 2,26:1. `colorLinkActive` sáng `#3432bf` đạt 8,92:1, không sửa.
+- **Quyết định (phương án A, Q37):**
+  - **Theme sáng, token toàn cục:** `colorPrimaryHover` và `colorLinkHover` đều là `#645ce8`. Màu này là màu
+    thương hiệu `#4f46e5` trộn với 12 % trắng, đặt thẳng vào map token. Không bậc nào trong bảng màu AntD vừa đạt
+    4,5:1 vừa sáng hơn màu gốc, mà sáng hơn màu gốc là quy ước hover của AntD. Màu này đủ cho cả nền chữ trắng lẫn
+    chữ trên nền trắng, nên sửa tận gốc. Viền hover của Input/Select/Pagination và nền Switch khi hover đậm hơn một
+    chút, viền vẫn ≥ 3:1.
+  - **Theme tối, ghi đè trong component** (cùng luật D-127: một màu không làm được hai việc). Làm nền cho chữ
+    trắng thì luminance phải ≤ 0,183; làm chữ trên `#1f1f1f` thì phải ≥ 0,237. Token toàn cục giữ nguyên.
+    - `Button.colorPrimaryHover` `#665cd5`: màu gốc tối `#463fc6` trộn 70 % với `#7369dc`.
+    - `Button.defaultHoverColor`/`defaultHoverBorderColor` `#c4c1ff` (= link hover tối).
+    - `Button.defaultActiveColor`/`defaultActiveBorderColor` `#9590ff` (`DARK_BRAND_TEXT`).
+    - **Phải đặt tường minh:** trong chế độ CSS var, `defaultHoverColor` trỏ tới biến `colorPrimaryHover`, nên
+      nhận luôn ghi đè `#665cd5` của Button. Màu đó chỉ 3,55:1 trên `#141414`; axe đo được khi bỏ dòng này
+      (mutant P3). Plan đã đoán ngược lại (không lan xuống); số đo thực tế mới đúng.
+    - `Pagination.itemActiveColorHover` `#c4c1ff`.
+  - **Số trang đang chọn ở theme tối, trạng thái thường (Q-3):** đo bằng `getComputedStyle` trên `/admin/orders`
+    được `rgb(70, 63, 198)` = `#463fc6` (`colorPrimary` tối), 2,44:1 trên `#141414`. axe không báo vì để ở
+    `incomplete` ("content is too short", chữ chỉ 1 ký tự). Sửa: `Pagination.itemActiveColor` = `#9590ff`, 6,76:1.
+    Viền ô đang chọn vẫn là `#463fc6` (2,44:1 trên nền, dưới 3:1 cho thành phần không phải chữ), nhưng trạng thái
+    đã có màu chữ và `aria-current="page"` để nhận biết. Ghi nhận, không sửa trong PR này.
+  - Số đo:
+
+    | Màu | Dùng cho | Contrast |
+    | --- | --- | --- |
+    | Trắng trên `#645ce8` | nút primary sáng khi hover | 4,96 |
+    | `#645ce8` trên `#ffffff` / `#f5f5f5` | chữ nút default, số trang, link sáng khi hover | 4,96 / 4,55 |
+    | Trắng trên `#665cd5` | nút primary tối khi hover | 5,18 |
+    | `#c4c1ff` trên `#141414` / `#1f1f1f` | chữ nút default và số trang tối khi hover | 10,89 / 9,75 |
+    | `#9590ff` trên `#141414` / `#1f1f1f` | chữ nút default tối khi active, số trang tối | 6,76 / 6,05 |
+    | Active giữ mặc định: trắng trên `#3432bf` / `#3a359c` | nút primary khi active | 8,92 / 9,68 |
+- **Test:**
+  - `tokens.test`: nút primary hover/active, nút default hover/active (nền container và nền nổi), số trang (hover
+    và trạng thái thường), link hover/active; mỗi test chạy cả hai theme.
+  - E2E `a11y.spec.ts`: `/admin/login` với chuột nằm trên nút primary và nút default. Trước `scan()`, `toHaveCSS`
+    khẳng định màu hover đã được áp; màu mong đợi đọc từ biến CSS hover của chính nút. `/admin/orders` kiểm màu số
+    trang đang chọn. Trạng thái active chỉ kiểm bằng unit, vì giữ `:active` bằng `mouse.down` dễ chập chờn.
+  - Mutant P1–P10: xem TEST-PLAN 5.12.
+- **Chưa kiểm:** trạng thái hover/active của Customer (MUI).
+
 ## D-137 – KPI đếm số qua text node, không commit React mỗi khung hình (PR `perf/admin-kpi-countup-ref`)
 - **Bối cảnh:** T21 (PR #40, render-burst Overview) đo `overview.kpi` khoảng 237 commit trong 10 s burst, chủ yếu do
   `useCountUp`: mỗi khung hình của hiệu ứng đếm là một `setState`, tức một commit (khoảng 25 commit cho mỗi lần số
@@ -2155,4 +2203,3 @@ Bổ sung (T10), không đổi mục 1–5:
   cửa sổ (1 commit mỗi lần đổi đích). Phiên `--reduced-motion` (3 lượt): A 10 (10–10), B 10 (10–10), batch bật.
   **Verdict (Q39 mục 6): đạt.** `overview.kpi` giảm 96% (≥ 25%), min–max không chồng nhau, rAF ≥ 59,2/giây ở mọi lượt
   của cả A và B. LoAF median B (2,5; 140,6 ms) ≤ max A (3; 161,6 ms), blocking 0 ở mọi lượt; chỉ là số tham khảo.
-
