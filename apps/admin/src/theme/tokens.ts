@@ -110,7 +110,10 @@ export const THEMES: Record<ThemeMode, ThemeConfig> = {
       },
       // Số trang đang chọn khi hover: mặc định `colorPrimaryHover` toàn cục #7369dc, 4,20:1 trên nền container
       // (D-134). Dùng #c4c1ff như chữ nút default khi hover (10,89:1).
-      Pagination: { itemActiveColorHover: '#c4c1ff' },
+      // Số trang đang chọn (trạng thái thường): mặc định `colorPrimary` tối #463fc6, chỉ 2,44:1 trên #141414, đo
+      // bằng getComputedStyle trên /admin/orders; axe để ở `incomplete` vì chữ chỉ 1 ký tự. Dùng DARK_BRAND_TEXT
+      // #9590ff (6,76:1).
+      Pagination: { itemActiveColor: DARK_BRAND_TEXT, itemActiveColorHover: '#c4c1ff' },
       // Cùng luật "nền đỏ sáng → chữ tối" (D-127): số đếm của Badge (chuông thông báo, Inbox) vẽ chữ
       // `colorTextLightSolid` trên nền `colorError`; chữ trắng trên #dc6966 chỉ 3,36:1, chữ tối 5,65:1.
       // Badge.Ribbon nhận chung token này (cssinjs-utils lấy tên đầu 'Badge' của ['Badge', 'Ribbon'],
