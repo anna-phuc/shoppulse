@@ -78,7 +78,7 @@ do; **Chưa phủ** = không có test tự động, có lý do và nơi xử lý
 | Bảo mật: endpoint E2E không tồn tại ngoài E2E | `e2e-routes.test` (404 khi không đặt / `false` / `1` / `TRUE`; production + E2E bị từ chối) | Phủ |
 | A11y: Chip/Tag luôn có chữ | **`StatusChip.test`, `OrderStatusTag.test`** (6 trạng thái), `OrderStatusSteps.test` | Phủ |
 | A11y: live region, bàn phím, focus khi đóng Drawer, `prefers-reduced-motion` | Test component của T13–T19 (`LiveRegion`, Drawer, `reducedMotion`); Admin `OrderLiveRegion.test` (D-125: gộp theo lô, giới hạn 5 s, tab ẩn, bỏ thay đổi của chính mình) | Phủ ở jsdom. Giọng đọc thật vẫn thử tay |
-| A11y: quét tự động (tên, role, ARIA, tương phản) | **E2E `a11y.spec.ts`**: Admin login (form sạch và khi lỗi validate đang hiện, D-127), Overview, Orders (không Drawer), Drawer; Customer `/orders`, `/orders/[id]`, chat đang mở; sáng + tối; WCAG 2.0/2.1/2.2 A + AA | Phủ phần máy kiểm được; trình đọc màn hình vẫn thử tay |
+| A11y: quét tự động (tên, role, ARIA, tương phản) | **E2E `a11y.spec.ts`**: Admin login (form sạch, khi lỗi validate đang hiện (D-127), khi chuột nằm trên nút primary/default (D-134)), Overview, Orders (không Drawer, có kiểm màu số trang đang chọn), Drawer; Customer `/orders`, `/orders/[id]`, chat đang mở; sáng + tối; WCAG 2.0/2.1/2.2 A + AA | Phủ phần máy kiểm được; trình đọc màn hình vẫn thử tay |
 | Tình huống realtime (backoff, heartbeat, `sync:since`, token hết hạn, offline, tab ẩn, StrictMode, batch, `version`) | realtime-client (130 test), server `socket-sync`, `token-expiry`; E2E Luồng 3, C5, C6 | Phủ |
 | Hiệu năng (Profiler, bundle, Lighthouse) | `@shoppulse/perf` (`render-burst`, `lighthouse`, `bundle`), test của thư viện tóm tắt số đo | Đo local, không pass/fail (D-124) |
 
@@ -360,6 +360,24 @@ Script sửa tạm từng chỗ, chạy `src/theme` + `OverviewPage.test` (unit)
 | M7 | Xoá `'colorError'` khỏi `ALLOWED_THEME_DIFF` | "cùng token ngoài ALLOWED_THEME_DIFF" | | Bắt |
 | M8 | E2E bỏ bước submit (quét form sạch) | E2E ở máy: login lỗi form sáng và tối đỏ ở `toBeVisible` | | Bắt (2 test) |
 | M9 | Bỏ `Badge.colorTextLightSolid` / `Dropdown.colorTextLightSolid` tối (từng cái) | "chữ số đếm Badge và mục danger Dropdown" tối | bản sáng | Bắt (mỗi cái 1 test) |
+
+### 5.9 Mutation của D-134 (hover/active của nút, số trang, link)
+
+Script sửa tạm từng chỗ, chạy `src/theme` (unit), hoặc build lại Admin rồi chạy E2E `a11y.spec.ts -g "khi hover"` ở
+máy. Sau mỗi lần `git checkout -- <file>`, `git status` sạch.
+
+| # | Mutant | Test bắt | Không được đỏ | Kết quả |
+| --- | --- | --- | --- | --- |
+| P1 | Bỏ `colorPrimaryHover` sáng | Unit sáng: primary, default, Pagination khi hover; "cùng token ngoài ALLOWED_THEME_DIFF". E2E ở máy: hover primary sáng (3,77) và default sáng (3,77) | mọi test tối | Bắt |
+| P2 | Bỏ `Button.colorPrimaryHover` tối | Unit tối primary hover. E2E ở máy: hover primary tối (4,39) | sáng; nút default tối | Bắt |
+| P3 | Bỏ `Button.defaultHoverColor` tối | Unit tối default. E2E ở máy: hover default tối (axe 3,55: chữ nhận ghi đè `#665cd5` của Button) | nút primary | Bắt |
+| P4 | Bỏ `Button.defaultActiveColor` tối | Unit tối default (1,90) | | Bắt |
+| P5 | `colorPrimaryHover: '#665cd5'` toàn cục ở theme tối thay vì trong Button, bỏ `defaultHover*`/`defaultActive*` | Unit tối default; test chung `ALLOWED_THEME_DIFF` tối (3,56) | | Bắt |
+| P6 | Bỏ `Pagination.itemActiveColorHover` tối | Unit tối Pagination khi hover | | Bắt |
+| P7 | E2E bỏ `hover()` | E2E: 4 test hover đỏ ở `toHaveCSS`, axe không được chạy ở trạng thái thường | | Bắt (4) |
+| P8 | Xoá `'colorPrimaryHover'` khỏi `ALLOWED_THEME_DIFF` | "cùng token ngoài ALLOWED_THEME_DIFF" | | Bắt |
+| P9 | Bỏ `colorLinkHover` sáng | Unit sáng link (2,26) | tối | Bắt |
+| P10 | Bỏ `Pagination.itemActiveColor` tối | Unit tối số trang (2,44). E2E `/admin/orders (dark)` `toHaveCSS` (đo trên build trước fix: `rgb(70, 63, 198)`) | sáng | Bắt |
 
 ## 6. Bug tìm được trong T20
 
