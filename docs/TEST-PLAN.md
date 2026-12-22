@@ -363,3 +363,48 @@ Quan sát (đã ghi vào D-122, không phải lỗi so với SPEC):
   ở §5.5.
 - C6 từng đỏ khi chạy `--repeat-each=6 --workers=3`: trong 10 giây chờ, các test song song tạo hơn 18 đơn và đẩy
   2 đơn của C6 ra khỏi 20 dòng đầu. Sửa test: tìm theo mã đơn.
+- C6 lại đỏ trên CI (run 51074270726, `SP1214`, `toHaveCount(1)` nhận 0 suốt 5 giây). Nguyên nhân ở test, lộ ra
+  một lỗi app:
+  - Sau Enter, app đổi URL bằng `history.replaceState`. URL đổi ngay, còn `useSearchParams` của Next về sau một
+    Transition.
+  - Với mã thứ nhất, `toHaveCount(1)` qua ngay trên trang chưa lọc, vì 2 đơn còn trong 20 dòng đầu.
+  - Test gõ mã thứ hai trước khi state của lần tìm thứ nhất về. Khi state về, khối đồng bộ URL → ô của
+    `OrderFiltersBar` ghi đè ô bằng mã thứ nhất, Enter thành no-op, hẹn giờ debounce của mã thứ hai bị huỷ.
+  - Tái hiện ở local khi hãm CPU 4× qua CDP. Artifact trace của run CI đã hết (404), nên việc `SP1214` là mã
+    thứ hai là suy luận từ cơ chế và từ các lần đỏ ở local.
+
+  Sửa test: sau mỗi Enter, áp dụng xong lần tìm rồi mới gõ mã tiếp, theo thứ tự sau.
+  1. URL có `q=<mã>`. Một mình bước này không đủ: URL đổi trước khi state về.
+  2. Bảng trong `main` chỉ còn đúng một dòng là mã đó. Trang chưa lọc luôn có 20 dòng, nên bước này chỉ qua khi
+     state lọc đã về.
+  3. Ô tìm kiếm có đúng mã, kiểm sau lần đồng bộ URL → ô.
+  4. Đọc cả ba (URL, ô, mã các dòng) trong một lần đọc của trang. Ba bước trên thử lại riêng từng bước, nên một
+     trang dao động giữa hai trạng thái có thể cho mỗi bước qua ở một thời điểm khác (mutant M4 dưới đây).
+     Plan ban đầu chỉ có bước 1–3. Bước 4 thêm sau khi chạy mutation: ba bước lẻ bỏ lọt M4 3/3, vì mỗi bước qua
+     ở một thời điểm khác nhau. `expect.poll` dùng timeout mặc định của `expect`, không chờ cố định, không retry.
+
+  Lỗi app (gõ tiếp ngay sau Enter hoặc sau debounce thì mất chữ) sửa ở PR `fix/admin-search-sync` (D-129).
+
+  Mutation của C6. Mỗi mutant app sửa tạm, build lại Admin, chạy C6 3 lần với `--workers=1`, rồi
+  `git checkout -- apps/admin/src`.
+
+  | # | Mutant | C6 cũ | C6 mới | Bước bắt |
+  | --- | --- | --- | --- | --- |
+  | M1 | Enter không lọc: `onSearch` no-op, bỏ hẹn giờ debounce | 3/3 xanh (lọt) | 3/3 đỏ | 1 (URL) |
+  | M2 | URL dùng `search=` thay `q=` (app tự đọc `search`): bảng và ô đúng, link không có `q` | 3/3 xanh (lọt) | 3/3 đỏ | 1 (URL) |
+  | M3 | Request `GET /orders` bỏ `q`: URL và ô đúng, bảng chưa lọc | 3/3 xanh (lọt) | 3/3 đỏ | 2 (một dòng) |
+  | M4 | Khối đồng bộ dùng `setText(syncedQ ?? '')` (giá trị cũ). Trang dao động mỗi khoảng 300 ms giữa (`q=<mã>`, ô trống, 1 dòng) và (không `q`, ô `=<mã>`, 20 dòng) | 3/3 xanh (lọt) | 3/3 đỏ | 4 (một lần đọc). Bản chỉ có bước 1–3 để lọt 3/3 |
+  | M5 | Giữ nguyên app, hãm CPU 4× (bản sao C6 trong scratchpad, `--repeat-each=30`, 3 worker) | 1/30 đỏ, đúng dạng lỗi CI | 30/30 xanh | Không còn đua |
+
+  Mutant ở test: bỏ một kiểm tra (cả bước lẻ lẫn trường tương ứng trong lần đọc ở bước 4), rồi chạy với mutant app.
+
+  | # | Mutant test | Kết quả |
+  | --- | --- | --- |
+  | T1 | Bỏ kiểm URL `q=` | M2 lọt 3/3. M1 vẫn bị bước 2 bắt |
+  | T2 | Bỏ kiểm giá trị ô | M4 lọt 3/3 |
+  | T3 | Bỏ "đúng một dòng" (còn `toHaveCount(1)` theo mã như cũ) | Chỉ M3 lọt 3/3. M1 vẫn bị bước URL bắt |
+  | T4 | Chỉ giữ bước 1 và 3 (bỏ bước 2 và 4), CPU 4×, `--repeat-each=30` | Đỏ 0/30 (tần suất quan sát được, không phải ngưỡng) |
+  | T5 | Bỏ bước 4 (giữ bước 1–3) | M4 lọt 3/3. Test đầy đủ cùng bản build M4: đỏ 3/3 ở bước 4 |
+
+  M5 (30/30 xanh so với 1/30 đỏ của test cũ) và T4 (0/30) không có ý nghĩa thống kê: lỗi gốc hiếm, 30 lượt
+  không đủ để phân biệt. Bằng chứng chính là M1–M4, T1–T5 và cơ chế lỗi đã tái hiện.
