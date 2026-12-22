@@ -31,6 +31,9 @@ export function OrderFiltersBar({ filters, onChange, onClear }: Props) {
   // `useSearchParams` (Next cập nhật hook trong một Transition, sau `replaceState`). Là state, không phải
   // ref, vì render đọc nó (rule `react-hooks/refs`).
   const [pending, setPending] = useState<readonly string[]>([]);
+  // Số lần người dùng gõ vào ô (onChange). Debounce chỉ chạy theo bộ đếm này: ô đổi theo URL từ ngoài, nút
+  // "Xoá lọc" và lúc mount không đặt hẹn giờ, nên không gửi lại URL (D-129). Về 0 = huỷ hẹn giờ đang chờ.
+  const [edits, setEdits] = useState(0);
   // `filters.q` vừa đổi: giá trị do chính ô gửi thì giữ chữ đang gõ (người dùng có thể đã gõ tiếp);
   // thay đổi từ ngoài (Back/Forward, banner đơn mới, link) thì ô theo URL.
   const [syncedQ, setSyncedQ] = useState(filters.q);
@@ -45,6 +48,7 @@ export function OrderFiltersBar({ filters, onChange, onClear }: Props) {
     } else {
       setPending([]);
       setText(arrived);
+      setEdits(0);
     }
   }
 
@@ -58,21 +62,21 @@ export function OrderFiltersBar({ filters, onChange, onClear }: Props) {
     }
   };
 
-  const applySearch = useEffectEvent((value: string) => {
-    submit(value);
+  const applySearch = useEffectEvent(() => {
+    submit(text.trim());
   });
 
   // Debounce: mỗi lần gõ huỷ hẹn giờ cũ, chỉ lần gõ cuối mới tới `submit`. Không so trước với `filters.q`
   // hay hàng đợi (có thể còn cũ hoặc thừa): ghi hay không do `submit` quyết định theo URL thật.
   useEffect(() => {
-    const value = text.trim();
+    if (edits === 0) return;
     const timer = setTimeout(() => {
-      applySearch(value);
+      applySearch();
     }, SEARCH_DEBOUNCE_MS);
     return () => {
       clearTimeout(timer);
     };
-  }, [text]);
+  }, [edits]);
 
   const range: [Dayjs, Dayjs] | null =
     filters.from && filters.to ? [dayjs(filters.from), dayjs(filters.to)] : null;
@@ -139,6 +143,7 @@ export function OrderFiltersBar({ filters, onChange, onClear }: Props) {
         value={text}
         onChange={(event) => {
           setText(event.target.value);
+          setEdits((count) => count + 1);
         }}
         onSearch={(value) => {
           // Enter / bấm kính lúp: áp dụng ngay, không chờ debounce.
@@ -151,6 +156,7 @@ export function OrderFiltersBar({ filters, onChange, onClear }: Props) {
           // nút nằm trong thanh lọc nên tự đưa ô về rỗng.
           setPending([]);
           setText('');
+          setEdits(0);
           onClear();
         }}
         disabled={!hasActiveFilters(filters)}
