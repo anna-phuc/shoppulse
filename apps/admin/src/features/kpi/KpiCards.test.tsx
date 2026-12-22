@@ -85,4 +85,33 @@ describe('KpiCards: thẻ đang tải (D-133)', () => {
     expect(card.querySelector(`.${styles.delta} .${styles.deltaValue}`)).not.toBeNull();
     expect(card.querySelector(`.${styles.delta} .ant-typography`)).not.toBeNull();
   });
+
+  it('D-136: nhãn delta của thẻ đang tải và của thẻ thật cùng class `deltaLabel`, kể cả khi deltaPct null', async () => {
+    const { calls, release } = holdKpiToday();
+    renderKpiCards();
+    await vi.waitFor(() => {
+      expect(calls.today).toBe(1);
+    });
+
+    for (const spec of KPI_CARDS) {
+      expect(
+        loadingCard(spec.title).querySelector(
+          `.${styles.delta} .${styles.deltaLabel}.ant-typography .${styles.placeholder}`,
+        ),
+      ).not.toBeNull();
+    }
+
+    release();
+    // Fixture: revenue +8,1 (up), orders −12,3 (down), aov 0 (flat), estimatedProfit null (none).
+    for (const spec of KPI_CARDS) {
+      const card = await screen.findByRole('group', { name: spec.title });
+      const delta = card.querySelector(`.${styles.delta}`);
+      expect(delta?.querySelector(`.${styles.deltaValue}`)).not.toBeNull();
+      expect(delta?.querySelector(`.${styles.deltaLabel}.ant-typography`)).not.toBeNull();
+    }
+    const none = screen
+      .getByRole('group', { name: 'Lợi nhuận ước tính' })
+      .querySelector('[data-trend="none"]');
+    expect(none?.querySelector(`.${styles.deltaValue}`)?.textContent).toBe('—');
+  });
 });
