@@ -1868,3 +1868,30 @@ Bổ sung (T10), không đổi mục 1–5:
 - **Không phải lý do timeout:** đếm render mà lệch theo thời điểm thì tìm nguồn commit, không nới. Ví dụ `next/link`
   trong jsdom (không có `IntersectionObserver`) tự commit qua `setTimeout(1)`; test đếm commit của AppBar cho jsdom
   một `IntersectionObserver` không bao giờ báo giao nhau.
+
+## D-131 – Quét secret trong CI bằng gitleaks trên toàn lịch sử (T22, PR `ci/secret-scan`)
+- **Bối cảnh:** CI chưa có bước quét secret nào. Tiêu chí cũ của T22 ("`git log -p | grep -i secret` sạch") không
+  dùng được: `JWT_SECRET`, `TEST_JWT_SECRET` và chữ "secret" trong comment có khắp lịch sử, nên lệnh luôn khớp.
+  Repo public, server chỉ có một secret (`JWT_SECRET`, đặt trên dashboard Railway).
+- **Quyết định:** workflow `.github/workflows/secret-scan.yml` (PR, push `main`, `workflow_dispatch`):
+  - **gitleaks CLI** bản phát hành chính thức, ghim phiên bản và SHA-256 (`sha256sum -c`), không dùng action của
+    bên thứ ba (không chạy code ngoài với `GITHUB_TOKEN`). `actions/checkout` với `fetch-depth: 0`; gitleaks quét
+    lịch sử mọi nhánh đã fetch, `--redact` để log không in giá trị.
+  - `.gitleaks.toml`: toàn bộ luật mặc định + luật `shoppulse-jwt-secret-literal` (gán literal ≥ 32 ký tự cho
+    `JWT_SECRET`, đúng độ dài tối thiểu `env.ts` đòi hỏi), vì luật chung dựa vào entropy có thể bỏ sót.
+  - Allowlist chỉ theo **đúng giá trị** của fixture công khai `TEST_JWT_SECRET` (`apps/server/test/setup.ts`), không
+    theo thư mục: một secret thật đặt cạnh fixture vẫn bị bắt. Mật khẩu demo công khai không cần allowlist.
+  - `scripts/ci/check-tracked-files.sh`: đỏ khi `.env*` (trừ `.env.example`), file SQLite (`.db`, `-wal`…), `.pem`,
+    `.key`, `.p12`, `.pfx` bị track. gitleaks đọc nội dung, không kiểm tên file.
+  - `scripts/ci/secret-scan-selftest.sh` chạy mutant S1–S6 trên mỗi lần CI: repo git tạm trên runner, secret giả
+    sinh lúc chạy (`openssl`), không nằm trong repo, không được push. S1 token dạng GitHub PAT đã bị xoá ở commit
+    sau (vẫn đỏ: quét lịch sử, không chỉ cây hiện tại), S2 khoá RSA PEM trong file `.txt`, S3 `JWT_SECRET` base64
+    trong `.env.example`, S4 `.env` bị track, S5 `.db` bị track, S6 repo này với cấu hình bỏ allowlist (đỏ ở
+    fixture: allowlist là cần thiết và hẹp). Có repo đối chứng K không có secret phải xanh. gitleaks chạy với
+    `--exit-code 3` trong self-test để tách "có phát hiện" khỏi lỗi chạy (exit 1), và kiểm đúng `RuleID`.
+    S7 (lịch sử thật, cấu hình thật, phải xanh) là bước scan chính.
+- **Nếu scan ra secret thật trong lịch sử:** repo đã public nên đổi secret trên dashboard; không viết lại lịch sử.
+- **Loại:** script `grep` riêng (phủ hẹp, tự giữ regex); `gitleaks-action` (chạy code bên thứ ba với token, mặc định
+  chỉ quét commit của PR/push).
+- **Đổi phiên bản gitleaks:** đổi `GITLEAKS_VERSION` và `GITLEAKS_SHA256` (lấy từ `gitleaks_<v>_checksums.txt` của
+  release), chạy lại workflow; self-test phải vẫn xanh.
