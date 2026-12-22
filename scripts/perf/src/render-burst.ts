@@ -513,7 +513,8 @@ const md = `# render-burst ${stamp}
 - Cổng server ${String(PERF_PORTS.server)}, Admin ${String(PERF_PORTS.admin)}; DB perf.db seed lại đầu phiên; đơn lúc bắt đầu: ${runs.map((r) => String(r.ordersAtStart)).join(', ')}
 - Simulator theo log server: ${serverRates.length > 0 ? `${formatDescribed(describe(serverRates))} sự kiện/giây (${String(serverRates.length)} giây có log)` : 'không có log'}
 
-Số là median (min–max) của các lượt không phải khởi động. ⚠ = (max − min)/median > 20%: đo lại.
+Số là median (min–max) của các lượt không phải khởi động. ⚠ = (max − min)/median > 20% và
+max − min ≥ 5 (tỉ lệ commit/sự kiện: ≥ 0,05): đo lại.
 Mọi tổng chỉ tính commit, rAF, LoAF trong đúng ${String(options.durationMs)} ms đầu (đồng hồ của trang).
 ⏱ = lượt trễ > ${String(LAG_THRESHOLD_MS)} ms (đọc số hoặc nhận paused), hoặc trang không ghi nhận paused:
 số vẫn thuộc đúng cửa sổ, còn độ trễ cho thấy main thread bão hoà.

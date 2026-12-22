@@ -3,8 +3,13 @@
  * dao động quá lớn so với median (máy đang bận, cần đo lại).
  */
 
-/** `(max − min) / median` vượt ngưỡng này thì coi là không ổn định. */
+/** `(max − min) / median` vượt ngưỡng này thì coi là không ổn định… */
 export const UNSTABLE_SPREAD = 0.2;
+/**
+ * …và `max − min` phải từ mức này trở lên (cùng đơn vị với số đo). Với số nhỏ (2 so với 3 LoAF), 20%
+ * chỉ là một đơn vị, không phải máy bận. Tỉ lệ (commit/sự kiện) truyền mức sàn riêng.
+ */
+export const UNSTABLE_MIN_RANGE = 5;
 
 export function median(values: readonly number[]): number {
   if (values.length === 0) throw new Error('median: không có giá trị nào');
@@ -21,16 +26,24 @@ export type Described = {
   max: number;
   /** `(max − min) / median`; 0 khi median là 0 và mọi giá trị bằng nhau. */
   spread: number;
+  /** `spread > UNSTABLE_SPREAD` và `max − min ≥ minRange`. */
   unstable: boolean;
 };
 
-export function describe(values: readonly number[]): Described {
+export function describe(values: readonly number[], minRange = UNSTABLE_MIN_RANGE): Described {
   const m = median(values);
   const min = Math.min(...values);
   const max = Math.max(...values);
   const range = max - min;
   const spread = m === 0 ? (range === 0 ? 0 : Number.POSITIVE_INFINITY) : range / Math.abs(m);
-  return { n: values.length, median: m, min, max, spread, unstable: spread > UNSTABLE_SPREAD };
+  return {
+    n: values.length,
+    median: m,
+    min,
+    max,
+    spread,
+    unstable: spread > UNSTABLE_SPREAD && range >= minRange,
+  };
 }
 
 /** Số dạng Việt Nam: dấu phẩy thập phân, `digits` chữ số sau dấu phẩy. */

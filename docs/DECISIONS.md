@@ -1735,7 +1735,7 @@ Bổ sung (T10), không đổi mục 1–5:
     sang trang đo bằng menu (F5 đưa batch về 250) → chờ dữ liệu → CPU throttle (mặc định 4×) → `burst` → đo
     **10 giây đầu của burst 30 giây** (thời lượng là kịch bản, có comment) → `paused`, chờ trang nhận
     `simulator:mode`. 1 lượt khởi động + 5 lượt mỗi điều kiện, xen kẽ bật/tắt; bảng `median (min–max)`, ⚠ khi
-    biên độ > 20%. Kèm số sự kiện đơn trang thật sự nhận (đếm frame WebSocket), LoAF và rAF/giây.
+    biên độ > 20% và lệch ≥ 5 đơn vị (tỉ lệ commit/sự kiện: ≥ 0,05), để số nhỏ không bị ⚠ oan. Kèm số sự kiện đơn trang thật sự nhận (đếm frame WebSocket), LoAF và rAF/giây.
   - **Headless mặc định** (lệch plan ban đầu là headed): cửa sổ Chromium có giao diện trên macOS bị giảm tốc khi
     bị che hoặc không focus, làm số rAF/LoAF sai. `--headed` chỉ để xem.
   - **Lighthouse qua Playwright:** `launchPersistentContext` + `--remote-debugging-port`, Lighthouse mở tab trong

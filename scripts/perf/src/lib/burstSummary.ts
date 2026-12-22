@@ -54,6 +54,9 @@ export type BurstRun = {
 /** Action hết hạn highlight (`useHighlightedOrders`); mỗi lần là một commit riêng của vùng đang hiện. */
 export const HIGHLIGHT_EXPIRED = 'newOrders/highlightsExpired';
 
+/** Mức sàn của ⚠ cho tỉ lệ commit/sự kiện (`describe`): lệch dưới 0,05 commit mỗi sự kiện thì bỏ qua. */
+export const COMMITS_PER_EVENT_MIN_RANGE = 0.05;
+
 /** Lượt có độ trễ vượt ngưỡng này bị đánh dấu (README, mục `render-burst`). */
 export const LAG_THRESHOLD_MS = 500;
 
@@ -142,6 +145,7 @@ export function summarizeBurst(runs: readonly BurstRun[]): ConditionSummary[] {
             group.map((run, i) =>
               run.orderEvents === 0 ? 0 : (commits[i] ?? 0) / run.orderEvents,
             ),
+            COMMITS_PER_EVENT_MIN_RANGE,
           ),
         };
       }

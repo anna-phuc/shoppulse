@@ -96,7 +96,9 @@ action nào trước đó ≤ 100 ms là do state nội bộ của component. B�
 Giới hạn: khi một task có nhiều action (`socket/eventsReceived` rồi listener vá cache), commit được gán
 cho action cuối của task. Gộp theo lô thì đúng, tách giữa hai action cùng lô thì không.
 
-Số là `median (min–max)`. Dấu ⚠ khi `(max − min) / median > 20%`: đo lại, đừng đưa vào README.
+Số là `median (min–max)`. Dấu ⚠ khi `(max − min) / median > 20%` **và** `max − min ≥ 5` (cùng đơn vị với
+số đo; tỉ lệ commit/sự kiện dùng mức sàn 0,05): đo lại, đừng đưa vào README. Mức sàn tránh ⚠ cho số nhỏ,
+ví dụ 2 với 3 LoAF lệch 50% nhưng chỉ một đơn vị.
 
 `Profiler` chỉ đo ở bản dev hoặc bản `next build --profile`; bản production thường không gọi `onRender`. HUD
 "Bộ đếm render" (Admin → Cài đặt → Hiệu năng, cần bản có công cụ demo) báo "Profiler không đo" trong trường hợp đó.

@@ -1,6 +1,13 @@
 import { describe as group, expect, it } from 'vitest';
 
-import { UNSTABLE_SPREAD, describe, formatDescribed, formatNumber, median } from './stats.ts';
+import {
+  UNSTABLE_MIN_RANGE,
+  UNSTABLE_SPREAD,
+  describe,
+  formatDescribed,
+  formatNumber,
+  median,
+} from './stats.ts';
 
 group('median', () => {
   it('số lẻ giá trị: phần tử giữa sau khi sắp xếp', () => {
@@ -41,9 +48,24 @@ group('describe', () => {
     expect(describe([90, 100, 111]).unstable).toBe(true);
   });
 
-  it('median 0: mọi giá trị bằng 0 thì ổn định, có giá trị khác 0 thì không', () => {
+  it('median 0: mọi giá trị bằng 0 thì ổn định, có giá trị khác 0 (đủ mức sàn) thì không', () => {
     expect(describe([0, 0, 0])).toMatchObject({ spread: 0, unstable: false });
-    expect(describe([0, 0, 3]).unstable).toBe(true);
+    expect(describe([0, 0, 5]).unstable).toBe(true);
+  });
+
+  it(`số nhỏ: dao động > 20% nhưng max − min < ${String(UNSTABLE_MIN_RANGE)} → không ⚠`, () => {
+    // (3 − 2) / 2 = 50% nhưng chỉ lệch 1 đơn vị.
+    expect(describe([2, 2, 3])).toMatchObject({ spread: 0.5, unstable: false });
+    expect(describe([0, 0, 4]).unstable).toBe(false);
+    // Đúng mức sàn: (15 − 10) / 10 = 50%, lệch 5 → ⚠.
+    expect(describe([10, 10, 15]).unstable).toBe(true);
+  });
+
+  it('mức sàn riêng cho tỉ lệ nhỏ', () => {
+    // (0,3 − 0,2) / 0,25 = 40%.
+    expect(describe([0.2, 0.25, 0.3]).unstable).toBe(false);
+    expect(describe([0.2, 0.25, 0.3], 0.05).unstable).toBe(true);
+    expect(describe([0.2, 0.25, 0.24], 0.05).unstable).toBe(false);
   });
 });
 
