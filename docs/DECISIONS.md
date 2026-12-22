@@ -2035,7 +2035,7 @@ Bổ sung (T10), không đổi mục 1–5:
   thời điểm (sau một lần tải). Hai assertion giá trị ô nhập và focus giữ nguyên văn.
 - **Test:** 5 file `ChatWidget.lazy*.test.tsx`, test 1–8 (panel chưa tải khi vào trang; mở bằng Fab tải một lần; Esc,
   trả focus, mở lại không tải lại; tải trước khi trỏ chuột; Drawer mobile giữ `aria-modal` và focus trap; mở khi đang
-  tải bằng Fab và bằng "Hỏi shop"; lỗi rồi "Thử lại"). Mutant C1–C8: TEST-PLAN §5.10.
+  tải bằng Fab và bằng "Hỏi shop"; lỗi rồi "Thử lại"). Mutant C1–C8: TEST-PLAN §5.11.
 - **Không làm:** socket.io-client của Customer ở `/login` (Q38 mục e, chỉ ghi nhận).
 - **Số đo bundle** (`bundle --compare`, cùng env `build:deploy`; BASE `3af1350` → nhánh `617873f`; S1 BASE, S2 nhánh, S4
   BASE lại = S1 từng byte; ổ khoảng 5 GB). First-load JS, thô / gzip ước lượng (KB):

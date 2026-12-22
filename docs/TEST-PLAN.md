@@ -398,7 +398,7 @@ không có khẳng định `data-trend` nào đỏ: `flat` 768 và 1280 (thẻ t
 1,58 px), `none` 412 (đỉnh biểu đồ lên 1,69 px). Ở máy (mac) đỏ 4 test (`none` 412 xanh: font mac cho dòng
 `.deltaValue` + nhãn cao bằng dòng chỉ có nhãn).
 
-### 5.10 Mutation của D-135 (panel chat Customer tải lười)
+### 5.11 Mutation của D-135 (panel chat Customer tải lười)
 
 Sửa tạm `chatPanelLoader.ts`, `ChatWidget.tsx` hoặc `OrderDetailScreen.tsx`, chạy 5 file `ChatWidget.lazy*.test.tsx`
 (test 1–8), khôi phục; `git status` sạch sau cùng. Mỗi file test đếm số lần module `./ChatPanel` được tải bằng factory
