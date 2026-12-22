@@ -2283,3 +2283,35 @@ Bổ sung (T10), không đổi mục 1–5:
     4. `Typography.Link` gây 1 commit mỗi lần hết highlight. Xem cùng follow-up "commit thêm từ `DeltaIndicator`"
        của D-137, vì có thể chung nguồn trong AntD Typography.
   - **Số ở đây là jsdom, không dùng cho README.**
+
+## D-130 – `docker compose up` chạy cả 3 app, bằng chứng qua CI amd64 + arm64 (T22, PR `feat/docker-compose`)
+- **Bối cảnh:** T22 yêu cầu `docker-compose.yml` để người xem chạy cả hệ thống bằng một lệnh. Image server
+  (D-115) đặt sẵn `NODE_ENV=production`; hai app Next chưa có image.
+- **Quyết định:**
+  - **Image web dùng chung** `docker/web.Dockerfile` (`ARG APP=admin|customer`), không sửa `apps/*` (không
+    `output: 'standalone'`). Build: `pnpm install --filter @shoppulse/<app>...` → `next build` → `pnpm deploy --prod`
+    + `.next` (bỏ `.next/cache`); runtime chạy `next start` bằng user `node`. Ignore file riêng
+    `docker/web.Dockerfile.dockerignore` (danh sách cho phép, loại `.env*`, `*.db`, `node_modules`, `.next`), nên
+    `.dockerignore` gốc và image server không đổi. Dockerfile còn tự kiểm: thấy `.env*` trong context thì dừng build,
+    vì `next build` tự đọc `.env*` và sẽ nhúng URL của máy dev.
+  - **`NEXT_PUBLIC_*` là build args**, giá trị `http://localhost:4000` (trình duyệt gọi qua cổng của máy host, không
+    qua tên service). Admin build với `NEXT_PUBLIC_DEMO_TOOLS=true` như bản Vercel. Đổi URL/cổng thì phải build lại.
+  - **Server chạy `NODE_ENV=development`** trong compose: `isProduction` chỉ đổi tuỳ chọn cookie (`Secure`,
+    `SameSite=None`, `Partitioned`) và `trust proxy`; trên http://localhost cần hành vi dev (cookie Lax, D-009) và không
+    có proxy để tin `X-Forwarded-For`. Không thêm biến mới, không sửa code server.
+  - **`JWT_SECRET`**: `entrypoint` của service sinh 48 byte ngẫu nhiên (base64) vào `/data/.jwt-secret` (quyền 600,
+    trong volume) ở lần đầu, các lần sau đọc lại, rồi `exec` entrypoint gốc. Không nằm trong repo hay file compose,
+    không `set -x`. Phiên sống qua tạo lại container; `docker compose down -v` xoá cả DB lẫn secret.
+  - **Bằng chứng qua CI, không build ở máy** (Q50, ổ máy không đủ): workflow `compose.yml` build 3 image, `up --wait`
+    (server có healthcheck `/health`), chạy `docker/smoke.sh`, in kích thước image, `down -v`. Matrix
+    `ubuntu-latest` + `ubuntu-24.04-arm`: arm64 thay cho kiểm trên Mac Apple Silicon. Trên PR chỉ chạy khi file ảnh
+    hưởng tới image đổi; push `main` lọc rộng hơn; `workflow_dispatch` (input `arch`) cho mutant.
+  - **Smoke** (`docker/smoke.sh`, không in secret hay token): 3 URL 200 (chờ có điều kiện tối đa 60 s); CORS cho đúng
+    2 origin, chặn origin lạ; cookie `sp_refresh` Lax, không `Secure`/`Partitioned`; refresh 200; **tạo lại** container
+    server (`up --force-recreate`, không chỉ `restart`: `restart` giữ lớp ghi của container nên secret lỡ ghi ngoài
+    volume vẫn còn) rồi refresh vẫn 200; log server không chứa giá trị secret.
+- **Mutant trên CI (amd64):** CM1 `ALLOWED_ORIGINS` thêm `https://evil.example`, CM2 `NODE_ENV: production`, CM3
+  secret ghi vào `/tmp`, CM4 Admin map `3002:3000`; mỗi mutant phải đỏ đúng dòng kiểm tương ứng (run id trong PR).
+- **Rủi ro còn lại (chấp nhận):** kiểm "log không chứa secret" không có mutant, vì mutant đó phải in secret vào log CI
+  công khai. Kiểm này chỉ so đúng chuỗi secret: secret bị in dưới dạng khác (cắt, mã hoá lại) sẽ lọt. Smoke không mở
+  trình duyệt: đăng nhập bằng UI, realtime và nút demo trong image chưa được kiểm tự động.
