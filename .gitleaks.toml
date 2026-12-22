@@ -1,0 +1,25 @@
+# Cấu hình gitleaks cho ShopPulse (D-131). Workflow: .github/workflows/secret-scan.yml.
+# Dùng toàn bộ luật mặc định của gitleaks, thêm một luật riêng cho JWT_SECRET và một allowlist hẹp.
+
+title = "ShopPulse"
+
+[extend]
+useDefault = true
+
+# Server chỉ có một secret: JWT_SECRET (đặt trên dashboard Railway, không bao giờ commit). Luật mặc định
+# `generic-api-key` dựa vào entropy nên có thể bỏ sót; luật này bắt mọi phép gán literal >= 32 ký tự
+# (độ dài tối thiểu mà apps/server/src/config/env.ts đòi hỏi) trong code, .env.example, YAML, shell,
+# kể cả giá trị dự phòng: `JWT_SECRET ?? "…"`, `JWT_SECRET || '…'`, `${JWT_SECRET:-…}` (regex RE2 của Go).
+[[rules]]
+id = "shoppulse-jwt-secret-literal"
+description = "JWT_SECRET gán một giá trị literal dài >= 32 ký tự"
+regex = '''JWT_SECRET['"]?\s*(?:[:=]|\?\?|\|\||:-)\s*['"]?([A-Za-z0-9+/=_\-]{32,})'''
+secretGroup = 1
+keywords = ["jwt_secret"]
+
+# BEGIN allowlist (self-test S6 bỏ khối này và chờ scan đỏ)
+# Chỉ theo đúng giá trị, không theo thư mục: một secret thật đặt cạnh fixture vẫn bị bắt.
+[[allowlists]]
+description = "Fixture công khai của test server (apps/server/test), không phải secret thật"
+regexes = ['''^test-secret-chi-dung-cho-vitest-0123456789abcdef$''']
+# END allowlist

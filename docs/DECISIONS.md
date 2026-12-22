@@ -1868,3 +1868,418 @@ Bổ sung (T10), không đổi mục 1–5:
 - **Không phải lý do timeout:** đếm render mà lệch theo thời điểm thì tìm nguồn commit, không nới. Ví dụ `next/link`
   trong jsdom (không có `IntersectionObserver`) tự commit qua `setTimeout(1)`; test đếm commit của AppBar cho jsdom
   một `IntersectionObserver` không bao giờ báo giao nhau.
+
+## D-131 – Quét secret trong CI bằng gitleaks trên toàn lịch sử (T22, PR `ci/secret-scan`)
+- **Bối cảnh:** CI chưa có bước quét secret nào. Tiêu chí cũ của T22 ("`git log -p | grep -i secret` sạch") không
+  dùng được: `JWT_SECRET`, `TEST_JWT_SECRET` và chữ "secret" trong comment có khắp lịch sử, nên lệnh luôn khớp.
+  Repo public, server chỉ có một secret (`JWT_SECRET`, đặt trên dashboard Railway).
+- **Quyết định:** workflow `.github/workflows/secret-scan.yml` (PR, push `main`, `workflow_dispatch`):
+  - **gitleaks CLI** bản phát hành chính thức, ghim phiên bản và SHA-256 (`sha256sum -c`), không dùng action của
+    bên thứ ba (không chạy code ngoài với `GITHUB_TOKEN`). `actions/checkout` với `fetch-depth: 0`; gitleaks quét
+    lịch sử mọi nhánh đã fetch, `--redact` để log không in giá trị.
+  - `.gitleaks.toml`: toàn bộ luật mặc định + luật `shoppulse-jwt-secret-literal` (gán literal ≥ 32 ký tự cho
+    `JWT_SECRET`, đúng độ dài tối thiểu `env.ts` đòi hỏi), vì luật chung dựa vào entropy có thể bỏ sót.
+  - Allowlist chỉ theo **đúng giá trị** của fixture công khai `TEST_JWT_SECRET` (`apps/server/test/setup.ts`), không
+    theo thư mục: một secret thật đặt cạnh fixture vẫn bị bắt. Mật khẩu demo công khai không cần allowlist.
+  - `scripts/ci/check-tracked-files.sh`: đỏ khi `.env*` (trừ `.env.example`), file SQLite (`.db`, `-wal`…), `.pem`,
+    `.key`, `.p12`, `.pfx` bị track. gitleaks đọc nội dung, không kiểm tên file.
+  - `scripts/ci/secret-scan-selftest.sh` chạy mutant S1–S6 trên mỗi lần CI: repo git tạm trên runner, secret giả
+    sinh lúc chạy (`openssl`), không nằm trong repo, không được push. S1 token dạng GitHub PAT đã bị xoá ở commit
+    sau (vẫn đỏ: quét lịch sử, không chỉ cây hiện tại), S2 khoá RSA PEM trong file `.txt`, S3 `JWT_SECRET` base64
+    trong `.env.example`, S4 `.env` bị track, S5 `.db` bị track, S6 repo này với cấu hình bỏ allowlist (đỏ ở
+    fixture: allowlist là cần thiết và hẹp). Có repo đối chứng K không có secret phải xanh. gitleaks chạy với
+    `--exit-code 3` trong self-test để tách "có phát hiện" khỏi lỗi chạy (exit 1), và kiểm đúng `RuleID`.
+    S7 (lịch sử thật, cấu hình thật, phải xanh) là bước scan chính.
+- **Bổ sung sau QC (Q27):** luật `shoppulse-jwt-secret-literal` bắt cả giá trị dự phòng `JWT_SECRET ?? "…"`,
+  `JWT_SECRET || '…'` và `${JWT_SECRET:-…}`. Self-test thêm S8a–S8c (ba dạng đó), S9 (fixture thật cạnh một secret
+  trong `apps/server/test/leak.ts` → đúng 1 phát hiện, ở `leak.ts`), K2 (chỉ fixture → xanh) và S10 (mọi lệnh
+  `gitleaks git` trong workflow có `--redact`). S9 và K2 chứng minh allowlist hẹp theo giá trị, không theo thư mục.
+- **Nếu scan ra secret thật trong lịch sử:** repo đã public nên đổi secret trên dashboard; không viết lại lịch sử.
+- **Loại:** script `grep` riêng (phủ hẹp, tự giữ regex); `gitleaks-action` (chạy code bên thứ ba với token, mặc định
+  chỉ quét commit của PR/push).
+- **Đổi phiên bản gitleaks:** đổi `GITLEAKS_VERSION` và `GITLEAKS_SHA256` (lấy từ `gitleaks_<v>_checksums.txt` của
+  release), chạy lại workflow; self-test phải vẫn xanh.
+
+## D-129 – Ô tìm kiếm Orders không ghi đè chữ đang gõ khi `useSearchParams` về trễ (PR `fix/admin-search-sync`)
+- **Bối cảnh:** `OrderFiltersBar` ghi URL bằng `replaceState` (URL đổi ngay), còn `useSearchParams` của Next về sau
+  một Transition. Khối đồng bộ cũ `if (filters.q !== syncedQ) setText(filters.q ?? '')` coi mọi lần `filters.q` đổi
+  là thay đổi từ ngoài. Gõ tiếp ngay sau Enter (hoặc sau debounce) mà state của lần trước chưa về thì chữ bị ghi đè
+  và debounce của chữ mới bị huỷ. Đây là nguyên nhân E2E C6 đỏ trên CI (PR #45). Thêm nữa, Enter và debounce so với
+  `filters.q` có thể đã cũ: URL `q=A`, Enter B rồi Enter A trước khi state về thì lần A không được ghi.
+- **Quyết định:**
+  - **(a) Hàng đợi.** `pending` (state) giữ các giá trị `q` mà chính ô đã ghi lên URL, theo thứ tự. Khi `filters.q`
+    về (khối "điều chỉnh state khi prop đổi" trong render): nếu giá trị có trong hàng đợi thì là của ô, bỏ phần tử
+    khớp **đầu tiên** và mọi phần tử trước nó, giữ chữ đang gõ. Nếu không có thì là thay đổi từ ngoài (Back/Forward,
+    banner đơn mới, link): xoá hàng đợi, ô theo URL. Ô ghi theo thứ tự, nên giá trị gửi trước một giá trị đã về sẽ
+    không về nữa (Next có thể gộp nhiều lần ghi). Lấy khớp đầu tiên để thứ tự về lần lượt A, B, A vẫn khớp từng cái.
+    Hàng đợi là state, không phải ref, vì render đọc nó (`react-hooks/refs`). Ghi vào hàng đợi chỉ trong handler và
+    callback timer, và chỉ khi URL thật sự đổi. Không dùng quy tắc theo focus. Không chỉ nhớ giá trị gửi gần nhất.
+    Nút "Xoá lọc" của thanh lọc tự xoá hàng đợi và ô, vì bấm trước khi state về thì `filters.q` có thể không đổi.
+  - **(b) Không có race giữa `setPending` và Transition của Next.** `setPending` và `replaceState` chạy trong cùng
+    một handler hoặc callback timer, nên React gom chung (automatic batching). Cập nhật router của Next là
+    Transition, ưu tiên thấp hơn, nên hàng đợi luôn có giá trị trước khi `filters.q` mới tới render. Test H2 (hook
+    thật, `pauseUrlSync`) kiểm gián tiếp điều này.
+  - **(c) URL thật quyết định có ghi hay không.** `submit` gọi `setFilters` với hàm cập nhật so với URL hiện tại
+    (`locationNow`). Hàm trả `null` thì không ghi URL, không về trang 1. `setFilters` trả `boolean` (đã ghi hay
+    chưa). Debounce không đọc hàng đợi hay `filters.q`.
+  - **Debounce chỉ bắt đầu từ lần gõ của người dùng** (bộ đếm `edits` tăng ở `onChange` của ô). Ô đổi theo URL
+    từ ngoài, nút "Xoá lọc" và lúc mount không đặt hẹn giờ, và đặt `edits` về 0 (huỷ hẹn giờ đang chờ). Nhờ vậy
+    thay đổi từ ngoài không bị gửi lại URL (ví dụ Back sang `q=Z` rồi bấm "Xem đơn mới" trong 300 ms).
+- **Rủi ro còn lại (d):**
+  - Hàng đợi có thể còn phần tử thừa sau khi Next gộp (URL `q=A`, Enter B, Enter A, chỉ một lần commit nên
+    `filters.q` không đổi). Chỉ ảnh hưởng khi một thay đổi từ ngoài trùng đúng giá trị thừa (ví dụ Back về `q=B`):
+    ô giữ chữ đang gõ thay vì theo URL. URL vẫn đúng, và gõ tiếp vẫn được ghi (test 10). Phần thừa bị xoá ở lần
+    về kế tiếp của ô, hoặc ở thay đổi từ ngoài không có trong hàng đợi.
+  - Khe khoảng 150 ms khi bấm "Xoá lọc" ở bảng rỗng hoặc Back ngay lúc một lần tìm đang chờ, mà `filters.q` không đổi:
+    ô có thể giữ chữ cũ. URL vẫn đúng. Bịt hẳn thì phải đưa sự kiện từ `OrdersPage`/`OrdersTable` vào, vượt phạm vi.
+- **Test và mutation:** `OrderFiltersBar.test.tsx` (10 test, đồng hồ giả). Mutant S1–S10 trong mô tả PR.
+
+## D-127 – Admin theme tối: `colorError` toàn cục đạt 4,5:1, chữ tối trên nền đỏ (PR `fix/admin-dark-error-contrast`, thay phần đỏ tối của D-124)
+- **Bối cảnh:** D-124 chỉ đổi đỏ của theme tối trong `Button` và `Tag`. Những chỗ khác dùng đỏ mặc định của
+  `darkAlgorithm` (seed `#ff4d4f` → `#dc4446`): chữ lỗi form (`.ant-form-item-explain-error`), `Typography
+  type="danger"`, Steps của đơn huỷ. Màu này chỉ đạt 4,35:1 trên nền container `#141414` và 3,89:1 trên nền nổi
+  `#1f1f1f`. Axe không bắt được vì không trang nào được quét khi đang có lỗi form.
+- **Quyết định:**
+  - **Seed `colorError` của theme tối là `#ff7875`** (red-4 của bảng màu đỏ AntD, test so với
+    `getDesignToken().red4`). Áp toàn cục. Algorithm tối pha 15 % nền nên map token ra `#dc6966`.
+    Số đo (WCAG 2):
+
+    | Màu chữ | `#141414` container | `#1f1f1f` nền nổi | `colorErrorBg` (Tag) | `#000` trang |
+    | --- | --- | --- | --- | --- |
+    | `#dc4446` (mặc định cũ) | 4,35 | 3,89 | 4,01 | 4,96 |
+    | `#dc6966` (seed red-4) | 5,49 | 4,91 | 4,88 | 6,26 |
+
+    Token dẫn xuất mới: hover `#e89590`, active `#ad5553`, `colorErrorBg` `#2c1b1c`, `colorErrorBorder` `#5b3231`.
+    KPI giảm (`colorErrorTextHover`) đổi `#e86e6b` → `#e89590`. Cố vấn chấp nhận màu hồng hơn này (Q32).
+  - **Bỏ ghi đè đã thừa:**
+    - bỏ `Button.colorError/colorErrorHover/colorErrorActive`: đúng bằng giá trị dẫn xuất, nút danger không đổi
+      pixel nào;
+    - bỏ `Tag.colorError` (`#f37370`): Tag "Mất kết nối" giờ là 4,88:1.
+
+    **Giữ `Button.dangerColor`** (chữ tối, 5,65:1): chữ trắng trên `#dc6966` chỉ 3,36:1.
+  - **Chữ tối trên nền đỏ cho Badge và Dropdown** (`colorTextLightSolid: 'rgba(0, 0, 0, 0.88)'`, theme tối): số đếm
+    Badge (chuông, Inbox) và mục danger của Dropdown khi hover vẽ chữ trắng trên `colorError`. Với đỏ mới, chữ
+    trắng tụt từ 4,24 xuống 3,36:1; chữ tối đạt 5,65:1. Cùng luật với nút danger chính: nền đỏ sáng thì chữ tối.
+    Chỗ dùng `colorTextLightSolid` trong antd 6.7.4:
+    - `badge/style/index.js:285` (`badgeTextColor`, dùng ở 108/119/122: số đếm và link trong số đếm);
+    - `badge/style/ribbon.js:45`: chữ `Badge.Ribbon`. Ribbon nhận chung ghi đè của `Badge`, vì cssinjs-utils lấy
+      tên đầu `'Badge'` của `['Badge', 'Ribbon']` (`genStyleUtils.js:108-110`). Ở theme tối chữ Ribbon sẽ tối trên
+      nền tím, 2,63:1. App không dùng Ribbon. Có comment tại chỗ ghi đè: không dùng `Badge.Ribbon`, hoặc đổi cách
+      ghi đè trước khi dùng. Không thêm test chặn (Q34);
+    - `dropdown/style/status.js:21`: chỉ mục danger khi hover. Menu bên trong có style riêng, không bị ảnh hưởng.
+- **Chấp nhận, không sửa ở đây:**
+  - Hover/active dưới 4,5:1 là trạng thái tạm thời, axe không quét, và không tệ hơn trước:
+    - `colorErrorActive` `#ad5553` 3,30:1 trên nền nổi;
+    - chữ đỏ trên nền hover `controlItemBgHover` 4,45:1.
+  - Nút primary khi hover: chữ trắng 3,77:1 (sáng, `#7d72f2`) / 4,39:1 (tối, `#7369dc`). Lỗi có từ trước, lộ ra khi
+    E2E click nút "Đăng nhập". Sửa ở PR riêng `fix/admin-primary-hover-contrast`. Vì vậy E2E mới submit bằng Enter.
+- **Test:**
+  - `tokens.test`:
+    - chữ đỏ (`colorError`, `colorErrorText`) ≥ 4,5:1 trên nền container, nền nổi và nền trang, cả hai theme;
+    - seed tối là red-4;
+    - chữ Badge/Dropdown trên nền đỏ;
+    - test chung của `ALLOWED_THEME_DIFF` giờ phủ cả `colorError` của theme tối.
+  - E2E `a11y.spec.ts`: `/admin/login` khi lỗi validate đang hiện (submit rỗng bằng Enter, không gửi request
+    đăng nhập), sáng và tối.
+  - Mutant M1a–M9: xem TEST-PLAN 5.8.
+
+## D-133 – Thẻ KPI đang tải cùng cấu trúc với thẻ thật: Overview không dịch layout (PR `perf/admin-overview-cls`)
+- **Bối cảnh:** Lighthouse mobile T21 (D-124, 412 × 823) đo CLS **0,145** ở `/admin`, cả 5 lượt như nhau. Audit
+  `layout-shifts` chỉ có một nguồn: cột thẻ KPI. Skeleton mặc định của `<Card loading>` (đoạn văn giả) thấp hơn thẻ thật
+  (tiêu đề + số 24 px + dòng delta), nên lúc `/kpi/today` về, mọi khối bên dưới bị đẩy xuống. Cố vấn duyệt (Q35):
+  ngưỡng CLS < 0,1.
+- **Cách sửa:** `KpiCardSkeleton` dựng **cùng cấu trúc** với `KpiCard`: `Card` → `Statistic` có tiêu đề thật → dòng số
+  (`.value` trong `ant-statistic-content-value`) → dòng `.delta` có `.deltaValue` và `Typography.Text` như
+  `DeltaIndicator`. Chỉ chữ số được thay bằng ô giữ chỗ.
+  - **Không đặt chiều cao cứng:** ô giữ chỗ là chữ mẫu trong CSS `content: attr(data-sample)`, `visibility: hidden`,
+    nên chiếm đúng hộp dòng của chữ thật cùng cỡ chữ và line-height; thanh xám là `::after` (`visibility: visible`).
+    Chữ mẫu gần bề rộng chữ thật để dòng delta xuống hàng giống thẻ thật khi cột hẹp (xl, 4 cột).
+  - Không dùng `Statistic loading`: Skeleton của nó cao 16 px + padding 16 px, khác dòng số 24 px × 1,5715.
+  - Chữ mẫu không có trong DOM (không bị `getByText` hay trình đọc màn hình bắt); khối giữ chỗ có `aria-hidden`. Thẻ
+    đang tải giữ `aria-busy="true"` và `aria-label` = tiêu đề như trước, thêm `data-metric` để E2E đo cùng một thẻ.
+    Thẻ đang tải vẫn không có `role="group"`: test khác dùng role đó để chờ dữ liệu thật.
+- **Không sửa:** skeleton biểu đồ (đã cố định 280 px), feed và panel sắp hết hàng (dưới màn đầu ở mobile, Lighthouse
+  không thấy dịch). Desktop kiểm bằng E2E 1280 × 800, không đo Lighthouse desktop (Q35).
+- **Test:** `KpiCards.test` (unit: tên, `aria-busy`, tiêu đề thật, cấu trúc giống thẻ thật);
+  `e2e/tests/overview-layout.spec.ts` (giữ `/kpi/today` bằng promise, đo ở 412 × 823 và 1280 × 800: chiều cao mỗi thẻ
+  lệch ≤ 1 px, đỉnh khối biểu đồ không đổi). Mutant S1–S5: TEST-PLAN §5.9.
+- **Số đo (Lighthouse mobile, `admin-overview`, ABBA cấp phiên, 3 lượt mỗi phiên, 6 lượt mỗi bản; máy chạy pin, ổ
+  khoảng 6 GB):** CLS 0,145 (0,145–0,145) ở `8efe7a5` → 0,000 (0,000–0,000) ở nhánh; audit `layout-shifts` của bản
+  mới rỗng. Perf 66 (65–66) → 72 (71–73), chỉ để tham khảo (đo khi ổ < 10 GB và chạy pin, Q35).
+
+## D-135 – Customer: panel chat tải lười, tải trước theo ý định (PR `perf/customer-lazy-chat`)
+- **Bối cảnh:** bước 0 (`_ban-giao/advisor/buoc0-muc1-2.md`): phần chỉ panel chat dùng chiếm khoảng 90 KB thô, khoảng
+  32 KB gzip trong first-load của `/orders` và `/orders/[id]`. Phần lớn là chuỗi TextField của MUI (InputBase, Select,
+  Popover, Menu…), Modal, Drawer, Slide, FocusTrap và khoảng 8,5 KB code chat. Panel chỉ cần khi người dùng mở chat.
+  Cố vấn duyệt ở Q35, Q38, Q40.
+- **Cách làm:**
+  - `ChatPanel.tsx` tách từ `ChatWidget`: khung Paper (desktop) / Drawer (mobile), Esc, và nội dung (header, thông báo
+    kết nối, danh sách tin, đang gõ, ô nhập). `ChatWidget` giữ Fab, Badge, live region và luật trả focus: số tin chưa
+    đọc và thông báo cho trình đọc màn hình có ngay khi vào trang.
+  - `chatPanelLoader.ts` giữ **một promise dùng chung** cho mọi lần gọi (`import('./ChatPanel')` là chỗ import duy
+    nhất). Tải lỗi thì bỏ promise đó: lần gọi sau ("Thử lại", mở lại) tạo `import()` mới. Promise không reject, lỗi
+    nằm ở trạng thái `failed`. Widget đọc trạng thái bằng `useSyncExternalStore`; snapshot ở server là "chưa tải", và
+    loader chỉ chạy trong effect hoặc sự kiện, không chạy khi render.
+  - **Không dùng `next/dynamic`** (lệch plan, duyệt ở Q40): cần tải trước dùng chung promise, cần "Thử lại" sau khi tải
+    lỗi (`React.lazy` giữ lỗi vĩnh viễn), và phải qua 2 rule lint `react-hooks/static-components` và
+    `react-hooks/set-state-in-effect`.
+  - **Tải trước theo ý định** (Q35): `pointerenter`, `focus`, `touchstart` ở Fab, tab Chat của `AppHeader`, mục Chat
+    của `BottomNav` (lệch plan, duyệt ở Q40: lối vào chat chính trên mobile) và nút "Hỏi shop về đơn này". Không tải khi
+    idle: gần như ai vào trang cũng sẽ tải, lợi ích first-load mất.
+  - **Mở trước khi panel về** (Q38): khung nhỏ cùng chỗ panel, `role="status"` tên "Chat với shop", chữ "Đang tải tin
+    nhắn…". Lỗi: "Không tải được tin nhắn…" + "Thử lại". Panel tới thì Composer focus ô nhập như cũ. Nháp điền sẵn của
+    "Hỏi shop" nằm ở ChatState nên còn nguyên qua lần tải. Fab chỉ có `aria-controls` khi panel đã ở trong DOM.
+  - Tải trước lỗi thì im lặng: lần mở sau tạo `import()` mới.
+- **Sửa test có sẵn (Q40):** test (4) T19 của `ChatWidget.test.tsx` đổi `expect(chatDialog()).toBeTruthy()` thành
+  `expect(await screen.findByRole('dialog', { name: 'Chat với shop' })).toBeTruthy()`. Hành vi T19 không đổi, chỉ đổi
+  thời điểm (sau một lần tải). Hai assertion giá trị ô nhập và focus giữ nguyên văn.
+- **Test:** 5 file `ChatWidget.lazy*.test.tsx`, test 1–8 (panel chưa tải khi vào trang; mở bằng Fab tải một lần; Esc,
+  trả focus, mở lại không tải lại; tải trước khi trỏ chuột; Drawer mobile giữ `aria-modal` và focus trap; mở khi đang
+  tải bằng Fab và bằng "Hỏi shop"; lỗi rồi "Thử lại"). Mutant C1–C8: TEST-PLAN §5.11.
+- **Không làm:** socket.io-client của Customer ở `/login` (Q38 mục e, chỉ ghi nhận).
+- **Số đo bundle** (`bundle --compare`, cùng env `build:deploy`; BASE `3af1350` → nhánh `617873f`; S1 BASE, S2 nhánh, S4
+  BASE lại = S1 từng byte; ổ khoảng 5 GB). First-load JS, thô / gzip ước lượng (KB):
+  - `/orders`: 1018,6 → 929,1 (−89,5) / 317,3 → 289,1 (**−28,2**);
+  - `/orders/[id]`: 1022,4 → 933,2 (−89,3) / 317,9 → 289,8 (**−28,1**);
+  - `/account`: 1006,2 → 978,2 (−28,0) / 313,6 → 304,3 (−9,3);
+  - `/login`: 880,9 → 881,0 (+0,1) / 271,3 → 271,5 (+0,1 theo bảng so sánh); Admin không đổi.
+  - Verdict Q38 (≥ 20 KB gzip ở `/orders` và `/orders/[id]`): **đạt**.
+- **Lighthouse mobile (tham khảo):** một phiên mỗi bản, 3 lượt; máy chạy pin, ổ < 10 GB (Q35). `customer-orders`:
+  Performance 91 → 93, LCP 3,51 → 3,21 s. `customer-order-detail`: 90 → 91, LCP 3,70 → 3,55 s. Accessibility 98 / 96
+  và CLS 0 không đổi.
+
+## D-136 – Thẻ KPI đang tải cao bằng thẻ thật ở MỌI trạng thái delta (PR `fix/admin-kpi-skeleton-delta-states`, sửa D-133)
+- **Bối cảnh:** D-133 dựng skeleton theo trạng thái có số (`.deltaValue` "↑ +00%" + nhãn "so với cùng giờ hôm qua").
+  CI của #48 chạy lúc 00:01 giờ VN thì đỏ ở `overview-layout` (run 51114008382 attempt 2): `kpi.service` `getToday`
+  tính "hôm qua" từ 00:00 hôm qua tới now − 24 h, lúc đó dài 1 phút nên cả 4 `deltaPct` là `null`, và
+  `DeltaIndicator` vẽ một cấu trúc khác (chỉ một `Typography.Text`). Đo lại 4 trạng thái × 3 bề rộng (Q43, Q45):
+  - Ở thẻ hẹp (768: 2 cột, 1280: 4 cột, chữ trong thẻ ~192–202 px), dòng delta có xuống hàng hay không phụ thuộc
+    **bề rộng chữ**. Skeleton và `up`/`down` 2 dòng; `flat` ("0%") vừa 1 dòng nên **thấp hơn 20 px**; `none` một
+    `Typography.Text` dài, 2 dòng 14 px (44 px) thay vì dòng `.deltaValue` 13 px + dòng nhãn 14 px (42,4 px): **cao
+    hơn 1,58 px**.
+  - Ở 412 px (CI, font Linux): dòng `.deltaValue` + nhãn căn baseline cao 22,42 px, dòng chỉ có nhãn 22 px: `none`
+    thấp hơn 0,42 px mỗi thẻ, cộng 4 thẻ làm khối biểu đồ lên 1,69 px.
+  - Skeleton không biết trạng thái sắp tới, nên **số dòng phải chỉ phụ thuộc bề rộng thẻ**, không phụ thuộc chữ.
+- **Cách sửa:**
+  - `DeltaIndicator`: cả 4 trạng thái cùng cấu trúc với skeleton, `.deltaValue` rồi `Typography.Text.deltaLabel`.
+    `none` = `.deltaValue` "—" (màu `colorTextSecondary`, như `flat`) + nhãn.
+  - **Đổi chữ `none`:** "— Chưa có số liệu hôm qua để so sánh" → "— Chưa có số liệu hôm qua". Lý do: ở thẻ hẹp nhãn
+    nằm một dòng riêng; nhãn là `Typography.Text` 14 px, chữ cũ rộng ~235 px, không vừa ~192 px nên thành 3 dòng
+    (mutant R5). Giữ dấu "—" và ý chính. Không phải sửa test có sẵn (`OverviewPage.test` kiểm `toContain('Chưa có số liệu
+    hôm qua')`).
+  - `Kpi.module.css`: `.delta { container: kpi-delta / inline-size }` và `@container kpi-delta (max-width: 279.98px)
+    { .deltaLabel { flex-basis: 100% } }`. Thẻ hẹp: nhãn luôn xuống dòng riêng, mọi trạng thái và skeleton 2 dòng.
+    Thẻ rộng: 1 dòng như cũ. Container có tên để một container khác bọc ngoài không bị query nhầm; container query
+    đo bề rộng thật của thẻ (đúng cả khi Sider thu gọn), media query theo viewport thì không. CSS Modules của Next
+    giữ nguyên tên `kpi-delta` (đã kiểm CSS build).
+  - **Ngưỡng 280 px:** dòng `up` dài nhất ở 412 px (`+12,5%` + icon + nhãn) đo bằng E2E là 230,4 px ở máy (mac, dư
+    17,7 %) và 221,6 px trên CI (Linux, dư 20,9 %). Thẻ ở 412 px rộng ~323–338 px, ở 768/1280 ~192–202 px, cách xa
+    ngưỡng cả hai phía. E2E in `deltaLine.contentWidth` mỗi lần chạy để theo dõi.
+  - **Không đặt `min-height` hay chiều cao cứng**, không đổi `line-height`, không đụng màu (D-134).
+- **Phạm vi của "CLS 0,000" ở D-133:** số đó chỉ đúng cho trạng thái có delta (`up`/`down`, như dữ liệu lúc đo). Với
+  `flat` ở cột hẹp thẻ lệch 20 px; `none` lệch 0,4–1,6 px (CLS cỡ 0,002). Sau D-136, 4 trạng thái × 3 bề rộng đều lệch
+  0 px (máy và CI), nên kết luận "Overview không dịch layout" nay phủ đủ 4 trạng thái.
+- **Test:** `overview-layout.spec.ts` lấy response thật bằng `route.fetch()` và ghi đè `deltaPct` của **mọi** response
+  `/kpi/today` theo trạng thái (`up` 12,5, `down` −12,5, `flat` 0, `none` null) ở 412 × 823, 768 × 1024, 1280 × 800;
+  test không còn phụ thuộc giờ chạy. `kpi:tick` không ghi `deltaPct` (`applyTickToToday` giữ bản của REST), nhưng tick
+  sang giờ VN mới (`tickStartsNewHour`) và socket nối lại (D-123) làm tải lại `/kpi/today`; ghi đè mọi response giữ
+  trạng thái đã chọn, và khẳng định `data-trend` trước/sau khi đo bắt mọi lần lọt số thật (mutant R3). Dung sai 1 px
+  và các kỳ vọng của D-133 giữ nguyên. Unit `DeltaIndicator.test` (cấu trúc 4 trạng thái), `KpiCards.test` (nhãn
+  `deltaLabel` ở skeleton và thẻ thật). Mutant R1–R6: TEST-PLAN §5.10.
+- **Giới hạn còn lại:** ở thẻ rộng, một số % cực dài (cần > ~100 px cho riêng phần số) vẫn có thể làm dòng xuống hàng;
+  ngoài dữ liệu thực tế.
+
+## D-134 – Admin: chữ đạt 4,5:1 ở trạng thái hover/active (nút, số trang, link) (PR `fix/admin-primary-hover-contrast`)
+- **Bối cảnh:** axe chỉ chấm màu đang hiển thị, nên trạng thái hover chưa từng được quét. Lộ ra khi E2E của D-127
+  click nút "Đăng nhập": chuột nằm trên nút và axe báo màu hover. Cùng một gốc (màu khi hover dẫn xuất từ
+  `colorPrimaryHover`/`colorLinkHover`), có 4 nhóm lỗi:
+  1. Nút primary khi hover, chữ trắng trên `#7d72f2` (sáng) 3,78:1 / `#7369dc` (tối) 4,39:1.
+  2. Chữ nút default khi hover: sáng 3,78:1; tối 4,20:1 trên `#141414`, 3,75:1 trên `#1f1f1f`. Khi bấm giữ ở theme
+     tối, chữ `#3a359c` chỉ 1,90:1.
+  3. Số trang đang chọn của Pagination khi hover: sáng 3,78:1, tối 4,20:1.
+  4. Link khi hover ở theme sáng: `#aca1ff` 2,26:1. `colorLinkActive` sáng `#3432bf` đạt 8,92:1, không sửa.
+- **Quyết định (phương án A, Q37):**
+  - **Theme sáng, token toàn cục:** `colorPrimaryHover` và `colorLinkHover` đều là `#645ce8`. Màu này là màu
+    thương hiệu `#4f46e5` trộn với 12 % trắng, đặt thẳng vào map token. Không bậc nào trong bảng màu AntD vừa đạt
+    4,5:1 vừa sáng hơn màu gốc, mà sáng hơn màu gốc là quy ước hover của AntD. Màu này đủ cho cả nền chữ trắng lẫn
+    chữ trên nền trắng, nên sửa tận gốc. Viền hover của Input/Select/Pagination và nền Switch khi hover đậm hơn một
+    chút, viền vẫn ≥ 3:1.
+  - **Theme tối, ghi đè trong component** (cùng luật D-127: một màu không làm được hai việc). Làm nền cho chữ
+    trắng thì luminance phải ≤ 0,183; làm chữ trên `#1f1f1f` thì phải ≥ 0,237. Token toàn cục giữ nguyên.
+    - `Button.colorPrimaryHover` `#665cd5`: màu gốc tối `#463fc6` trộn 70 % với `#7369dc`.
+    - `Button.defaultHoverColor`/`defaultHoverBorderColor` `#c4c1ff` (= link hover tối).
+    - `Button.defaultActiveColor`/`defaultActiveBorderColor` `#9590ff` (`DARK_BRAND_TEXT`).
+    - **Phải đặt tường minh:** trong chế độ CSS var, `defaultHoverColor` trỏ tới biến `colorPrimaryHover`, nên
+      nhận luôn ghi đè `#665cd5` của Button. Màu đó chỉ 3,55:1 trên `#141414`; axe đo được khi bỏ dòng này
+      (mutant P3). Plan đã đoán ngược lại (không lan xuống); số đo thực tế mới đúng.
+    - `Pagination.itemActiveColorHover` `#c4c1ff`.
+  - **Số trang đang chọn ở theme tối, trạng thái thường (Q-3):** đo bằng `getComputedStyle` trên `/admin/orders`
+    được `rgb(70, 63, 198)` = `#463fc6` (`colorPrimary` tối), 2,44:1 trên `#141414`. axe không báo vì để ở
+    `incomplete` ("content is too short", chữ chỉ 1 ký tự). Sửa: `Pagination.itemActiveColor` = `#9590ff`, 6,76:1.
+    Viền ô đang chọn vẫn là `#463fc6` (2,44:1 trên nền, dưới 3:1 cho thành phần không phải chữ), nhưng trạng thái
+    đã có màu chữ và `aria-current="page"` để nhận biết. Ghi nhận, không sửa trong PR này.
+  - Số đo:
+
+    | Màu | Dùng cho | Contrast |
+    | --- | --- | --- |
+    | Trắng trên `#645ce8` | nút primary sáng khi hover | 4,96 |
+    | `#645ce8` trên `#ffffff` / `#f5f5f5` | chữ nút default, số trang, link sáng khi hover | 4,96 / 4,55 |
+    | Trắng trên `#665cd5` | nút primary tối khi hover | 5,18 |
+    | `#c4c1ff` trên `#141414` / `#1f1f1f` | chữ nút default và số trang tối khi hover | 10,89 / 9,75 |
+    | `#9590ff` trên `#141414` / `#1f1f1f` | chữ nút default tối khi active, số trang tối | 6,76 / 6,05 |
+    | Active giữ mặc định: trắng trên `#3432bf` / `#3a359c` | nút primary khi active | 8,92 / 9,68 |
+- **Test:**
+  - `tokens.test`: nút primary hover/active, nút default hover/active (nền container và nền nổi), số trang (hover
+    và trạng thái thường), link hover/active; mỗi test chạy cả hai theme.
+  - E2E `a11y.spec.ts`: `/admin/login` với chuột nằm trên nút primary và nút default. Trước `scan()`, `toHaveCSS`
+    khẳng định màu hover đã được áp; màu mong đợi đọc từ biến CSS hover của chính nút. `/admin/orders` kiểm màu số
+    trang đang chọn. Trạng thái active chỉ kiểm bằng unit, vì giữ `:active` bằng `mouse.down` dễ chập chờn.
+  - Mutant P1–P10: xem TEST-PLAN 5.12.
+- **Chưa kiểm:** trạng thái hover/active của Customer (MUI).
+
+## D-137 – KPI đếm số qua text node, không commit React mỗi khung hình (PR `perf/admin-kpi-countup-ref`)
+- **Bối cảnh:** T21 (PR #40, render-burst Overview) đo `overview.kpi` khoảng 237 commit trong 10 s burst, chủ yếu do
+  `useCountUp`: mỗi khung hình của hiệu ứng đếm là một `setState`, tức một commit (khoảng 25 commit cho mỗi lần số
+  đổi). rAF 59,5/s và blocking 0, nên người dùng gần như không thấy khác. Lợi ích là bớt CPU. Cố vấn duyệt ở Q39.
+- **Cách làm:** `useCountUpText(ref, target, format)` thay `useCountUp`. `KpiCard` render số cuối
+  `format(target)` vào `<span ref aria-hidden data-kpi-value>` (qua `formatter` của `Statistic`, `value={target}`).
+  - `useLayoutEffect` khi `target` đổi: lấy `from` = số đang hiện, ghi `format(from)` vào text node trước khi vẽ
+    (không chớp số cuối), rồi vòng rAF ease-out 400 ms chỉ ghi `nodeValue` của text node duy nhất. Khung cuối ghi
+    `format(target)`, trùng chữ React đã render. Cleanup huỷ rAF.
+  - Re-render vì lý do khác (thẻ khác, dòng delta): deps không đổi nên effect không chạy lại, và React không đụng
+    text node vì chuỗi không đổi. Số đang chạy giữ nguyên.
+  - Giảm chuyển động: không chạy rAF; bật giữa chừng thì huỷ vòng đang chạy và ghi ngay số cuối.
+  - Lần render đầu hiện ngay. Span `srOnly` (số cuối cho trình đọc màn hình) giữ nguyên.
+  - Ghi `nodeValue`, không ghi `textContent` (thay text node, React mất node nó quản lý). Span không còn đúng một
+    text node thì hook không ghi gì, React hiện số cuối. `Statistic` của AntD không bọc thêm phần tử: test (5) kiểm span
+    có đúng một text node và đó là node React đã render.
+  - Xoá `useCountUp.ts`. Không chạm `store/realtime/**`, không thêm thư viện.
+- **Sửa test có sẵn (Q39 mục 3):** `useCountUp.test.tsx` (hook trả số) chuyển sang `KpiCards.countUp.test.tsx`, kiểm
+  text DOM của thẻ "Doanh thu hôm nay"; số đổi bằng `updateQueryData` như `kpi:tick`. Store (RTK, `autoBatchEnhancer`
+  mặc định `raf`) báo component ở khung hình kế tiếp, nên mỗi lần đổi số có thêm đúng một khung 16 ms trước commit;
+  mốc thời gian ghi ở đầu file test. Kỳ vọng giữ nguyên:
+
+  | Test cũ | Assertion cũ (`result.current` của hook) | Assertion mới (text `[data-kpi-value]` của thẻ) |
+  | --- | --- | --- |
+  | lần đầu / tới đích | `toBe(1_000)` ngay khi render | `textContent` = `formatVnd(12_500_000)` ngay khi có dữ liệu |
+  | lần đầu / tới đích | sau 200 ms `toBeGreaterThan(1_000)` | sau 200 ms số đang hiện `> 12_500_000` |
+  | lần đầu / tới đích | sau 200 ms `toBeLessThan(2_000)` | sau 200 ms số đang hiện `< 13_500_000` |
+  | lần đầu / tới đích | sau 200 + 16 ms `toBe(2_000)` | sau 200 + 16 ms `textContent` = `formatVnd(13_500_000)` |
+  | đổi tiếp khi đang chạy | sau 1 khung `toBeGreaterThanOrEqual(midway)` | sau 1 khung số đang hiện `>= midway`; thêm: ngay sau commit `>= midway` và `< 14_500_000` |
+  | đổi tiếp khi đang chạy | sau 400 + 16 ms `toBe(3_000)` | sau 400 + 16 ms `textContent` = `formatVnd(16_500_000)` |
+  | giảm chuyển động | `toBe(2_000)` ngay sau rerender | `textContent` = `formatVnd(13_500_000)` ngay sau commit |
+  | giảm chuyển động | `vi.getTimerCount()` = 0 | giữ nguyên |
+
+- **Test mới 1–6** (`KpiCards.countUp.test.tsx`): (1) hiệu ứng không thêm commit; (2) srOnly luôn là số cuối, hết
+  hiệu ứng thì số hiện = `format(target)`; (3) bật giảm chuyển động giữa chừng; (4) unmount huỷ rAF; (5) A → B → A,
+  text node giữ nguyên; (6) re-render giữa chừng (thẻ "Số đơn" đổi): không nhảy, không chạy lại, tới đích đúng mốc
+  400 ms tính từ lần đổi gốc. Mutant K1–K9: TEST-PLAN §5.13.
+- **Lệch plan, test (1) (duyệt ở Q47):** plan ghi "đúng 1 commit cho mỗi lần đổi". Đo trong jsdom: lần đổi đầu tiên
+  sau khi mount là **2 commit** cả khi không có hiệu ứng (các lần sau 1), ở cả `origin/main` lẫn nhánh. Test (1) vì
+  vậy dùng khẳng định tương đối: đổi doanh thu 3 lần, mỗi lần qua hết 400 ms (từng khung một `act`, vì `act` gộp các
+  `setState` bên trong nó), rồi so **tổng** commit có hiệu ứng với tổng commit khi giảm chuyển động bằng `toBe`
+  (4 = 4). Không thêm điều kiện tuyệt đối `≤ 2`. K1 (bản cũ): 79 so với 4; K9 (thêm 1 `setState` ở khung cuối): 7 so
+  với 4; cả hai đỏ.
+- **Follow-up (mức thấp, ngoài phạm vi):** commit thứ hai ở lần đổi đầu đến từ cây `DeltaIndicator` (bỏ nó khỏi thẻ
+  thì còn 1; nghi `Typography`/`theme.useToken` của AntD, chưa chẩn đoán). Có ở cả A lẫn B nên không làm sai verdict.
+- **Số đo render-burst** (Overview, CPU 4×, pageSize 20, cửa sổ 10 s; ABBA cấp phiên: S1 A `d28a562`, S2 B `f60077b`,
+  S3 B không build lại, S4 A build lại; `--runs 3` mỗi phiên, S1/S2 `--baseline-runs 2`; 6 lượt mỗi điều kiện, median
+  (min–max); máy chạy pin, ổ khoảng 5,2 GB nên actualDuration và LoAF chỉ để tham khảo):
+
+  | Batch | Số đo | A (`origin/main`) | B (nhánh) |
+  | --- | --- | --- | --- |
+  | bật | commit `overview.kpi` | 248 (235–261) | **10 (10–10)** |
+  | bật | commit `overview` | 364,5 (346–376) | 138 (130–143) |
+  | bật | commit/sự kiện (`overview`) | 0,73 (0,69–0,75) | 0,28 (0,26–0,29) |
+  | bật | commit `overview` không có action trước | 65,5 (60–71) | 0 (0–0) |
+  | bật | rAF/giây | 59,4 (59,3–59,6) | 59,6 (59,4–59,7) |
+  | bật | actualDuration `overview.kpi` (tham khảo) | 235,3 ms (218,1–253,1) | 15,3 ms (13,3–18,6) |
+  | bật | LoAF (tham khảo) | 1,5 (1–3), 88,7 ms (53,4–161,6), blocking 0 | 2,5 (1–5), 140,6 ms (52,5–263,2), blocking 0 |
+  | tắt | commit `overview.kpi` | 258 (256–262) | **10 (10–10)** |
+  | tắt | commit `overview` | 1154 (1116–1180) | 957 (920–980) |
+  | tắt | rAF/giây | 59,6 (59,2–59,7) | 59,7 (59,5–59,9) |
+
+  Median từng phiên, `overview.kpi` batch bật: S1 236, S2 10, S3 10, S4 259. 10 commit của B là 10 `kpi:tick` trong
+  cửa sổ (1 commit mỗi lần đổi đích). Phiên `--reduced-motion` (3 lượt): A 10 (10–10), B 10 (10–10), batch bật.
+  **Verdict (Q39 mục 6): đạt.** `overview.kpi` giảm 96% (≥ 25%), min–max không chồng nhau, rAF ≥ 59,2/giây ở mọi lượt
+  của cả A và B. LoAF median B (2,5; 140,6 ms) ≤ max A (3; 161,6 ms), blocking 0 ở mọi lượt; chỉ là số tham khảo.
+
+## D-138 – Tối ưu hoãn lại: mục 1 (socket lười Admin) không làm, mục 3 (Orders bớt commit) để sau launch (PR `docs/perf-deferred`)
+- **Bối cảnh:** chuỗi 5 đề xuất tối ưu sau T21. Đã làm: mục 5 (D-133), mục 2 (D-135), mục 4 (D-137). Mục này ghi hai
+  đề xuất không làm trước launch, kèm số của bước 0, để người làm sau không phải đo lại từ đầu. Cố vấn chốt ở Q38
+  (mục 1) và Q49 (mục 3).
+- **Mục 1, Admin tải lười `socket.io-client` sau khi đăng nhập: không làm.** Bước 0 (`next analyze`, route
+  `/admin/login`): `socket.io-client`, `engine.io-client`, các parser, `@socket.io/component-emitter` và
+  `packages/realtime-client` chỉ rời first-load khoảng 15 KB gzip (49,7 KB thô), tức khoảng 3,5% của 423,5 KB gzip.
+  Dưới cả hai ngưỡng (20 KB gzip và 5%). Số "71 KB" ở plan T21 là ước lượng cũ ở mức chunk, đã thay bằng số này.
+- **Mục 3, Orders bớt commit `orders-table` khi batch bật: để sau launch.** Số trước (D-124, PR #40): 225 commit
+  trong 10 s burst, gồm 33 lô × khoảng 4,2 commit, 26 lần hết highlight × 3 commit, và 8 commit khác; 142 là
+  nested-update.
+  - **Cách đo bước 0 (jsdom, Vitest; làm lại được):** probe tạm, không commit, đo trên `abce230`.
+    - Render `OrdersPage` như `OrdersPage.realtime.test`: `renderWithStore` (store thật), `mockOrdersApi` với 20
+      dòng (pageSize 20, total 45), URL `/admin/orders`.
+    - Có 2 Profiler: một bọc `<OrdersPage />`, một ở đúng chỗ `RenderCounter id="orders-table"` (`vi.mock`
+      `RenderCounter` thành `<Profiler>` cùng id, cùng vị trí). Mỗi commit ghi lại `phase`.
+    - Sự kiện đi qua đường thật: `act(() => store.dispatch(eventsReceived([...])))`, tức reducer `newOrders` cộng
+      listener vá cache bằng `upsertQueryEntries`. Không `setState` tay.
+    - Sau lần tải đầu: bật đồng hồ giả (`enableRtlFakeTimers`), xả microtask, rồi xoá sample.
+    - **K-lô:** một lô gồm `order:created` (đơn mới) và `order:updated` (một dòng sang `confirmed`, version 2). Tiến
+      từng hẹn giờ kế tiếp cho tới khi dòng mới có `data-highlighted` và dòng sửa hiện "Đã xác nhận". Thực tế cần 0
+      bước: kết quả đã có ngay sau `act`.
+    - **K-hết:** tua đồng hồ giả tới mốc `HIGHLIGHT_MS` (2 s là chính kịch bản), chờ dòng mới hết
+      `data-highlighted`.
+    - **Đối chứng:** tua thêm 2 s không có sự kiện, ra 0 commit ở mọi bước.
+    - Mỗi bước chạy 2 lần, số giống hệt nhau. Có thêm biến thể đã chọn 1 dòng.
+  - **Ablation cộng dồn** (`git restore` giữa các lần):
+    - A1: `EMPTY_IDS` hằng mức module thay `[]` ở `OrdersPage`, cộng `useMemo` cho `selectedRowKeys`;
+    - A2: thêm `useMemo` cho `columns`;
+    - A3: thêm `useMemo`/`useCallback` cho `pagination`, `onRow`, `locale`, `handleChange`, cùng các callback của
+      `OrdersPage`;
+    - A4: thêm `Typography.Link` ở cột "Mã đơn" thay bằng `<a><strong>`, chỉ để đo.
+
+    | Bước (vùng `orders-table`, chưa chọn dòng) | K-lô: commit / nested | K-hết: commit / nested |
+    | --- | --- | --- |
+    | A0 (`main`) | 3 / 1 | 3 / 0 |
+    | A1 | 2 / 1 | 2 / 0 |
+    | A2 | 2 / 1 | 2 / 0 |
+    | A3 | 2 / 1 | 2 / 0 |
+    | A4 (chỉ đo) | 2 / 1 | 1 / 0 |
+
+    Khi đã chọn 1 dòng, số giống hệt, trừ A4 K-hết vẫn là 2.
+  - **X1/X2** (A4 cộng `scroll` là hằng; A4 bỏ hẳn `scroll`): K-lô vẫn 2 / 1. Vậy nested-update **không** đến từ
+    việc đo cột với `scroll.x`.
+  - **Nhận xét:**
+    - Toàn bộ phần giảm đến từ A1. Commit A1 bỏ được là một commit `update` thường ở cuối, không phải nested-update,
+      nên giả thuyết H1 của plan chỉ đúng một nửa.
+    - A2 và A3 (`columns`, `pagination`, `onRow`, `locale`, `handleChange`) **không bớt được commit nào**. Vì vậy
+      không memo tràn lan các prop này.
+    - Nguồn nested-update ở K-lô (1 mỗi lô) chưa rõ.
+    - `Typography.Link` gây 1 commit `update` mỗi lần hết highlight (khi chưa chọn dòng).
+  - **Ước tính:** áp tỉ lệ r = commit sau / commit trước trong jsdom vào phân rã của trình duyệt:
+    `B_ước = 33 × 4,2 × r_lô + 26 × 3 × r_hết + 8`. A0 tính ra 224,6, khớp số đo 225.
+    - "Chỉ O2" (A3, r_lô = r_hết = 2/3): **152,4 (−32,3%)**.
+    - "O1 + O2" (r_lô = 2/3 đo ở A3; r_hết = 1/3 **theo mô hình 3 → 1** của O1, không đo được bằng probe):
+      **126,4 (−43,8%)**.
+  - **Cổng (Q41):**
+    - G1 đạt: ở A0, K-lô có 1 nested-update mỗi lô.
+    - G2 (≤ 146, tức giảm ≥ 35%): chỉ O2 không đạt; O1 + O2 đạt, nhưng **chỉ nhờ phần mô hình** của O1.
+    - G3: riêng O2 không đạt, nên phạm vi code sẽ phải là O1 + O2.
+  - **Giới hạn của jsdom:** K-lô ra 3 commit mỗi lô, còn trình duyệt khoảng 4,2. Trong `act`, thông báo của
+    `upsertQueryEntries` (autoBatch) được xả ngay; trên trình duyệt có thể tách thành thêm commit. Tỉ lệ r_lô giả
+    định commit A1 bỏ được cũng xảy ra đúng 1 lần mỗi lô trên trình duyệt.
+  - **Lý do để sau launch:**
+    - G2 chỉ đạt nhờ phần O1, mà phần đó chưa đo.
+    - O1 rủi ro nhất: thay `<tr>` của rc-table (`HighlightRow`), chạm selection, bulk action (D-054) và Drawer.
+    - Nguồn nested-update chưa rõ.
+    - Người dùng không thấy khác: rAF khoảng 55,7/giây, lô và hết highlight đều theo hẹn giờ.
+  - **Follow-up, theo thứ tự ưu tiên:**
+    1. A1: `EMPTY_IDS` cộng `useMemo` cho `selectedRowKeys`. Test 2 chạy cả khi chưa chọn và đã chọn dòng; mutant
+       O-M2 (`selectedRowKeys` mới mỗi render) và O-M2b (`[]` mới mỗi render). Đo render-burst ABBA, đạt khi
+       giảm ≥ 25% (ước 32,3%, sát ngưỡng, nên phải đo mới biết).
+    2. Tìm nguồn nested-update ở K-lô. Cần kiểm: object `rowSelection` cùng `onChange`, bên trong rc-table, và RTK
+       Query `upsertQueryEntries`. Nên chẩn đoán bằng render-burst bản `--profile` trên trình duyệt (jsdom ra 3 commit
+       mỗi lô, không phải 4,2).
+    3. O1 (`HighlightRow` đọc highlight theo từng dòng), chỉ làm sau khi có 2. Kèm mutant O-M1, O-M3 đến O-M8.
+    4. `Typography.Link` gây 1 commit mỗi lần hết highlight. Xem cùng follow-up "commit thêm từ `DeltaIndicator`"
+       của D-137, vì có thể chung nguồn trong AntD Typography.
+  - **Số ở đây là jsdom, không dùng cho README.**

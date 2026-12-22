@@ -1,10 +1,12 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { theme as antdTheme } from 'antd';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { kpiSeries, kpiToday, serverError } from '@/features/kpi/kpi.fixtures';
 import { mockReducedMotion } from '@/features/kpi/reducedMotion.fixtures';
 import { authenticated, renderWithStore } from '@/test/render';
+import { THEMES } from '@/theme/tokens';
 
 import {
   block,
@@ -151,7 +153,15 @@ describe('Overview: % so với cùng giờ hôm qua', () => {
 
     const down = deltaOf('Doanh thu hôm nay');
     expect(down.textContent).toContain('−3%');
-    // `colorErrorTextHover` của darkAlgorithm: #e86e6b.
-    expect(coloured(down)?.style.color).toBe('rgb(232, 110, 107)');
+    // `colorErrorTextHover` của theme tối, lấy từ chính theme (seed đỏ của theme tối đổi ở D-127). jsdom đổi hex
+    // sang rgb() khi đọc lại, nên so với token đã qua cùng phép đổi. Không phải đỏ đậm `red7` của theme sáng.
+    const asCss = (color: string) => {
+      const probe = document.createElement('span');
+      probe.style.color = color;
+      return probe.style.color;
+    };
+    const color = coloured(down)?.style.color;
+    expect(color).toBe(asCss(antdTheme.getDesignToken(THEMES.dark).colorErrorTextHover));
+    expect(color).not.toBe(asCss(antdTheme.getDesignToken(THEMES.light).red7));
   });
 });

@@ -78,7 +78,7 @@ do; **Chưa phủ** = không có test tự động, có lý do và nơi xử lý
 | Bảo mật: endpoint E2E không tồn tại ngoài E2E | `e2e-routes.test` (404 khi không đặt / `false` / `1` / `TRUE`; production + E2E bị từ chối) | Phủ |
 | A11y: Chip/Tag luôn có chữ | **`StatusChip.test`, `OrderStatusTag.test`** (6 trạng thái), `OrderStatusSteps.test` | Phủ |
 | A11y: live region, bàn phím, focus khi đóng Drawer, `prefers-reduced-motion` | Test component của T13–T19 (`LiveRegion`, Drawer, `reducedMotion`); Admin `OrderLiveRegion.test` (D-125: gộp theo lô, giới hạn 5 s, tab ẩn, bỏ thay đổi của chính mình) | Phủ ở jsdom. Giọng đọc thật vẫn thử tay |
-| A11y: quét tự động (tên, role, ARIA, tương phản) | **E2E `a11y.spec.ts`**: Admin login, Overview, Orders (không Drawer), Drawer; Customer `/orders`, `/orders/[id]`, chat đang mở; sáng + tối; WCAG 2.0/2.1/2.2 A + AA | Phủ phần máy kiểm được; trình đọc màn hình vẫn thử tay |
+| A11y: quét tự động (tên, role, ARIA, tương phản) | **E2E `a11y.spec.ts`**: Admin login (form sạch, khi lỗi validate đang hiện (D-127), khi chuột nằm trên nút primary/default (D-134)), Overview, Orders (không Drawer, có kiểm màu số trang đang chọn), Drawer; Customer `/orders`, `/orders/[id]`, chat đang mở; sáng + tối; WCAG 2.0/2.1/2.2 A + AA | Phủ phần máy kiểm được; trình đọc màn hình vẫn thử tay |
 | Tình huống realtime (backoff, heartbeat, `sync:since`, token hết hạn, offline, tab ẩn, StrictMode, batch, `version`) | realtime-client (130 test), server `socket-sync`, `token-expiry`; E2E Luồng 3, C5, C6 | Phủ |
 | Hiệu năng (Profiler, bundle, Lighthouse) | `@shoppulse/perf` (`render-burst`, `lighthouse`, `bundle`), test của thư viện tóm tắt số đo | Đo local, không pass/fail (D-124) |
 
@@ -342,6 +342,122 @@ Script sửa tạm từng chỗ, chạy `src/features/announcements` + `OrdersPa
 | M12 | Đặt region trong trang Orders (trong `RenderCounter`) thay vì AdminShell | "trang Orders (trong Profiler) không có thêm commit nào" (9 → 11 commit) và 15 test khác | Bắt (16 test) |
 | M13 | Luôn dùng câu đếm số | Hai test "đúng 1 đơn đổi trạng thái", "đổi do chính admin…", M12, `formatOrderAnnouncement` | Bắt (5 test) |
 
+### 5.8 Mutation của D-127 (đỏ theme tối của Admin)
+
+Script sửa tạm từng chỗ, chạy `src/theme` + `OverviewPage.test` (unit), hoặc build lại Admin rồi chạy E2E
+`a11y.spec.ts -g "có lỗi form"` ở máy; `git checkout -- <file>`, `git status` sạch sau mỗi lần.
+
+| # | Mutant | Test bắt | Không được đỏ | Kết quả |
+| --- | --- | --- | --- | --- |
+| M1a | Bỏ seed `colorError` tối (về `#dc4446`) | `tokens.test` tối: chữ đỏ 3 nền, seed red-4, "đỏ (nút danger, Tag)". E2E: run CI của commit test trước fix, chỉ login lỗi form (dark) đỏ, 4,34:1 | bản sáng | Bắt |
+| M1b | Seed tối `'#dc4446'` | Như M1a, thêm test chung `ALLOWED_THEME_DIFF` tối | bản sáng | Bắt |
+| M2 | Chuyển `'#ff7875'` sang theme sáng, tối không đặt | Unit: chữ đỏ sáng và tối, `ALLOWED_THEME_DIFF` sáng, "đỏ (…)" sáng và tối. E2E ở máy: login lỗi form sáng (2,56:1) và tối (4,34:1) | | Bắt |
+| M2' | Tối không đặt `colorError`, sáng giữ `#cf1322` | Unit tối: chữ đỏ, seed red-4, "đỏ (…)" | mọi test sáng | Bắt, sáng xanh |
+| M3 | Khôi phục ghi đè Button/Tag như `main`, bỏ seed toàn cục | Unit tối: chữ đỏ 3 nền, seed red-4 | "đỏ (nút danger, Tag)" (ghi đè vẫn đạt) | Bắt, test "đỏ" xanh đúng chủ đích |
+| M4 | Bỏ `Button.dangerColor` tối | "đỏ (nút danger, Tag)" tối | | Bắt |
+| M5 | `DeltaIndicator` tối dùng `colorErrorText` | `OverviewPage.test` tối (không còn hex ghim) | | Bắt |
+| M6 | Tag tối ghi đè lại `colorError: '#dc4446'` | "đỏ (nút danger, Tag)" tối | | Bắt |
+| M7 | Xoá `'colorError'` khỏi `ALLOWED_THEME_DIFF` | "cùng token ngoài ALLOWED_THEME_DIFF" | | Bắt |
+| M8 | E2E bỏ bước submit (quét form sạch) | E2E ở máy: login lỗi form sáng và tối đỏ ở `toBeVisible` | | Bắt (2 test) |
+| M9 | Bỏ `Badge.colorTextLightSolid` / `Dropdown.colorTextLightSolid` tối (từng cái) | "chữ số đếm Badge và mục danger Dropdown" tối | bản sáng | Bắt (mỗi cái 1 test) |
+
+### 5.9 Mutation của D-133 (thẻ KPI đang tải cao bằng thẻ thật, CLS Overview)
+
+Sửa tạm `KpiCards.tsx`/`Kpi.module.css`, chạy `KpiCards.test` (unit) và `e2e/tests/overview-layout.spec.ts` (2 viewport), khôi phục; `git status` sạch sau cùng.
+
+| # | Mutant | Test bắt | Kết quả |
+| --- | --- | --- | --- |
+| S1 | Trả lại `<Card loading aria-busy aria-label>` | Unit (2 test); E2E 412 và 1280 | Bắt (unit 2; E2E 2: thẻ đang tải 190 px, thẻ thật 143,7 / 164,1 px) |
+| S2 | Bỏ dòng giữ chỗ delta | Unit "cùng cấu trúc"; E2E | Bắt (unit 1; E2E 2: lệch 30 / 50,4 px) |
+| S3 | Bỏ `title` của Statistic trong thẻ đang tải | Unit (2 test); E2E | Bắt (unit 2; E2E 2: lệch 26 px) |
+| S4 | Bỏ `aria-busy` | Unit (2 test) | Bắt |
+| S5 | Dòng giữ chỗ delta dùng `font-size: 16px` (thẻ thật 13 px) | E2E (lệch > 1 px) | Bắt (E2E 2: lệch 3,1 px ở 412, 4,7 px ở 1280) |
+
+### 5.10 Mutation của D-136 (thẻ KPI đang tải cao bằng thẻ thật ở mọi trạng thái delta)
+
+`e2e/tests/overview-layout.spec.ts` có 12 test: 4 trạng thái delta (`up` +12,5, `down` −12,5, `flat` 0, `none` null,
+ghi đè `deltaPct` của mọi response `/kpi/today`) × 3 bề rộng (412 × 823, 768 × 1024, 1280 × 800). Mỗi mutant: sửa
+tạm, build lại Admin (trừ R3), chạy `KpiCards.test` + `DeltaIndicator.test` (unit) và spec E2E với `--project=parallel`
+ở máy (mac), khôi phục bằng `git checkout`; `git status` sạch sau cùng. Đỏ ghi theo test E2E đỏ / 12.
+
+| # | Mutant | Test bắt | Kết quả |
+| --- | --- | --- | --- |
+| R1 | `none` về markup cũ (một `Typography.Text` "— Chưa có số liệu hôm qua để so sánh") | Unit (2); E2E `none` 768, 1280 | Bắt (unit 2; E2E 2/12: thẻ cao 165,7 px, thẻ đang tải 164,1 px) |
+| R2 | Bỏ rule `@container kpi-delta` | E2E `flat`, `none` 768, 1280 | Bắt (E2E 4/12: thẻ 143,7 px, đang tải 164,1 px) |
+| R3 | Bỏ ghi đè `deltaPct` trong E2E (dùng số thật) | Khẳng định `data-trend` trước khi đo | Bắt (E2E 9/12, đều ở `toHaveCount` của `[data-trend="up\|down\|flat"]`). 3 test `none` xanh vì lúc chạy (00:3x giờ VN) dữ liệu thật đúng là `none`: đúng thiết kế, trạng thái nào khác dữ liệu thật thì đỏ |
+| R4 / S1 | Trả lại `<Card loading aria-busy aria-label data-metric />` | Unit (3); E2E | Bắt (unit 3; E2E 12/12: đang tải 190 px) |
+| R4 / S2 | Bỏ dòng giữ chỗ delta | Unit (2); E2E | Bắt (unit 2; E2E 12/12: lệch 30 / 50,4 px) |
+| R4 / S3 | Bỏ `title` của Statistic trong thẻ đang tải | Unit (2); E2E | Bắt (unit 2; E2E 12/12: lệch 26 px) |
+| R4 / S4 | Bỏ `aria-busy` | Unit (3); E2E (chờ 4 thẻ `aria-busy`) | Bắt (unit 3; E2E 12/12) |
+| R4 / S5 | Dòng giữ chỗ delta `font-size: 16px` | E2E | Bắt (E2E 12/12: lệch 3,1 px ở 412, 4,7 px ở 768/1280) |
+| R5 | Giữ cấu trúc mới, trả chữ `none` về bản dài "Chưa có số liệu hôm qua để so sánh" | Unit (1); E2E `none` 768, 1280 | Bắt (unit 1; E2E 2/12: nhãn 3 dòng, thẻ 186,1 px) |
+| R6 | Ngưỡng container `179.98px` (thẻ hẹp không còn bị ép 2 dòng) | E2E `flat`, `none` 768, 1280 | Bắt (E2E 4/12: thẻ 143,7 px, đang tải 164,1 px) |
+
+Trước bản sửa (commit test `eba87d3`): CI run 51121773846 đỏ 5 test, chỉ ở khẳng định chiều cao / đỉnh biểu đồ,
+không có khẳng định `data-trend` nào đỏ: `flat` 768 và 1280 (thẻ thấp hơn 20 px), `none` 768 và 1280 (cao hơn
+1,58 px), `none` 412 (đỉnh biểu đồ lên 1,69 px). Ở máy (mac) đỏ 4 test (`none` 412 xanh: font mac cho dòng
+`.deltaValue` + nhãn cao bằng dòng chỉ có nhãn).
+
+### 5.11 Mutation của D-135 (panel chat Customer tải lười)
+
+Sửa tạm `chatPanelLoader.ts`, `ChatWidget.tsx` hoặc `OrderDetailScreen.tsx`, chạy 5 file `ChatWidget.lazy*.test.tsx`
+(test 1–8), khôi phục; `git status` sạch sau cùng. Mỗi file test đếm số lần module `./ChatPanel` được tải bằng factory
+của `vi.mock` và giữ hoặc làm lỗi lần tải bằng promise do test điều khiển (`chatPanel.test-utils.ts`). Các test cần
+"panel chưa tải" nằm ở file riêng vì Vitest chỉ tải module một lần trong một file.
+
+| # | Mutant | Test bắt | Kết quả |
+| --- | --- | --- | --- |
+| C1 | Loader import tĩnh `./ChatPanel` (panel về lại first-load) | (1) và mọi test có "đang tải" | Bắt (5 test: 1, 4, 6, 7, 8) |
+| C2 | Badge chỉ render khi panel đã tải (Fab/Badge dời vào phần tải lười) | (1) | Bắt |
+| C3 | Bỏ tải trước theo ý định ở Fab | (4) | Bắt |
+| C4 | `aria-controls` có cả khi panel chưa có trong DOM | (6) | Bắt |
+| C5 | Bỏ trả focus về Fab khi đóng panel desktop | (3) | Bắt |
+| C6 | Bỏ trạng thái "đang tải" (`role="status"`) | (6), (7), (8) | Bắt (3 test) |
+| C7 | "Hỏi shop" chỉ điền sẵn mã đơn khi panel đã tải lúc bấm | (7) | Bắt |
+| C8 | Tải lỗi không bỏ promise: "Thử lại" dùng lại promise đã lỗi | (8) | Bắt |
+
+Sửa test có sẵn (duyệt ở Q40): test (4) của `ChatWidget.test.tsx` chờ dialog bằng `findByRole` thay vì đọc ngay sau
+click, vì panel tới sau một lần tải. Giá trị "Đơn SP1024: " và focus vẫn kiểm nguyên văn.
+
+### 5.12 Mutation của D-134 (hover/active của nút, số trang, link)
+
+Script sửa tạm từng chỗ, chạy `src/theme` (unit), hoặc build lại Admin rồi chạy E2E `a11y.spec.ts -g "khi hover"` ở
+máy. Sau mỗi lần `git checkout -- <file>`, `git status` sạch.
+
+| # | Mutant | Test bắt | Không được đỏ | Kết quả |
+| --- | --- | --- | --- | --- |
+| P1 | Bỏ `colorPrimaryHover` sáng | Unit sáng: primary, default, Pagination khi hover; "cùng token ngoài ALLOWED_THEME_DIFF". E2E ở máy: hover primary sáng (3,77) và default sáng (3,77) | mọi test tối | Bắt |
+| P2 | Bỏ `Button.colorPrimaryHover` tối | Unit tối primary hover. E2E ở máy: hover primary tối (4,39) | sáng; nút default tối | Bắt |
+| P3 | Bỏ `Button.defaultHoverColor` tối | Unit tối default. E2E ở máy: hover default tối (axe 3,55: chữ nhận ghi đè `#665cd5` của Button) | nút primary | Bắt |
+| P4 | Bỏ `Button.defaultActiveColor` tối | Unit tối default (1,90) | | Bắt |
+| P5 | `colorPrimaryHover: '#665cd5'` toàn cục ở theme tối thay vì trong Button, bỏ `defaultHover*`/`defaultActive*` | Unit tối default; test chung `ALLOWED_THEME_DIFF` tối (3,56) | | Bắt |
+| P6 | Bỏ `Pagination.itemActiveColorHover` tối | Unit tối Pagination khi hover | | Bắt |
+| P7 | E2E bỏ `hover()` | E2E: 4 test hover đỏ ở `toHaveCSS`, axe không được chạy ở trạng thái thường | | Bắt (4) |
+| P8 | Xoá `'colorPrimaryHover'` khỏi `ALLOWED_THEME_DIFF` | "cùng token ngoài ALLOWED_THEME_DIFF" | | Bắt |
+| P9 | Bỏ `colorLinkHover` sáng | Unit sáng link (2,26) | tối | Bắt |
+| P10 | Bỏ `Pagination.itemActiveColor` tối | Unit tối số trang (2,44). E2E `/admin/orders (dark)` `toHaveCSS` (đo trên build trước fix: `rgb(70, 63, 198)`) | sáng | Bắt |
+
+### 5.13 Mutation của D-137 (đếm số KPI qua text node)
+
+§5.12 dành cho D-134. Sửa tạm `useCountUpText.ts` (K1: trả `KpiCards.tsx` và `useCountUp.ts` về bản `origin/main`),
+chạy `KpiCards.countUp.test.tsx` (3 test chuyển từ `useCountUp.test.tsx` + test 1–6), khôi phục; `git status` sạch
+sau cùng.
+
+| # | Mutant | Test bắt | Kết quả |
+| --- | --- | --- | --- |
+| K1 | Quay lại `setState` mỗi khung (`useCountUp` cũ) | (1) | Bắt: 79 commit so với 4 (3 lần đổi) |
+| K2 | Khung cuối không ghi `format(target)` | (2) và các test chờ tới đích | Bắt (6 test) |
+| K3 | Bỏ nhánh giảm chuyển động | "giảm chuyển động", (1), (3) | Bắt (3 test) |
+| K4 | Bật giảm chuyển động giữa chừng không ghi số cuối | (3) | Bắt |
+| K5 | `from` lấy đích cũ thay vì số đang hiện | "đổi tiếp khi đang chạy" | Bắt |
+| K6 | Bỏ `cancelAnimationFrame` | (4), (3) | Bắt (2 test) |
+| K7 | Ghi `textContent` thay vì `nodeValue` | (5) và mọi test có hiệu ứng | Bắt (8 test: text node gốc bị thay, lần ghi sau lỗi) |
+| K8 | Effect chạy mỗi lần render (bỏ deps), đặt lại mốc thời gian | (6) | Bắt |
+| K9 | Khung cuối gọi thêm 1 `setState` (Q47) | (1) | Bắt: 7 commit so với 4 |
+
+Sửa test có sẵn (duyệt ở Q39 mục 3): `useCountUp.test.tsx` kiểm số hook trả về; hook bị thay nên 3 test chuyển sang
+kiểm text DOM của thẻ (`KpiCards.countUp.test.tsx`), giữ nguyên kỳ vọng. Bảng "assertion cũ → assertion mới" ở D-137.
+
 ## 6. Bug tìm được trong T20
 
 Không tìm thấy lỗi trong code ứng dụng. Mọi test E2E và case QC xanh trên code hiện tại; các mutant sống đều có
@@ -363,3 +479,48 @@ Quan sát (đã ghi vào D-122, không phải lỗi so với SPEC):
   ở §5.5.
 - C6 từng đỏ khi chạy `--repeat-each=6 --workers=3`: trong 10 giây chờ, các test song song tạo hơn 18 đơn và đẩy
   2 đơn của C6 ra khỏi 20 dòng đầu. Sửa test: tìm theo mã đơn.
+- C6 lại đỏ trên CI (run 51074270726, `SP1214`, `toHaveCount(1)` nhận 0 suốt 5 giây). Nguyên nhân ở test, lộ ra
+  một lỗi app:
+  - Sau Enter, app đổi URL bằng `history.replaceState`. URL đổi ngay, còn `useSearchParams` của Next về sau một
+    Transition.
+  - Với mã thứ nhất, `toHaveCount(1)` qua ngay trên trang chưa lọc, vì 2 đơn còn trong 20 dòng đầu.
+  - Test gõ mã thứ hai trước khi state của lần tìm thứ nhất về. Khi state về, khối đồng bộ URL → ô của
+    `OrderFiltersBar` ghi đè ô bằng mã thứ nhất, Enter thành no-op, hẹn giờ debounce của mã thứ hai bị huỷ.
+  - Tái hiện ở local khi hãm CPU 4× qua CDP. Artifact trace của run CI đã hết (404), nên việc `SP1214` là mã
+    thứ hai là suy luận từ cơ chế và từ các lần đỏ ở local.
+
+  Sửa test: sau mỗi Enter, áp dụng xong lần tìm rồi mới gõ mã tiếp, theo thứ tự sau.
+  1. URL có `q=<mã>`. Một mình bước này không đủ: URL đổi trước khi state về.
+  2. Bảng trong `main` chỉ còn đúng một dòng là mã đó. Trang chưa lọc luôn có 20 dòng, nên bước này chỉ qua khi
+     state lọc đã về.
+  3. Ô tìm kiếm có đúng mã, kiểm sau lần đồng bộ URL → ô.
+  4. Đọc cả ba (URL, ô, mã các dòng) trong một lần đọc của trang. Ba bước trên thử lại riêng từng bước, nên một
+     trang dao động giữa hai trạng thái có thể cho mỗi bước qua ở một thời điểm khác (mutant M4 dưới đây).
+     Plan ban đầu chỉ có bước 1–3. Bước 4 thêm sau khi chạy mutation: ba bước lẻ bỏ lọt M4 3/3, vì mỗi bước qua
+     ở một thời điểm khác nhau. `expect.poll` dùng timeout mặc định của `expect`, không chờ cố định, không retry.
+
+  Lỗi app (gõ tiếp ngay sau Enter hoặc sau debounce thì mất chữ) sửa ở PR `fix/admin-search-sync` (D-129).
+
+  Mutation của C6. Mỗi mutant app sửa tạm, build lại Admin, chạy C6 3 lần với `--workers=1`, rồi
+  `git checkout -- apps/admin/src`.
+
+  | # | Mutant | C6 cũ | C6 mới | Bước bắt |
+  | --- | --- | --- | --- | --- |
+  | M1 | Enter không lọc: `onSearch` no-op, bỏ hẹn giờ debounce | 3/3 xanh (lọt) | 3/3 đỏ | 1 (URL) |
+  | M2 | URL dùng `search=` thay `q=` (app tự đọc `search`): bảng và ô đúng, link không có `q` | 3/3 xanh (lọt) | 3/3 đỏ | 1 (URL) |
+  | M3 | Request `GET /orders` bỏ `q`: URL và ô đúng, bảng chưa lọc | 3/3 xanh (lọt) | 3/3 đỏ | 2 (một dòng) |
+  | M4 | Khối đồng bộ dùng `setText(syncedQ ?? '')` (giá trị cũ). Trang dao động mỗi khoảng 300 ms giữa (`q=<mã>`, ô trống, 1 dòng) và (không `q`, ô `=<mã>`, 20 dòng) | 3/3 xanh (lọt) | 3/3 đỏ | 4 (một lần đọc). Bản chỉ có bước 1–3 để lọt 3/3 |
+  | M5 | Giữ nguyên app, hãm CPU 4× (bản sao C6 trong scratchpad, `--repeat-each=30`, 3 worker) | 1/30 đỏ, đúng dạng lỗi CI | 30/30 xanh | Không còn đua |
+
+  Mutant ở test: bỏ một kiểm tra (cả bước lẻ lẫn trường tương ứng trong lần đọc ở bước 4), rồi chạy với mutant app.
+
+  | # | Mutant test | Kết quả |
+  | --- | --- | --- |
+  | T1 | Bỏ kiểm URL `q=` | M2 lọt 3/3. M1 vẫn bị bước 2 bắt |
+  | T2 | Bỏ kiểm giá trị ô | M4 lọt 3/3 |
+  | T3 | Bỏ "đúng một dòng" (còn `toHaveCount(1)` theo mã như cũ) | Chỉ M3 lọt 3/3. M1 vẫn bị bước URL bắt |
+  | T4 | Chỉ giữ bước 1 và 3 (bỏ bước 2 và 4), CPU 4×, `--repeat-each=30` | Đỏ 0/30 (tần suất quan sát được, không phải ngưỡng) |
+  | T5 | Bỏ bước 4 (giữ bước 1–3) | M4 lọt 3/3. Test đầy đủ cùng bản build M4: đỏ 3/3 ở bước 4 |
+
+  M5 (30/30 xanh so với 1/30 đỏ của test cũ) và T4 (0/30) không có ý nghĩa thống kê: lỗi gốc hiếm, 30 lượt
+  không đủ để phân biệt. Bằng chứng chính là M1–M4, T1–T5 và cơ chế lỗi đã tái hiện.
