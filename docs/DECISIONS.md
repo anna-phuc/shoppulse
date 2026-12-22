@@ -2309,7 +2309,9 @@ Bổ sung (T10), không đổi mục 1–5:
   - **Smoke** (`docker/smoke.sh`, không in secret hay token): 3 URL 200 (chờ có điều kiện tối đa 60 s); CORS cho đúng
     2 origin, chặn origin lạ; cookie `sp_refresh` Lax, không `Secure`/`Partitioned`; refresh 200; **tạo lại** container
     server (`up --force-recreate`, không chỉ `restart`: `restart` giữ lớp ghi của container nên secret lỡ ghi ngoài
-    volume vẫn còn) rồi refresh vẫn 200; log server không chứa giá trị secret.
+    volume vẫn còn), rồi access token cấp trước đó vẫn được `/auth/me` nhận (cùng JWT secret) và refresh vẫn 200
+    (cùng DB); log server không chứa giá trị secret. Chỉ refresh thì không chứng minh được secret: refresh token lưu
+    dạng hash trong DB, không ký bằng `JWT_SECRET` (CM3 lần đầu sống vì vậy).
 - **Mutant trên CI (amd64):** CM1 `ALLOWED_ORIGINS` thêm `https://evil.example`, CM2 `NODE_ENV: production`, CM3
   secret ghi vào `/tmp`, CM4 Admin map `3002:3000`; mỗi mutant phải đỏ đúng dòng kiểm tương ứng (run id trong PR).
 - **Rủi ro còn lại (chấp nhận):** kiểm "log không chứa secret" không có mutant, vì mutant đó phải in secret vào log CI

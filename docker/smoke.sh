@@ -62,7 +62,7 @@ if [ -z "$acao" ]; then pass "CORS chặn https://evil.example"; else fail "CORS
 
 # Tài khoản khách demo công khai (seed, README).
 login_headers="$WORK/login.txt"
-code="$(curl -s -o /dev/null -w '%{http_code}' -D "$login_headers" -c "$jar" -X POST "$API/auth/login" \
+code="$(curl -s -o "$WORK/login.json" -w '%{http_code}' -D "$login_headers" -c "$jar" -X POST "$API/auth/login" \
   -H "Origin: $CUSTOMER" -H 'Content-Type: application/json' \
   --data '{"email":"khach@shoppulse.dev","password":"Khach@12345","audience":"customer"}')"
 if [ "$code" = 200 ]; then pass "POST /auth/login (khách demo) → 200"; else fail "POST /auth/login → $code"; fi
@@ -82,6 +82,11 @@ else
   fi
 fi
 
+# Access token (JWT ký bằng JWT_SECRET) giữ trong biến, không in. Refresh token thì lưu dạng hash trong DB, không phụ
+# thuộc JWT_SECRET, nên chỉ refresh thôi không chứng minh được secret còn nguyên sau khi tạo lại container.
+access_token="$(jq -r '.accessToken // empty' "$WORK/login.json" 2>/dev/null || true)"
+[ -n "$access_token" ] || fail "login không trả accessToken"
+
 code="$(refresh_status)"
 if [ "$code" = 200 ]; then pass "POST /auth/refresh → 200"; else fail "POST /auth/refresh → $code"; fi
 
@@ -89,18 +94,26 @@ if [ "$code" = 200 ]; then pass "POST /auth/refresh → 200"; else fail "POST /a
 # volume (ví dụ /tmp) vẫn còn và bước này sẽ xanh oan. Container mới chỉ còn những gì nằm trong volume.
 if [ "${SKIP_RESTART:-0}" != "1" ]; then
   docker compose up -d --force-recreate --no-deps --wait server >/dev/null 2>&1
+  # Access token cấp TRƯỚC khi tạo lại container: còn hợp lệ nghĩa là server dùng lại đúng JWT secret trong volume.
+  code="$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $access_token" "$API/auth/me")"
+  if [ "$code" = 200 ]; then
+    pass "restart server → access token cũ vẫn hợp lệ (cùng JWT secret trong volume)"
+  else
+    fail "restart server → access token cũ $code (JWT secret đã đổi)"
+  fi
   code="$(refresh_status)"
   if [ "$code" = 200 ]; then
-    pass "restart server → refresh vẫn 200 (container tạo lại; JWT secret và DB giữ trong volume)"
+    pass "restart server → refresh vẫn 200 (container tạo lại; DB giữ trong volume)"
   else
     fail "restart server → refresh $code (container tạo lại)"
   fi
 fi
+unset access_token
 
 # Secret chỉ nằm trong biến của script này, không in ra.
-secret="$(docker compose exec -T server cat /data/.jwt-secret)"
+secret="$(docker compose exec -T server cat /data/.jwt-secret 2>/dev/null || true)"
 if [ "${#secret}" -lt 32 ]; then
-  fail "JWT secret trong volume ngắn hơn 32 ký tự"
+  fail "JWT secret không có trong volume (/data/.jwt-secret) hoặc ngắn hơn 32 ký tự"
 elif docker compose logs --no-color server 2>&1 | grep -qF -- "$secret"; then
   fail "log server chứa JWT secret"
 else
