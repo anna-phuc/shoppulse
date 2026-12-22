@@ -2,7 +2,14 @@ import { describe, expect, it } from 'vitest';
 
 import { CAUSE_WINDOW_MS, NO_ACTION, attributeCommit, clipToWindow } from './measureWindow.ts';
 
-const base = { resetAt: 1_000, durationMs: 10_000, rafTimes: [], loaf: [], actions: [] };
+const base = {
+  resetAt: 1_000,
+  durationMs: 10_000,
+  rafTimes: [],
+  loaf: [],
+  actions: [],
+  events: [],
+};
 
 describe('clipToWindow', () => {
   it('chỉ tính commit có commitTime trong [resetAt, resetAt + durationMs]', () => {
@@ -93,5 +100,26 @@ describe('clipToWindow', () => {
         [NO_ACTION]: 1,
       },
     });
+  });
+
+  it('sự kiện: trong cửa sổ theo tên; xử lý sau mốc cuối là tồn đọng', () => {
+    const result = clipToWindow({
+      ...base,
+      samples: [],
+      events: [
+        { name: 'order:created', time: 500 }, // trước khi đặt lại
+        { name: 'order:created', time: 2_000 },
+        { name: 'kpi:tick', time: 2_000 },
+        { name: 'order:updated', time: 11_000 },
+        { name: 'order:created', time: 13_000 },
+        { name: 'simulator:mode', time: 13_500 },
+      ],
+    });
+    expect(result.eventsByName).toEqual({
+      'order:created': 1,
+      'kpi:tick': 1,
+      'order:updated': 1,
+    });
+    expect(result.backlogByName).toEqual({ 'order:created': 1, 'simulator:mode': 1 });
   });
 });

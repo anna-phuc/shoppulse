@@ -21,6 +21,7 @@ const run = (overrides: Partial<BurstRun>): BurstRun => ({
   warmup: false,
   orderEvents: 400,
   eventsByName: {},
+  orderBacklog: 0,
   byId: { 'orders-table': { commits: 80, totalActualMs: 200, maxActualMs: 5, over16ms: 0 } },
   loafCount: 0,
   loafDurationMs: 0,
@@ -105,17 +106,22 @@ describe('độ trễ từng lượt', () => {
   });
 
   it('bảng tóm tắt đếm lượt trễ; bảng từng lượt có dấu ⏱', () => {
-    const runs = [run({}), run({ batch: 'off', elapsedMs: 16_400, pausedLagMs: 6_300 })];
+    const runs = [
+      run({}),
+      run({ batch: 'off', elapsedMs: 16_400, pausedLagMs: 6_300, orderBacklog: 210 }),
+    ];
     const summaries = summarizeBurst(runs);
     expect(summaries.map((s) => s.laggingRuns)).toEqual([0, 1]);
     const md = burstTables(summaries);
-    expect(md).toContain('| tắt (0 ms) | 1 | 6400 (6400–6400) | 6300 (6300–6300) | 1 ⏱ |');
+    expect(md).toContain(
+      '| tắt (0 ms) | 1 | 6400 (6400–6400) | 6300 (6300–6300) | 210 (210–210) | 1 ⏱ |',
+    );
     const perRun = runTable(runs);
     expect(perRun).toContain(
-      '| 2 | orders | tắt (0 ms) |  | 400 | 80 | 200,0 | 0 | 6400 | 6300 | ⏱ |',
+      '| 2 | orders | tắt (0 ms) |  | 400 | 80 | 200,0 | 0 | 6400 | 6300 | 210 | ⏱ |',
     );
     expect(perRun).toContain(
-      '| 1 | orders | bật (250 ms) |  | 400 | 80 | 200,0 | 0 | 50 | 40 |  |',
+      '| 1 | orders | bật (250 ms) |  | 400 | 80 | 200,0 | 0 | 50 | 40 | 0 |  |',
     );
   });
 });

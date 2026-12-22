@@ -60,7 +60,9 @@ rồi xen kẽ bật/tắt, để nhiệt độ máy và JIT ảnh hưởng đ�
 script không tin vào lúc đọc: mỗi commit (`commitTime`), mỗi callback rAF và mỗi LoAF (`startTime`) được
 giữ lại chỉ khi nằm trong `[resetAt, resetAt + duration]` theo `performance.now()` của trang
 (`src/lib/measureWindow.ts`). LoAF vắt qua mốc cuối bị cắt ở mốc cuối. Số commit bị loại ghi ở
-`droppedCommits` trong JSON.
+`droppedCommits` trong JSON. Sự kiện Socket.IO cũng đếm trong trang theo cùng mốc (listener gắn vào mọi
+`WebSocket`, xem dưới); sự kiện đơn trang xử lý sau mốc cuối là _tồn sau mốc_: hàng đợi chưa kịp xử lý
+lúc hết cửa sổ. JSON giữ thêm `framesSeenByNode` (frame Node thấy qua CDP) để đối chiếu.
 
 **Độ trễ từng lượt** (JSON và bảng "Độ trễ", "Từng lượt"):
 
@@ -74,7 +76,7 @@ giữ lại chỉ khi nằm trong `[resetAt, resetAt + duration]` theo `performa
 
 | Cột                 | Nghĩa                                                                                               |
 | ------------------- | --------------------------------------------------------------------------------------------------- |
-| Sự kiện đơn         | `order:created` + `order:updated` trang nhận qua WebSocket trong cửa sổ đo                          |
+| Sự kiện đơn         | `order:created` + `order:updated` main thread của trang xử lý trong cửa sổ đo (đồng hồ của trang)   |
 | Commit              | Số lần React commit cây con trong `RenderCounter` (mount + update)                                  |
 | Tổng actualDuration | Tổng thời gian render cây con theo `React.Profiler` (ms, không gồm layout/paint)                    |
 | Commit/sự kiện      | Commit ÷ sự kiện đơn của từng lượt. Batch bật nên thấp hơn hẳn 1                                    |

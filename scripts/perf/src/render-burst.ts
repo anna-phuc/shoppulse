@@ -50,6 +50,7 @@ import { gitState, machineInfo, readBuildMarker } from './lib/machine.ts';
 import {
   clipToWindow,
   type WindowAction,
+  type WindowEvent,
   type WindowLoaf,
   type WindowSample,
 } from './lib/measureWindow.ts';
@@ -77,8 +78,10 @@ declare global {
   interface Window {
     __SHOPPULSE_PERF__?: PerfBridge;
     __perfProbe?: Probe;
-    /** Mốc (`performance.now()`) trang xử lý frame `simulator:mode` paused; xem `trackPausedFrames`. */
+    /** Mốc (`performance.now()`) trang xử lý frame `simulator:mode` paused; xem `trackSocketFrames`. */
     __perfPausedAt?: number[];
+    /** Sự kiện Socket.IO trang xử lý; xem `trackSocketFrames`. */
+    __perfEvents?: WindowEvent[];
     /** Action Redux tới reducer; xem `countReduxActions`. */
     __perfActions?: WindowAction[];
     __REDUX_DEVTOOLS_EXTENSION_COMPOSE__?: (...args: unknown[]) => unknown;
@@ -120,11 +123,12 @@ function countReduxActions(): void {
 }
 
 /**
- * Chạy trước mã của trang: mọi WebSocket ghi lại lúc main thread xử lý frame `simulator:mode` paused.
- * Listener gắn trong constructor nên chạy cùng task với handler của socket.io (ngay trước nó), tức là
- * đúng lúc trang "nhận" sự kiện. Chỉ đo, không đổi hành vi socket.
+ * Chạy trước mã của trang: mọi WebSocket ghi lại tên và mốc của từng sự kiện Socket.IO (`42["tên",…]`)
+ * lúc main thread xử lý frame, và riêng mốc của `simulator:mode` paused. Listener gắn trong
+ * constructor nên chạy cùng task với handler của socket.io (ngay trước nó), tức là đúng lúc trang
+ * "nhận" sự kiện. Chỉ đo, không đổi hành vi socket.
  */
-function trackPausedFrames(): void {
+function trackSocketFrames(): void {
   const Native = window.WebSocket;
   window.WebSocket = class extends Native {
     constructor(url: string | URL, protocols?: string | string[]) {
@@ -132,8 +136,12 @@ function trackPausedFrames(): void {
       this.addEventListener('message', (event: MessageEvent) => {
         const data: unknown = event.data;
         if (typeof data !== 'string') return;
-        if (!data.includes('"simulator:mode"') || !data.includes('"paused"')) return;
-        (window.__perfPausedAt ??= []).push(performance.now());
+        const time = performance.now();
+        const name = /^42\d*\["([^"]+)"/.exec(data)?.[1];
+        if (name) (window.__perfEvents ??= []).push({ name, time });
+        if (name === 'simulator:mode' && data.includes('"paused"')) {
+          (window.__perfPausedAt ??= []).push(time);
+        }
       });
     }
   };
@@ -228,6 +236,9 @@ async function ordersTotal(token: string): Promise<number> {
   return body.total ?? -1;
 }
 
+const orderCount = (byName: Record<string, number>) =>
+  (byName['order:created'] ?? 0) + (byName['order:updated'] ?? 0);
+
 /** Mốc cuối cửa sổ → lần đầu trang xử lý `paused` sau mốc đó (cùng đồng hồ của trang). */
 function pausedLag(
   measured: { resetAt: number; pausedAt: readonly number[] },
@@ -249,7 +260,14 @@ async function measureRun(args: {
   batch: 'on' | 'off';
   warmup: boolean;
   options: RenderBurstOptions;
-}): Promise<BurstRun & { ordersAtStart: number; serverBurstLog: string[]; startedAt: string }> {
+}): Promise<
+  BurstRun & {
+    ordersAtStart: number;
+    serverBurstLog: string[];
+    startedAt: string;
+    framesSeenByNode: Record<string, number>;
+  }
+> {
   const { page, cdp, frames, env, token, target, kind, batch, warmup } = args;
   await page.goto('/admin/settings');
   await page.getByText('Live', { exact: true }).waitFor();
@@ -299,6 +317,7 @@ async function measureRun(args: {
     };
     requestAnimationFrame(tick);
     window.__perfPausedAt = [];
+    window.__perfEvents = [];
     window.__perfActions = [];
     window.__SHOPPULSE_PERF__?.reset();
   });
@@ -313,7 +332,8 @@ async function measureRun(args: {
   await new Promise((resolve) =>
     setTimeout(resolve, Math.max(0, windowStart + args.options.durationMs - Date.now())),
   );
-  const eventsByName = frames.stop();
+  // Số frame Node thấy qua CDP chỉ để đối chiếu (JSON); bảng dùng sự kiện trang xử lý trong cửa sổ.
+  const framesSeenByNode = frames.stop();
   if (kind === 'burst') {
     const pausedSeen = frames.waitFor(
       (name, payload) => name === 'simulator:mode' && payload.includes('"paused"'),
@@ -334,6 +354,7 @@ async function measureRun(args: {
       loaf: probe?.loaf ?? [],
       pausedAt: window.__perfPausedAt ?? [],
       actions: window.__perfActions ?? [],
+      events: window.__perfEvents ?? [],
       elapsedMs: probe ? performance.now() - probe.startedAt : 0,
     };
   });
@@ -351,6 +372,7 @@ async function measureRun(args: {
     rafTimes: measured.rafTimes,
     loaf: measured.loaf,
     actions: measured.actions,
+    events: measured.events,
   });
   return {
     page: target,
@@ -359,8 +381,10 @@ async function measureRun(args: {
     warmup,
     startedAt,
     ordersAtStart,
-    orderEvents: (eventsByName['order:created'] ?? 0) + (eventsByName['order:updated'] ?? 0),
-    eventsByName,
+    orderEvents: orderCount(clipped.eventsByName),
+    eventsByName: clipped.eventsByName,
+    orderBacklog: orderCount(clipped.backlogByName),
+    framesSeenByNode,
     byId: clipped.byId,
     loafCount: clipped.loafCount,
     loafDurationMs: clipped.loafDurationMs,
@@ -398,7 +422,7 @@ try {
     timezoneId: 'Asia/Ho_Chi_Minh',
     reducedMotion: options.reducedMotion ? 'reduce' : 'no-preference',
   });
-  await context.addInitScript(trackPausedFrames);
+  await context.addInitScript(trackSocketFrames);
   await context.addInitScript(countReduxActions);
   const page = await context.newPage();
   const frames = frameCounter(page);
@@ -432,7 +456,7 @@ try {
       const result = await measureRun({ page, cdp, frames, env, token, target, ...step, options });
       const primary = target === 'orders' ? 'orders-table' : 'overview';
       console.log(
-        `[perf]   ${String(result.byId[primary]?.commits ?? 0)} commit, ${(result.byId[primary]?.totalActualMs ?? 0).toFixed(1)} ms, ${String(result.orderEvents)} sự kiện đơn; trễ đọc số ${(result.elapsedMs - result.durationMs).toFixed(0)} ms, paused → trang ${result.pausedLagMs === null ? 'không ghi nhận' : `${result.pausedLagMs.toFixed(0)} ms`}${isLagging(result) ? ' ⏱' : ''}`,
+        `[perf]   ${String(result.byId[primary]?.commits ?? 0)} commit, ${(result.byId[primary]?.totalActualMs ?? 0).toFixed(1)} ms, ${String(result.orderEvents)} sự kiện đơn (tồn ${String(result.orderBacklog)}); trễ đọc số ${(result.elapsedMs - result.durationMs).toFixed(0)} ms, paused → trang ${result.pausedLagMs === null ? 'không ghi nhận' : `${result.pausedLagMs.toFixed(0)} ms`}${isLagging(result) ? ' ⏱' : ''}`,
       );
       runs.push(result);
     }

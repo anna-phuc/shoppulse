@@ -13,6 +13,8 @@ export type WindowSample = {
   actualDuration: number;
 };
 export type WindowLoaf = { startTime: number; duration: number; blocking: number };
+/** Một sự kiện Socket.IO (`42["tên",…]`) và mốc main thread của trang xử lý frame đó. */
+export type WindowEvent = { name: string; time: number };
 /** Một action Redux tới reducer (`type`) và mốc `performance.now()` lúc dispatch. */
 export type WindowAction = { type: string; time: number };
 
@@ -24,6 +26,7 @@ export type WindowInput = {
   rafTimes: readonly number[];
   loaf: readonly WindowLoaf[];
   actions: readonly WindowAction[];
+  events: readonly WindowEvent[];
 };
 
 export type WindowResult = {
@@ -42,6 +45,10 @@ export type WindowResult = {
   causes: Record<string, Record<string, number>>;
   /** Commit `nested-update` trong cửa sổ theo vùng Profiler. */
   nestedUpdates: Record<string, number>;
+  /** Sự kiện trang xử lý trong cửa sổ, theo tên. */
+  eventsByName: Record<string, number>;
+  /** Sự kiện trang xử lý SAU mốc cuối (tồn đọng lúc hết cửa sổ), theo tên. */
+  backlogByName: Record<string, number>;
 };
 
 /** Commit cách action gần nhất trước nó quá mốc này thì không gán cho action nào. */
@@ -104,14 +111,16 @@ export function clipToWindow(input: WindowInput): WindowResult {
     ),
     loafBlockingMs: loaf.reduce((sum, entry) => sum + entry.blocking, 0),
     droppedCommits,
-    actions: countActions(input.actions.filter((action) => inWindow(action.time))),
+    actions: countBy(input.actions.filter((a) => inWindow(a.time)).map((a) => a.type)),
     causes,
     nestedUpdates,
+    eventsByName: countBy(input.events.filter((e) => inWindow(e.time)).map((e) => e.name)),
+    backlogByName: countBy(input.events.filter((e) => e.time > end).map((e) => e.name)),
   };
 }
 
-function countActions(actions: readonly WindowAction[]): Record<string, number> {
+function countBy(keys: readonly string[]): Record<string, number> {
   const counts: Record<string, number> = {};
-  for (const action of actions) counts[action.type] = (counts[action.type] ?? 0) + 1;
+  for (const key of keys) counts[key] = (counts[key] ?? 0) + 1;
   return counts;
 }

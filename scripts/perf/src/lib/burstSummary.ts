@@ -17,10 +17,12 @@ export type BurstRun = {
   kind: 'burst' | 'baseline';
   batch: 'on' | 'off';
   warmup: boolean;
-  /** Sự kiện đơn (`order:created` + `order:updated`) trang nhận trong cửa sổ đo. */
+  /** Sự kiện đơn (`order:created` + `order:updated`) trang xử lý trong cửa sổ đo. */
   orderEvents: number;
-  /** Mọi sự kiện Socket.IO trang nhận trong cửa sổ đo, theo tên. */
+  /** Mọi sự kiện Socket.IO trang xử lý trong cửa sổ đo (đồng hồ của trang), theo tên. */
   eventsByName: Record<string, number>;
+  /** Sự kiện đơn trang xử lý sau mốc cuối cửa sổ: tồn đọng lúc hết cửa sổ. */
+  orderBacklog: number;
   byId: Record<string, CommitSummary>;
   /** Long animation frame (≥ 50 ms) trong cửa sổ đo. */
   loafCount: number;
@@ -96,6 +98,7 @@ export type ConditionSummary = {
   loafBlockingMs: Described;
   rafFps: Described;
   readLagMs: Described;
+  orderBacklog: Described;
   /** `null` khi không lượt nào ghi nhận `paused`. */
   pausedLagMs: Described | null;
   laggingRuns: number;
@@ -153,6 +156,7 @@ export function summarizeBurst(runs: readonly BurstRun[]): ConditionSummary[] {
         loafBlockingMs: describe(group.map((run) => run.loafBlockingMs)),
         rafFps: describe(group.map((run) => (run.rafFrames * 1000) / run.durationMs)),
         readLagMs: describe(group.map(readLagMs)),
+        orderBacklog: describe(group.map((run) => run.orderBacklog)),
         pausedLagMs: describeOrNull(
           group.flatMap((run) => (run.pausedLagMs === null ? [] : [run.pausedLagMs])),
         ),
@@ -198,6 +202,7 @@ export function burstTables(summaries: readonly ConditionSummary[]): string {
       String(s.runs),
       formatDescribed(s.readLagMs),
       s.pausedLagMs ? formatDescribed(s.pausedLagMs) : 'không ghi nhận',
+      formatDescribed(s.orderBacklog),
       s.laggingRuns > 0 ? `${String(s.laggingRuns)} ⏱` : '0',
     ]);
     sections.push(
@@ -222,6 +227,7 @@ export function burstTables(summaries: readonly ConditionSummary[]): string {
           'Lượt',
           'Trễ đọc số (elapsed − cửa sổ)',
           'paused → trang nhận',
+          'Sự kiện đơn tồn sau mốc',
           `Lượt trễ > ${String(LAG_THRESHOLD_MS)} ms`,
         ],
         lagRows,
@@ -246,6 +252,7 @@ export function runTable(runs: readonly BurstRun[]): string {
       String(run.droppedCommits),
       formatNumber(readLagMs(run)),
       run.pausedLagMs === null ? 'không ghi nhận' : formatNumber(run.pausedLagMs),
+      String(run.orderBacklog),
       isLagging(run) ? '⏱' : '',
     ];
   });
@@ -261,6 +268,7 @@ export function runTable(runs: readonly BurstRun[]): string {
       'Commit bị loại',
       'Trễ đọc số (ms)',
       'paused → trang (ms)',
+      'Tồn sau mốc',
       'Trễ',
     ],
     rows,
