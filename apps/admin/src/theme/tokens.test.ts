@@ -137,6 +137,30 @@ describe('theme tokens', () => {
       expect(contrastRatio(tagRed, t.colorErrorBg)).toBeGreaterThanOrEqual(AA);
     });
 
+    // Chữ lỗi form (`.ant-form-item-explain-error`) và `Typography type="danger"` dùng thẳng token toàn cục
+    // `colorError`/`colorErrorText`, không qua ghi đè của Button/Tag (D-127). Nền: Card đăng nhập và bảng
+    // (container), Drawer/Popover (nổi), nền trang.
+    it.each(THEME_MODES)(
+      '%s: chữ đỏ (lỗi form, Typography danger) trên nền container, nền nổi và nền trang',
+      (mode) => {
+        const t = theme.getDesignToken(THEMES[mode]);
+        for (const bg of [t.colorBgContainer, t.colorBgElevated, t.colorBgLayout]) {
+          expect(
+            contrastRatio(t.colorError, bg),
+            `${mode} colorError trên ${bg}`,
+          ).toBeGreaterThanOrEqual(AA);
+          expect(
+            contrastRatio(t.colorErrorText, bg),
+            `${mode} colorErrorText trên ${bg}`,
+          ).toBeGreaterThanOrEqual(AA);
+        }
+      },
+    );
+
+    it('dark: seed colorError là màu của bảng màu đỏ AntD (red-4)', () => {
+      expect(THEMES.dark.token?.colorError).toBe(theme.getDesignToken().red4);
+    });
+
     it.each(THEME_MODES)('%s: placeholder trên nền ô nhập', (mode) => {
       const t = theme.getDesignToken(THEMES[mode]);
       expect(contrastRatio(t.colorTextPlaceholder, t.colorBgContainer)).toBeGreaterThanOrEqual(AA);
