@@ -1,20 +1,20 @@
 import { describe, expect, it } from 'vitest';
 
-import { clipToWindow } from './measureWindow.ts';
+import { CAUSE_WINDOW_MS, NO_ACTION, attributeCommit, clipToWindow } from './measureWindow.ts';
 
-const base = { resetAt: 1_000, durationMs: 10_000, rafTimes: [], loaf: [] };
+const base = { resetAt: 1_000, durationMs: 10_000, rafTimes: [], loaf: [], actions: [] };
 
 describe('clipToWindow', () => {
   it('chỉ tính commit có commitTime trong [resetAt, resetAt + durationMs]', () => {
     const result = clipToWindow({
       ...base,
       samples: [
-        { id: 'orders-table', commitTime: 999, actualDuration: 100 }, // trước khi đặt lại
-        { id: 'orders-table', commitTime: 1_000, actualDuration: 2 }, // đúng mốc đầu
-        { id: 'orders-table', commitTime: 6_000, actualDuration: 20 },
-        { id: 'orders-table', commitTime: 11_000, actualDuration: 3 }, // đúng mốc cuối
-        { id: 'orders-table', commitTime: 11_001, actualDuration: 500 }, // trễ: sau cửa sổ
-        { id: 'overview', commitTime: 17_000, actualDuration: 9 },
+        { id: 'orders-table', phase: 'update', commitTime: 999, actualDuration: 100 }, // trước khi đặt lại
+        { id: 'orders-table', phase: 'update', commitTime: 1_000, actualDuration: 2 }, // đúng mốc đầu
+        { id: 'orders-table', phase: 'update', commitTime: 6_000, actualDuration: 20 },
+        { id: 'orders-table', phase: 'update', commitTime: 11_000, actualDuration: 3 }, // đúng mốc cuối
+        { id: 'orders-table', phase: 'update', commitTime: 11_001, actualDuration: 500 }, // trễ: sau cửa sổ
+        { id: 'overview', phase: 'update', commitTime: 17_000, actualDuration: 9 },
       ],
     });
     expect(result.byId['orders-table']).toEqual({
@@ -43,5 +43,55 @@ describe('clipToWindow', () => {
     expect(result.loafCount).toBe(2);
     expect(result.loafDurationMs).toBe(130);
     expect(result.loafBlockingMs).toBe(230);
+  });
+
+  it('đếm action Redux theo type, cùng mốc cửa sổ', () => {
+    const result = clipToWindow({
+      ...base,
+      samples: [],
+      actions: [
+        { type: 'newOrders/highlightsExpired', time: 900 },
+        { type: 'newOrders/highlightsExpired', time: 3_000 },
+        { type: 'socket/eventsReceived', time: 3_100 },
+        { type: 'newOrders/highlightsExpired', time: 11_000 },
+        { type: 'newOrders/highlightsExpired', time: 11_200 },
+      ],
+    });
+    expect(result.actions).toEqual({
+      'newOrders/highlightsExpired': 2,
+      'socket/eventsReceived': 1,
+    });
+  });
+
+  it('gán commit cho action gần nhất trước nó trong cửa sổ nguyên nhân', () => {
+    const actions = [
+      { type: 'socket/eventsReceived', time: 2_000 },
+      { type: 'newOrders/highlightsExpired', time: 4_000 },
+    ];
+    expect(attributeCommit(2_030, actions)).toBe('socket/eventsReceived');
+    expect(attributeCommit(4_000, actions)).toBe('newOrders/highlightsExpired');
+    expect(attributeCommit(4_000 + CAUSE_WINDOW_MS, actions)).toBe('newOrders/highlightsExpired');
+    expect(attributeCommit(4_001 + CAUSE_WINDOW_MS, actions)).toBe(NO_ACTION);
+    expect(attributeCommit(1_500, actions)).toBe(NO_ACTION);
+
+    const result = clipToWindow({
+      ...base,
+      samples: [
+        { id: 'orders-table', phase: 'update', commitTime: 2_010, actualDuration: 1 },
+        { id: 'orders-table', phase: 'nested-update', commitTime: 2_040, actualDuration: 1 },
+        { id: 'orders-table', phase: 'update', commitTime: 4_005, actualDuration: 1 },
+        { id: 'orders-table', phase: 'update', commitTime: 7_000, actualDuration: 1 },
+        { id: 'orders-table', phase: 'update', commitTime: 12_000, actualDuration: 1 }, // ngoài cửa sổ
+      ],
+      actions,
+    });
+    expect(result.nestedUpdates).toEqual({ 'orders-table': 1 });
+    expect(result.causes).toEqual({
+      'orders-table': {
+        'socket/eventsReceived': 2,
+        'newOrders/highlightsExpired': 1,
+        [NO_ACTION]: 1,
+      },
+    });
   });
 });

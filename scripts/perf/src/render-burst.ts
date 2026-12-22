@@ -24,10 +24,14 @@ import {
   type RenderBurstOptions,
 } from './lib/args.ts';
 import {
+  HIGHLIGHT_EXPIRED,
   LAG_THRESHOLD_MS,
+  actionTable,
+  baselineTable,
   burstTables,
   isLagging,
   runTable,
+  summarizeBaseline,
   summarizeBurst,
   type BurstRun,
 } from './lib/burstSummary.ts';
@@ -43,7 +47,12 @@ import {
   type PerfEnv,
 } from './lib/env.ts';
 import { gitState, machineInfo, readBuildMarker } from './lib/machine.ts';
-import { clipToWindow, type WindowLoaf, type WindowSample } from './lib/measureWindow.ts';
+import {
+  clipToWindow,
+  type WindowAction,
+  type WindowLoaf,
+  type WindowSample,
+} from './lib/measureWindow.ts';
 import { describe, formatDescribed } from './lib/stats.ts';
 
 type PerfBridge = {
@@ -70,7 +79,44 @@ declare global {
     __perfProbe?: Probe;
     /** Mốc (`performance.now()`) trang xử lý frame `simulator:mode` paused; xem `trackPausedFrames`. */
     __perfPausedAt?: number[];
+    /** Action Redux tới reducer; xem `countReduxActions`. */
+    __perfActions?: WindowAction[];
+    __REDUX_DEVTOOLS_EXTENSION_COMPOSE__?: (...args: unknown[]) => unknown;
   }
+}
+
+/**
+ * Chạy trước mã của trang: đếm action Redux qua móc devtools mà `configureStore` của RTK đọc khi
+ * `devTools` bật (mặc định). Thêm một enhancer trong cùng, ghi `type` và mốc của mọi action tới
+ * reducer, rồi chuyển tiếp nguyên vẹn. Chỉ đo, không sửa app.
+ */
+function countReduxActions(): void {
+  type Store = { dispatch: (action: { type?: unknown }) => unknown };
+  type CreateStore = (...args: unknown[]) => Store;
+  type Enhancer = (next: CreateStore) => CreateStore;
+  const counter: Enhancer =
+    (next) =>
+    (...args) => {
+      const store = next(...args);
+      const dispatch = (action: { type?: unknown }) => {
+        if (typeof action.type === 'string') {
+          (window.__perfActions ??= []).push({ type: action.type, time: performance.now() });
+        }
+        return store.dispatch(action);
+      };
+      return { ...store, dispatch };
+    };
+  const compose =
+    (enhancers: readonly Enhancer[]): Enhancer =>
+    (createStore) =>
+      enhancers.reduceRight<CreateStore>((acc, enhancer) => enhancer(acc), createStore);
+  window.__REDUX_DEVTOOLS_EXTENSION_COMPOSE__ = (...args: unknown[]) => {
+    // RTK gọi `compose(options)(...enhancers)`; redux cổ điển gọi `compose(...enhancers)`.
+    if (args.length === 1 && typeof args[0] === 'object') {
+      return (...enhancers: Enhancer[]) => compose([...enhancers, counter]);
+    }
+    return compose([...(args as Enhancer[]), counter]);
+  };
 }
 
 /**
@@ -199,11 +245,12 @@ async function measureRun(args: {
   env: PerfEnv;
   token: string;
   target: BurstPage;
+  kind: BurstRun['kind'];
   batch: 'on' | 'off';
   warmup: boolean;
   options: RenderBurstOptions;
 }): Promise<BurstRun & { ordersAtStart: number; serverBurstLog: string[]; startedAt: string }> {
-  const { page, cdp, frames, env, token, target, batch, warmup } = args;
+  const { page, cdp, frames, env, token, target, kind, batch, warmup } = args;
   await page.goto('/admin/settings');
   await page.getByText('Live', { exact: true }).waitFor();
   await setSwitch(page, 'Bộ đếm render', true);
@@ -252,26 +299,30 @@ async function measureRun(args: {
     };
     requestAnimationFrame(tick);
     window.__perfPausedAt = [];
+    window.__perfActions = [];
     window.__SHOPPULSE_PERF__?.reset();
   });
   // Mốc đầu cửa sổ phía Node: ngay sau khi trang đặt lại bộ đếm (lúc này trang còn yên).
   const windowStart = Date.now();
   frames.start();
   const startedAt = new Date().toISOString();
-  await setSimulatorMode(token, 'burst');
+  // Lượt nền: simulator đã paused, không gửi gì; đo commit không do sự kiện trong cùng cửa sổ.
+  if (kind === 'burst') await setSimulatorMode(token, 'burst');
   // Thời lượng cửa sổ đo là một phần của kịch bản ("burst 10 giây", T21), không phải chờ cho ổn định.
   // Hết cửa sổ thì dừng đếm frame và gửi paused NGAY, không đợi trang (main thread có thể đang bão hoà).
   await new Promise((resolve) =>
     setTimeout(resolve, Math.max(0, windowStart + args.options.durationMs - Date.now())),
   );
   const eventsByName = frames.stop();
-  const pausedSeen = frames.waitFor(
-    (name, payload) => name === 'simulator:mode' && payload.includes('"paused"'),
-    30_000,
-  );
-  await setSimulatorMode(token, 'paused');
-  // Chờ trang nhận `simulator:mode` paused (sự kiện) rồi mới đọc số; phần sau mốc cuối bị lọc bỏ.
-  await pausedSeen;
+  if (kind === 'burst') {
+    const pausedSeen = frames.waitFor(
+      (name, payload) => name === 'simulator:mode' && payload.includes('"paused"'),
+      30_000,
+    );
+    await setSimulatorMode(token, 'paused');
+    // Chờ trang nhận `simulator:mode` paused (sự kiện) rồi mới đọc số; phần sau mốc cuối bị lọc bỏ.
+    await pausedSeen;
+  }
   const measured = await page.evaluate(() => {
     const probe = window.__perfProbe;
     if (probe) probe.running = false;
@@ -282,6 +333,7 @@ async function measureRun(args: {
       rafTimes: probe?.rafTimes ?? [],
       loaf: probe?.loaf ?? [],
       pausedAt: window.__perfPausedAt ?? [],
+      actions: window.__perfActions ?? [],
       elapsedMs: probe ? performance.now() - probe.startedAt : 0,
     };
   });
@@ -292,14 +344,17 @@ async function measureRun(args: {
     durationMs: args.options.durationMs,
     samples: measured.samples.map((s) => ({
       id: s.id,
+      phase: s.phase,
       commitTime: s.commitTime,
       actualDuration: s.actualDuration,
     })),
     rafTimes: measured.rafTimes,
     loaf: measured.loaf,
+    actions: measured.actions,
   });
   return {
     page: target,
+    kind,
     batch,
     warmup,
     startedAt,
@@ -314,7 +369,10 @@ async function measureRun(args: {
     droppedCommits: clipped.droppedCommits,
     durationMs: args.options.durationMs,
     elapsedMs: measured.elapsedMs,
-    pausedLagMs: pausedLag(measured, args.options.durationMs),
+    pausedLagMs: kind === 'burst' ? pausedLag(measured, args.options.durationMs) : null,
+    actions: clipped.actions,
+    causes: clipped.causes,
+    nestedUpdates: clipped.nestedUpdates,
     serverBurstLog: env.serverLog
       .slice(logStart)
       .filter((line) => line.includes('simulator burst:')),
@@ -341,6 +399,7 @@ try {
     reducedMotion: options.reducedMotion ? 'reduce' : 'no-preference',
   });
   await context.addInitScript(trackPausedFrames);
+  await context.addInitScript(countReduxActions);
   const page = await context.newPage();
   const frames = frameCounter(page);
   const cdp = await context.newCDPSession(page);
@@ -353,9 +412,22 @@ try {
   const token = await adminAccessToken();
 
   for (const target of options.pages) {
-    const order = runOrder(options.runs);
+    const order: Array<{ kind: BurstRun['kind']; batch: 'on' | 'off'; warmup: boolean }> = [];
+    const [warmup, ...rest] = runOrder(options.runs).map((step) => ({
+      kind: 'burst' as const,
+      ...step,
+    }));
+    if (warmup) order.push(warmup);
+    // Nền ngay sau khởi động (trang đã nóng, DB chưa lớn thêm bởi các lượt burst).
+    for (let i = 0; i < options.baselineRuns; i++) {
+      order.push({ kind: 'baseline', batch: 'on', warmup: false });
+    }
+    order.push(...rest);
     for (const [index, step] of order.entries()) {
-      const label = `${target} batch ${step.batch}${step.warmup ? ' (khởi động)' : ''}`;
+      const label =
+        step.kind === 'baseline'
+          ? `${target} nền (simulator paused)`
+          : `${target} batch ${step.batch}${step.warmup ? ' (khởi động)' : ''}`;
       console.log(`[perf] ${String(index + 1)}/${String(order.length)} ${label}`);
       const result = await measureRun({ page, cdp, frames, env, token, target, ...step, options });
       const primary = target === 'orders' ? 'orders-table' : 'overview';
@@ -381,7 +453,8 @@ const conditions = {
   pageSize: options.pageSize,
   durationMs: options.durationMs,
   runsPerCondition: options.runs,
-  order: 'khởi động + xen kẽ bật/tắt',
+  order: 'khởi động + nền (paused) + xen kẽ bật/tắt',
+  baselineRuns: options.baselineRuns,
   build: marker,
   git,
   ports: PERF_PORTS,
@@ -390,10 +463,14 @@ const conditions = {
   account: DEMO.admin.email,
 };
 const summaries = summarizeBurst(runs);
+const baselines = summarizeBaseline(runs);
 const stamp = new Date().toISOString().replaceAll(':', '-');
 mkdirSync(RESULTS_DIR, { recursive: true });
 const base = path.join(RESULTS_DIR, `${stamp}-render-burst`);
-writeFileSync(`${base}.json`, `${JSON.stringify({ conditions, runs, summaries }, null, 2)}\n`);
+writeFileSync(
+  `${base}.json`,
+  `${JSON.stringify({ conditions, runs, summaries, baselines }, null, 2)}\n`,
+);
 
 const serverRates = runs
   .flatMap((run) => run.serverBurstLog)
@@ -418,6 +495,17 @@ Mọi tổng chỉ tính commit, rAF, LoAF trong đúng ${String(options.duratio
 số vẫn thuộc đúng cửa sổ, còn độ trễ cho thấy main thread bão hoà.
 
 ${burstTables(summaries)}
+
+## Action Redux trong cửa sổ (burst)
+
+Mỗi action làm đổi state mà vùng đang hiện đọc gây (ít nhất) một commit. "Hết highlight" là
+\`${HIGHLIGHT_EXPIRED}\` của \`useHighlightedOrders\` (2 giây sau mỗi lô có \`order:created\`).
+
+${actionTable(summaries)}
+
+## Nền: simulator paused ${String(options.durationMs)} ms
+
+${baselines.length > 0 ? baselineTable(baselines) : 'Không chạy (--baseline-runs 0).'}
 
 ## Từng lượt
 

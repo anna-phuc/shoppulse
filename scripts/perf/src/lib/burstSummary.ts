@@ -13,6 +13,8 @@ export type CommitSummary = {
 
 export type BurstRun = {
   page: 'orders' | 'overview';
+  /** `baseline`: simulator paused suốt cửa sổ, đo commit không do sự kiện (hết highlight, đồng hồ…). */
+  kind: 'burst' | 'baseline';
   batch: 'on' | 'off';
   warmup: boolean;
   /** Sự kiện đơn (`order:created` + `order:updated`) trang nhận trong cửa sổ đo. */
@@ -39,7 +41,16 @@ export type BurstRun = {
    * `simulator:mode` paused, đồng hồ của trang. `null`: trang không ghi nhận frame đó.
    */
   pausedLagMs: number | null;
+  /** Action Redux tới reducer trong cửa sổ, theo `type` (đếm qua hook devtools, không sửa app). */
+  actions: Record<string, number>;
+  /** Commit theo vùng → nguyên nhân (action Redux ngay trước đó, `attributeCommit`) → số commit. */
+  causes: Record<string, Record<string, number>>;
+  /** Commit `nested-update` (setState trong layout effect) theo vùng. */
+  nestedUpdates: Record<string, number>;
 };
+
+/** Action hết hạn highlight (`useHighlightedOrders`); mỗi lần là một commit riêng của vùng đang hiện. */
+export const HIGHLIGHT_EXPIRED = 'newOrders/highlightsExpired';
 
 /** Lượt có độ trễ vượt ngưỡng này bị đánh dấu (README, mục `render-burst`). */
 export const LAG_THRESHOLD_MS = 500;
@@ -51,6 +62,8 @@ export function readLagMs(run: BurstRun): number {
 
 /** Lượt trễ: đọc số hoặc nhận `paused` chậm hơn ngưỡng, hoặc trang không ghi nhận `paused`. */
 export function isLagging(run: BurstRun): boolean {
+  // Lượt nền không gửi paused (simulator đã paused, server không phát lại), chỉ xét trễ đọc số.
+  if (run.kind === 'baseline') return readLagMs(run) > LAG_THRESHOLD_MS;
   return (
     readLagMs(run) > LAG_THRESHOLD_MS ||
     run.pausedLagMs === null ||
@@ -61,6 +74,12 @@ export function isLagging(run: BurstRun): boolean {
 export const PROFILER_IDS: Record<BurstRun['page'], readonly string[]> = {
   orders: ['orders-table'],
   overview: ['overview', 'overview.kpi', 'overview.chart', 'overview.lowstock', 'overview.feed'],
+};
+
+/** Vùng chính của mỗi trang (dòng "Commit" của log và bảng nguyên nhân). */
+export const PRIMARY_ID: Record<BurstRun['page'], string> = {
+  orders: 'orders-table',
+  overview: 'overview',
 };
 
 export type ConditionSummary = {
@@ -80,14 +99,31 @@ export type ConditionSummary = {
   /** `null` khi không lượt nào ghi nhận `paused`. */
   pausedLagMs: Described | null;
   laggingRuns: number;
+  /** Số action theo `type` (median từng loại); loại vắng trong một lượt tính 0. */
+  actions: Record<string, Described>;
+  /** Commit của vùng chính theo nguyên nhân. */
+  causes: Record<string, Described>;
+  /** Commit `nested-update` của vùng chính. */
+  nestedUpdates: Described;
 };
+
+function describeCounts(counts: ReadonlyArray<Record<string, number>>): Record<string, Described> {
+  const keys = [...new Set(counts.flatMap((c) => Object.keys(c)))].sort();
+  const out: Record<string, Described> = {};
+  for (const key of keys) out[key] = describe(counts.map((c) => c[key] ?? 0));
+  return out;
+}
+
+function describeActions(group: readonly BurstRun[]): Record<string, Described> {
+  return describeCounts(group.map((run) => run.actions));
+}
 
 function describeOrNull(values: readonly number[]): Described | null {
   return values.length === 0 ? null : describe(values);
 }
 
 export function summarizeBurst(runs: readonly BurstRun[]): ConditionSummary[] {
-  const measured = runs.filter((run) => !run.warmup);
+  const measured = runs.filter((run) => !run.warmup && run.kind === 'burst');
   const out: ConditionSummary[] = [];
   for (const page of ['orders', 'overview'] as const) {
     for (const batch of ['on', 'off'] as const) {
@@ -121,6 +157,9 @@ export function summarizeBurst(runs: readonly BurstRun[]): ConditionSummary[] {
           group.flatMap((run) => (run.pausedLagMs === null ? [] : [run.pausedLagMs])),
         ),
         laggingRuns: group.filter(isLagging).length,
+        actions: describeActions(group),
+        causes: describeCounts(group.map((run) => run.causes[PRIMARY_ID[page]] ?? {})),
+        nestedUpdates: describe(group.map((run) => run.nestedUpdates[PRIMARY_ID[page]] ?? 0)),
       });
     }
   }
@@ -223,6 +262,100 @@ export function runTable(runs: readonly BurstRun[]): string {
       'Trễ đọc số (ms)',
       'paused → trang (ms)',
       'Trễ',
+    ],
+    rows,
+  );
+}
+
+export type BaselineSummary = {
+  page: BurstRun['page'];
+  runs: number;
+  commits: Record<string, Described>;
+  actions: Record<string, Described>;
+  /** Commit của vùng chính theo nguyên nhân. */
+  causes: Record<string, Described>;
+  rafFps: Described;
+};
+
+/** Lượt nền (simulator paused) theo trang. */
+export function summarizeBaseline(runs: readonly BurstRun[]): BaselineSummary[] {
+  const out: BaselineSummary[] = [];
+  for (const page of ['orders', 'overview'] as const) {
+    const group = runs.filter((run) => run.kind === 'baseline' && !run.warmup && run.page === page);
+    if (group.length === 0) continue;
+    const commits: Record<string, Described> = {};
+    for (const id of PROFILER_IDS[page]) {
+      commits[id] = describe(group.map((run) => run.byId[id]?.commits ?? 0));
+    }
+    out.push({
+      page,
+      runs: group.length,
+      commits,
+      actions: describeActions(group),
+      causes: describeCounts(group.map((run) => run.causes[PRIMARY_ID[page]] ?? {})),
+      rafFps: describe(group.map((run) => (run.rafFrames * 1000) / run.durationMs)),
+    });
+  }
+  return out;
+}
+
+const formatActions = (actions: Record<string, Described>) =>
+  Object.entries(actions)
+    .filter(([, d]) => d.max > 0)
+    .sort(([, a], [, b]) => b.median - a.median)
+    .map(([type, d]) => `${type} ${formatDescribed(d)}`)
+    .join('; ') || 'không có';
+
+/** Bảng nền: commit từng vùng khi không có sự kiện, action Redux, và nguyên nhân commit vùng chính. */
+export function baselineTable(summaries: readonly BaselineSummary[]): string {
+  const rows = summaries.flatMap((s) =>
+    PROFILER_IDS[s.page].map((id) => [
+      id,
+      String(s.runs),
+      formatDescribed(s.commits[id] ?? describe([0])),
+      formatDescribed(s.rafFps, 1),
+      id === PRIMARY_ID[s.page] ? formatActions(s.causes) : '',
+      id === PRIMARY_ID[s.page] ? formatActions(s.actions) : '',
+    ]),
+  );
+  return table(
+    [
+      'Vùng Profiler',
+      'Lượt',
+      'Commit',
+      'rAF/giây',
+      'Commit vùng chính theo nguyên nhân',
+      'Action Redux trong cửa sổ',
+    ],
+    rows,
+  );
+}
+
+/**
+ * Bảng action Redux theo điều kiện, để giải thích số commit: mỗi action làm đổi state mà vùng đang
+ * hiện đọc là (ít nhất) một commit. Cột hết highlight tách riêng.
+ */
+export function actionTable(summaries: readonly ConditionSummary[]): string {
+  const without = (counts: Record<string, Described>) =>
+    Object.fromEntries(Object.entries(counts).filter(([type]) => type !== HIGHLIGHT_EXPIRED));
+  const rows = summaries.map((s) => [
+    s.page,
+    BATCH_LABEL[s.batch],
+    formatDescribed(s.actions[HIGHLIGHT_EXPIRED] ?? describe([0])),
+    formatDescribed(s.causes[HIGHLIGHT_EXPIRED] ?? describe([0])),
+    formatActions(without(s.causes)),
+    formatDescribed(s.nestedUpdates),
+    formatActions(without(s.actions)),
+  ]);
+  return table(
+    [
+      'Trang',
+      'Batch',
+      'Hết highlight (action)',
+      'Commit vùng chính do hết highlight',
+      'Commit vùng chính do nguyên nhân khác',
+      'nested-update',
+      'Action khác',
     ],
     rows,
   );

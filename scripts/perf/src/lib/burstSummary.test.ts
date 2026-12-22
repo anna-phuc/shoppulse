@@ -1,17 +1,22 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  HIGHLIGHT_EXPIRED,
   LAG_THRESHOLD_MS,
+  actionTable,
+  baselineTable,
   burstTables,
   isLagging,
   readLagMs,
   runTable,
+  summarizeBaseline,
   summarizeBurst,
   type BurstRun,
 } from './burstSummary.ts';
 
 const run = (overrides: Partial<BurstRun>): BurstRun => ({
   page: 'orders',
+  kind: 'burst',
   batch: 'on',
   warmup: false,
   orderEvents: 400,
@@ -25,6 +30,9 @@ const run = (overrides: Partial<BurstRun>): BurstRun => ({
   durationMs: 10_000,
   elapsedMs: 10_050,
   pausedLagMs: 40,
+  actions: {},
+  causes: {},
+  nestedUpdates: {},
   ...overrides,
 });
 
@@ -108,6 +116,53 @@ describe('độ trễ từng lượt', () => {
     );
     expect(perRun).toContain(
       '| 1 | orders | bật (250 ms) |  | 400 | 80 | 200,0 | 0 | 50 | 40 |  |',
+    );
+  });
+});
+
+describe('lượt nền và action Redux', () => {
+  it('lượt nền không vào bảng burst; chỉ xét trễ đọc số (không có paused để chờ)', () => {
+    const baseline = run({ kind: 'baseline', pausedLagMs: null, orderEvents: 0 });
+    expect(summarizeBurst([baseline])).toEqual([]);
+    expect(isLagging(baseline)).toBe(false);
+    expect(isLagging(run({ kind: 'baseline', pausedLagMs: null, elapsedMs: 10_600 }))).toBe(true);
+  });
+
+  it('tóm tắt nền theo trang, vùng không commit tính 0, action sắp theo median', () => {
+    const [orders] = summarizeBaseline([
+      run({
+        kind: 'baseline',
+        byId: { 'orders-table': { commits: 2, totalActualMs: 1, maxActualMs: 1, over16ms: 0 } },
+        actions: { [HIGHLIGHT_EXPIRED]: 1, 'api/x': 3 },
+        causes: { 'orders-table': { [HIGHLIGHT_EXPIRED]: 1, 'api/x': 1 } },
+      }),
+      run({ kind: 'baseline', byId: {}, actions: { 'api/x': 5 } }),
+      run({ kind: 'burst' }),
+    ]);
+    expect(orders?.runs).toBe(2);
+    expect(orders?.commits['orders-table']).toMatchObject({ median: 1, min: 0, max: 2 });
+    expect(orders?.actions[HIGHLIGHT_EXPIRED]).toMatchObject({ median: 0.5, min: 0, max: 1 });
+    expect(orders?.causes[HIGHLIGHT_EXPIRED]).toMatchObject({ median: 0.5, min: 0, max: 1 });
+    const md = baselineTable(
+      summarizeBaseline([run({ kind: 'baseline', actions: { 'api/x': 3 } })]),
+    );
+    expect(md).toContain(
+      '| orders-table | 1 | 80 (80–80) | 60,0 (60,0–60,0) | không có | api/x 3 (3–3) |',
+    );
+  });
+
+  it('bảng action tách cột hết highlight khỏi action khác', () => {
+    const md = actionTable(
+      summarizeBurst([
+        run({
+          actions: { [HIGHLIGHT_EXPIRED]: 30, 'socket/eventsReceived': 40, 'api/patch': 40 },
+          causes: { 'orders-table': { [HIGHLIGHT_EXPIRED]: 31, 'socket/eventsReceived': 60 } },
+          nestedUpdates: { 'orders-table': 12 },
+        }),
+      ]),
+    );
+    expect(md).toContain(
+      '| orders | bật (250 ms) | 30 (30–30) | 31 (31–31) | socket/eventsReceived 60 (60–60) | 12 (12–12) | api/patch 40 (40–40); socket/eventsReceived 40 (40–40) |',
     );
   });
 });

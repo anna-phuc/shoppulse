@@ -5,8 +5,16 @@
  */
 import type { CommitSummary } from './burstSummary.ts';
 
-export type WindowSample = { id: string; commitTime: number; actualDuration: number };
+export type WindowSample = {
+  id: string;
+  /** `nested-update`: commit dây chuyền do setState trong layout effect của commit trước. */
+  phase: 'mount' | 'update' | 'nested-update';
+  commitTime: number;
+  actualDuration: number;
+};
 export type WindowLoaf = { startTime: number; duration: number; blocking: number };
+/** Một action Redux tới reducer (`type`) và mốc `performance.now()` lúc dispatch. */
+export type WindowAction = { type: string; time: number };
 
 export type WindowInput = {
   resetAt: number;
@@ -15,6 +23,7 @@ export type WindowInput = {
   /** Mốc của từng callback `requestAnimationFrame`. */
   rafTimes: readonly number[];
   loaf: readonly WindowLoaf[];
+  actions: readonly WindowAction[];
 };
 
 export type WindowResult = {
@@ -27,7 +36,33 @@ export type WindowResult = {
   loafBlockingMs: number;
   /** Số commit bị loại vì nằm sau mốc cuối (hoặc trước mốc đầu) cửa sổ. */
   droppedCommits: number;
+  /** Số action Redux theo `type`, chỉ trong cửa sổ. */
+  actions: Record<string, number>;
+  /** Commit trong cửa sổ theo vùng Profiler → nguyên nhân (`attributeCommit`) → số commit. */
+  causes: Record<string, Record<string, number>>;
+  /** Commit `nested-update` trong cửa sổ theo vùng Profiler. */
+  nestedUpdates: Record<string, number>;
 };
+
+/** Commit cách action gần nhất trước nó quá mốc này thì không gán cho action nào. */
+export const CAUSE_WINDOW_MS = 100;
+/** Nguyên nhân của commit không có action Redux nào trong `CAUSE_WINDOW_MS` trước nó. */
+export const NO_ACTION = '(không có action trước ≤ 100 ms)';
+
+/**
+ * Gán một commit cho action Redux gần nhất xảy ra trước nó, nếu cách không quá `CAUSE_WINDOW_MS`.
+ * Action đổi state thì React render đồng bộ ngay trong cùng task (useSyncExternalStore), nên commit
+ * và các commit dây chuyền của nó (setState trong layout effect) rơi vào vài chục ms sau action. Commit
+ * xa hơn là do state nội bộ của component (hẹn giờ, animation), không do Redux.
+ */
+export function attributeCommit(commitTime: number, actions: readonly WindowAction[]): string {
+  let cause: WindowAction | undefined;
+  for (const action of actions) {
+    if (action.time > commitTime) continue;
+    if (!cause || action.time >= cause.time) cause = action;
+  }
+  return cause && commitTime - cause.time <= CAUSE_WINDOW_MS ? cause.type : NO_ACTION;
+}
 
 const FRAME_MS = 16;
 
@@ -37,6 +72,8 @@ export function clipToWindow(input: WindowInput): WindowResult {
   const inWindow = (t: number) => t >= start && t <= end;
 
   const byId: Record<string, CommitSummary> = {};
+  const causes: Record<string, Record<string, number>> = {};
+  const nestedUpdates: Record<string, number> = {};
   let droppedCommits = 0;
   for (const sample of input.samples) {
     if (!inWindow(sample.commitTime)) {
@@ -48,6 +85,12 @@ export function clipToWindow(input: WindowInput): WindowResult {
     s.totalActualMs += sample.actualDuration;
     s.maxActualMs = Math.max(s.maxActualMs, sample.actualDuration);
     if (sample.actualDuration > FRAME_MS) s.over16ms += 1;
+    if (sample.phase === 'nested-update') {
+      nestedUpdates[sample.id] = (nestedUpdates[sample.id] ?? 0) + 1;
+    }
+    const cause = attributeCommit(sample.commitTime, input.actions);
+    const byCause = (causes[sample.id] ??= {});
+    byCause[cause] = (byCause[cause] ?? 0) + 1;
   }
 
   const loaf = input.loaf.filter((entry) => inWindow(entry.startTime));
@@ -61,5 +104,14 @@ export function clipToWindow(input: WindowInput): WindowResult {
     ),
     loafBlockingMs: loaf.reduce((sum, entry) => sum + entry.blocking, 0),
     droppedCommits,
+    actions: countActions(input.actions.filter((action) => inWindow(action.time))),
+    causes,
+    nestedUpdates,
   };
+}
+
+function countActions(actions: readonly WindowAction[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const action of actions) counts[action.type] = (counts[action.type] ?? 0) + 1;
+  return counts;
 }

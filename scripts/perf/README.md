@@ -81,6 +81,19 @@ giữ lại chỉ khi nằm trong `[resetAt, resetAt + duration]` theo `performa
 | LoAF                | Long animation frame ≥ 50 ms: số lượng, tổng thời gian, tổng `blockingDuration`                     |
 | rAF/giây            | Số lần `requestAnimationFrame` chạy mỗi giây, xấp xỉ FPS (không thay được bảng Frames của DevTools) |
 
+**Lượt nền và nguyên nhân commit.** Sau lượt khởi động, mỗi trang chạy `--baseline-runs` lượt nền
+(mặc định 2): simulator paused suốt cửa sổ, cho thấy commit không do sự kiện. Script cũng đếm mọi action
+Redux tới reducer bằng móc `window.__REDUX_DEVTOOLS_EXTENSION_COMPOSE__` (init script của Playwright;
+`configureStore` của RTK đọc móc này khi `devTools` bật, mặc định), không sửa app. Mỗi commit được gán
+cho action gần nhất trước nó nếu cách ≤ 100 ms (`attributeCommit`): action đổi state thì React render
+đồng bộ trong cùng task, các commit dây chuyền (setState trong effect) theo ngay sau. Commit không có
+action nào trước đó ≤ 100 ms là do state nội bộ của component. Bảng "Action Redux" tách riêng
+`newOrders/highlightsExpired` (hết highlight của `useHighlightedOrders`) và số commit nó gây ra; cột
+`nested-update` là commit do setState trong layout effect (phase của `React.Profiler`).
+
+Giới hạn: khi một task có nhiều action (`socket/eventsReceived` rồi listener vá cache), commit được gán
+cho action cuối của task. Gộp theo lô thì đúng, tách giữa hai action cùng lô thì không.
+
 Số là `median (min–max)`. Dấu ⚠ khi `(max − min) / median > 20%`: đo lại, đừng đưa vào README.
 
 `Profiler` chỉ đo ở bản dev hoặc bản `next build --profile`; bản production thường không gọi `onRender`. HUD

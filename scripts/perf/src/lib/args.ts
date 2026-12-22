@@ -17,11 +17,21 @@ export type RenderBurstOptions = {
   durationMs: number;
   headed: boolean;
   reducedMotion: boolean;
+  /** Số lượt nền mỗi trang (simulator paused suốt cửa sổ); 0 = bỏ. */
+  baselineRuns: number;
 };
 
 export type LighthouseOptions = { runs: number };
 
 const PAGE_SIZES = [10, 20, 50, 100];
+
+function nonNegativeInt(name: string, raw: string): number {
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 0) {
+    throw new Error(`--${name} phải là số nguyên ≥ 0 (nhận "${raw}")`);
+  }
+  return value;
+}
 
 function positiveInt(name: string, raw: string): number {
   const value = Number(raw);
@@ -42,6 +52,7 @@ export function parseRenderBurstArgs(argv: readonly string[]): RenderBurstOption
       'duration-ms': { type: 'string', default: '10000' },
       headed: { type: 'boolean', default: false },
       'reduced-motion': { type: 'boolean', default: false },
+      'baseline-runs': { type: 'string', default: '2' },
     },
     strict: true,
   });
@@ -65,6 +76,7 @@ export function parseRenderBurstArgs(argv: readonly string[]): RenderBurstOption
     durationMs: positiveInt('duration-ms', values['duration-ms']),
     headed: values.headed,
     reducedMotion: values['reduced-motion'],
+    baselineRuns: nonNegativeInt('baseline-runs', values['baseline-runs']),
   };
 }
 

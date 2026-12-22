@@ -12,6 +12,7 @@ describe('parseRenderBurstArgs', () => {
       durationMs: 10_000,
       headed: false,
       reducedMotion: false,
+      baselineRuns: 2,
     });
   });
 
@@ -26,8 +27,17 @@ describe('parseRenderBurstArgs', () => {
         '--pages',
         'orders',
         '--headed',
+        '--baseline-runs',
+        '0',
       ]),
-    ).toMatchObject({ runs: 3, cpu: 1, pageSize: 100, pages: ['orders'], headed: true });
+    ).toMatchObject({
+      runs: 3,
+      cpu: 1,
+      pageSize: 100,
+      pages: ['orders'],
+      headed: true,
+      baselineRuns: 0,
+    });
   });
 
   it('giá trị sai → lỗi rõ ràng', () => {
@@ -35,6 +45,7 @@ describe('parseRenderBurstArgs', () => {
     expect(() => parseRenderBurstArgs(['--cpu', '2.5'])).toThrow(/--cpu/);
     expect(() => parseRenderBurstArgs(['--page-size', '30'])).toThrow(/--page-size/);
     expect(() => parseRenderBurstArgs(['--pages', 'inbox'])).toThrow(/--pages/);
+    expect(() => parseRenderBurstArgs(['--baseline-runs', '-1'])).toThrow(/--baseline-runs/);
     expect(() => parseRenderBurstArgs(['--khong-co'])).toThrow();
   });
 });
