@@ -106,16 +106,15 @@ Both apps use the framework-free [`RealtimeClient`](packages/realtime-client/src
 - **Batching:** [`createBatcher`](packages/realtime-client/src/batcher.ts) flushes every 250 ms; chat messages flush immediately. The Admin [`socketMiddleware`](apps/admin/src/socket/socketMiddleware.ts) dispatches one action per batch and [`realtimeListeners`](apps/admin/src/store/realtime/realtimeListeners.ts) patch the caches.
 - **Optimistic updates:** status changes apply instantly with a temporary `version + 1`. The ack or a newer server event wins, and a failure rolls back that order only ([D-054](docs/DECISIONS.md)).
 
+<!-- CHỜ: ## Performance (chị viết) -->
+
 ## Accessibility
 
-<!-- Performance: written by Phúc -->
-
 - Every CI run scans the app with [axe-core](https://github.com/dequelabs/axe-core) inside the Playwright E2E suite ([`e2e/tests/a11y.spec.ts`](e2e/tests/a11y.spec.ts)). Any `serious` or `critical` violation of WCAG 2.0/2.1/2.2 A and AA fails the build.
-- Scope, each in light and dark theme: Admin sign-in, Overview, and Orders with the order drawer open; Customer order list, order detail, and the chat widget open.
+- Scope, each in light and dark theme: Admin sign-in (including button hover states), Overview, and Orders (with and without the order drawer); Customer order list, order detail, and the chat widget open.
 - The Admin announces new orders and realtime status changes through a polite live region.
 - Theme colour pairs, including hover and active states, are checked for 4.5:1 contrast in unit tests for light and dark themes ([D-127, D-134](docs/DECISIONS.md)).
 - Automated checks cover names, roles, ARIA and contrast; screen-reader behaviour is still checked by hand.
-- Performance and Lighthouse tooling (local only): [scripts/perf/README.md](scripts/perf/README.md).
 
 ## Testing
 
@@ -128,8 +127,9 @@ pnpm turbo run typecheck lint test build   # what CI runs on every pull request
 - More than 1,700 Vitest tests: unit, component (React Testing Library + MSW) and server integration with a real Socket.IO client.
 - Playwright covers the three main flows (status sync across two browsers, two-way chat, offline and recovery), the QA cases and the axe scans.
 - Coverage gate: 70% of lines for `realtime-client` and `shared-types`; CI fails below it.
-- Every pull request records a manual mutation-testing table: code is broken on purpose and the related tests must fail.
+- Each feature or fix pull request records a manual mutation-testing table: code is broken on purpose and the related tests must fail.
 - Test plan, acceptance-criteria coverage and mutation results: [docs/TEST-PLAN.md](docs/TEST-PLAN.md).
+- Performance and Lighthouse tooling (local only): [scripts/perf/README.md](scripts/perf/README.md).
 
 ## Run locally
 
@@ -168,7 +168,7 @@ Demo notes:
 
 ## Known limitations
 
-- **Orders table during bursts:** about 225 React commits in a 10-second burst with batching on. The causes are diagnosed (one commit per batch from an unstable prop, one nested update of unknown origin, one per highlight expiry) but not yet optimised; users see no difference (about 56 frames/s). See [D-138](docs/DECISIONS.md).
+- **Orders table during bursts:** re-renders more than necessary when many events arrive; diagnosed but not yet optimised, with no visible effect on frame rate ([D-138](docs/DECISIONS.md)).
 - **Single server instance:** missed-event replay keeps the last 1,000 events in memory. Several instances would need a shared store such as Redis ([D-103](docs/DECISIONS.md)).
 - **Safari < 26.2** signs you out on reload: it blocks the cross-site refresh cookie and supports partitioned cookies only from 26.2 ([D-114](docs/DECISIONS.md)).
 - **Browsers without Web Locks** can still race when several tabs refresh at the same moment, which ends the session ([D-110](docs/DECISIONS.md)).
