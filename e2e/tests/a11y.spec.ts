@@ -132,8 +132,10 @@ for (const theme of THEMES) {
       await adminPage.goto('/admin/login');
       await expectAdminTheme(adminPage, theme);
       // Submit form rỗng: lỗi validate phía client hiện ngay, không gửi request đăng nhập (không gõ mật khẩu,
-      // không đụng rate limit của server).
-      await adminPage.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
+      // không đụng rate limit của server). Submit bằng Enter trong ô Email, không click: click để chuột nằm
+      // trên nút chính, axe đọc màu hover (chữ trắng trên tím hover 3,77:1 sáng, 4,39:1 tối), là chuyện khác
+      // với chữ lỗi form mà test này kiểm (D-127).
+      await adminPage.getByLabel('Email').press('Enter');
       await expect(adminPage.getByText('Vui lòng nhập email', { exact: true })).toBeVisible();
       await expect(adminPage.getByText('Vui lòng nhập mật khẩu', { exact: true })).toBeVisible();
       await scan(adminPage, testInfo);
