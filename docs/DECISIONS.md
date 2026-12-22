@@ -1921,7 +1921,10 @@ Bổ sung (T10), không đổi mục 1–5:
     thật, `pauseUrlSync`) kiểm gián tiếp điều này.
   - **(c) URL thật quyết định có ghi hay không.** `submit` gọi `setFilters` với hàm cập nhật so với URL hiện tại
     (`locationNow`). Hàm trả `null` thì không ghi URL, không về trang 1. `setFilters` trả `boolean` (đã ghi hay
-    chưa). Debounce chỉ phụ thuộc `text`: mỗi lần `text` đổi thì đặt lại timer, không đọc hàng đợi hay `filters.q`.
+    chưa). Debounce không đọc hàng đợi hay `filters.q`.
+  - **Debounce chỉ bắt đầu từ lần gõ của người dùng** (bộ đếm `edits` tăng ở `onChange` của ô). Ô đổi theo URL
+    từ ngoài, nút "Xoá lọc" và lúc mount không đặt hẹn giờ, và đặt `edits` về 0 (huỷ hẹn giờ đang chờ). Nhờ vậy
+    thay đổi từ ngoài không bị gửi lại URL (ví dụ Back sang `q=Z` rồi bấm "Xem đơn mới" trong 300 ms).
 - **Rủi ro còn lại (d):**
   - Hàng đợi có thể còn phần tử thừa sau khi Next gộp (URL `q=A`, Enter B, Enter A, chỉ một lần commit nên
     `filters.q` không đổi). Chỉ ảnh hưởng khi một thay đổi từ ngoài trùng đúng giá trị thừa (ví dụ Back về `q=B`):
