@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Smoke test cho `docker compose up` (T22, D-130). Chạy sau `docker compose up -d --wait`, từ gốc repo.
 # Kiểm: 3 URL trả 200; CORS chỉ cho 2 origin; cookie refresh trên http://localhost là Lax, không Secure,
-# không Partitioned; refresh chạy; JWT secret giữ qua restart (refresh sau restart vẫn 200);
+# không Partitioned; refresh chạy; JWT secret giữ khi tạo lại container server (refresh sau đó vẫn 200);
 # log server không chứa JWT secret. Không in giá trị secret hay token nào.
-# Dùng: docker/smoke.sh            (mặc định có bước restart server)
+# Dùng: docker/smoke.sh            (mặc định có bước tạo lại container server)
 #       SKIP_RESTART=1 docker/smoke.sh
 set -euo pipefail
 
@@ -85,14 +85,15 @@ fi
 code="$(refresh_status)"
 if [ "$code" = 200 ]; then pass "POST /auth/refresh → 200"; else fail "POST /auth/refresh → $code"; fi
 
+# Tạo lại container server (không chỉ `restart`): `restart` giữ lớp ghi của container, nên secret lỡ ghi ra ngoài
+# volume (ví dụ /tmp) vẫn còn và bước này sẽ xanh oan. Container mới chỉ còn những gì nằm trong volume.
 if [ "${SKIP_RESTART:-0}" != "1" ]; then
-  docker compose restart server >/dev/null 2>&1
-  docker compose up -d --wait server >/dev/null 2>&1
+  docker compose up -d --force-recreate --no-deps --wait server >/dev/null 2>&1
   code="$(refresh_status)"
   if [ "$code" = 200 ]; then
-    pass "restart server → refresh vẫn 200 (JWT secret và DB giữ trong volume)"
+    pass "restart server → refresh vẫn 200 (container tạo lại; JWT secret và DB giữ trong volume)"
   else
-    fail "restart server → refresh $code"
+    fail "restart server → refresh $code (container tạo lại)"
   fi
 fi
 
