@@ -2,47 +2,87 @@
 
 import ChatBubbleOutlineOutlined from '@mui/icons-material/ChatBubbleOutlineOutlined';
 import Badge from '@mui/material/Badge';
-import Drawer from '@mui/material/Drawer';
+import Button from '@mui/material/Button';
+import CircularProgress from '@mui/material/CircularProgress';
 import Fab from '@mui/material/Fab';
 import Paper from '@mui/material/Paper';
 import type { Theme } from '@mui/material/styles';
+import Typography from '@mui/material/Typography';
 import useMediaQuery from '@mui/material/useMediaQuery';
-import { useCallback, useId, useLayoutEffect, useRef, type KeyboardEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useSyncExternalStore,
+} from 'react';
 
 import { useChatDispatch, useChatState } from '@/contexts/ChatContext';
 import { useT } from '@/contexts/LocaleContext';
 
-import { ChatConnectionNotice } from './ChatConnectionNotice';
-import { ChatHeader } from './ChatHeader';
 import { ChatLiveRegion } from './ChatLiveRegion';
-import { Composer } from './Composer';
-import { MessageList } from './MessageList';
-import { TypingIndicator } from './TypingIndicator';
+import {
+  chatPanelServerSnapshot,
+  chatPanelSnapshot,
+  loadChatPanel,
+  preloadChatPanelProps,
+  subscribeChatPanel,
+} from './chatPanelLoader';
 
 /** Fab 56 px; trên màn nhỏ nằm trên `BottomNavigation` (56 px) cách 16 px. */
 export const FAB_BOTTOM_MOBILE = 'calc(56px + 16px + env(safe-area-inset-bottom))';
-/** Panel desktop nằm ngay trên Fab (24 + 56 + 16): Snackbar giữa đáy không che ô nhập. */
-const PANEL_BOTTOM_DESKTOP = 96;
+/** Cùng mốc với panel desktop (`ChatPanel`): khung "đang mở" nằm đúng chỗ panel sẽ hiện. */
+const LOADING_BOTTOM_DESKTOP = 96;
 
-function ChatBody({ titleId }: { titleId: string }) {
+/**
+ * Mở chat trước khi chunk của panel về (mạng chậm): khung nhỏ cùng chỗ với panel, `role="status"` mang tên
+ * "Chat với shop" để trình đọc màn hình đọc "Đang tải tin nhắn…" (Q38). Tải lỗi: báo lỗi + "Thử lại" (tạo lần
+ * tải mới, Q40). Panel tới thì Composer tự focus ô nhập; nháp điền sẵn ("Hỏi shop") nằm ở ChatState nên còn
+ * nguyên.
+ */
+function ChatPanelPending({ failed, onRetry }: { failed: boolean; onRetry: () => void }) {
+  const t = useT();
   return (
-    <>
-      <ChatHeader titleId={titleId} />
-      <ChatConnectionNotice />
-      <MessageList />
-      <TypingIndicator />
-      <Composer />
-    </>
+    <Paper
+      elevation={8}
+      role="status"
+      aria-label={t('chat.title')}
+      sx={{
+        position: 'fixed',
+        right: { xs: 16, md: 24 },
+        bottom: { xs: `calc(${FAB_BOTTOM_MOBILE} + 72px)`, md: LOADING_BOTTOM_DESKTOP },
+        display: 'flex',
+        alignItems: 'center',
+        gap: 1.5,
+        px: 2,
+        py: 1.5,
+        zIndex: (theme) => theme.zIndex.speedDial,
+      }}
+    >
+      {failed ? (
+        <>
+          <Typography variant="body2">{t('chat.loadError')}</Typography>
+          <Button size="small" onClick={onRetry}>
+            {t('chat.retryLoad')}
+          </Button>
+        </>
+      ) : (
+        <>
+          <CircularProgress size={20} aria-hidden />
+          <Typography variant="body2">{t('chat.loading')}</Typography>
+        </>
+      )}
+    </Paper>
   );
 }
 
 /**
  * Widget chat ở mọi trang đã đăng nhập (gắn trong `AppShell`, sống qua mọi lần chuyển trang; tin và nháp nằm ở
  * `ChatProvider` nên còn nguyên kể cả khi widget remount).
- * - `Fab` góc phải dưới + `Badge` số tin chưa đọc.
- * - Mobile (< md): `Drawer` toàn màn (modal, focus trap, Esc đóng).
- * - Desktop (≥ md): panel 380 × 560 **không modal** ngay trên Fab: vẫn bấm được trang phía sau (chuyển trang khi
- *   đang mở chat), Esc trong panel đóng (gắn ở `onKeyDown` của panel, không nghe trên `document`).
+ * - `Fab` góc phải dưới + `Badge` số tin chưa đọc + live region: tải cùng trang.
+ * - Panel (`ChatPanel`: Paper desktop / Drawer mobile và nội dung) **tải lười** (D-135): tải trước khi người dùng
+ *   trỏ, focus hoặc chạm vào nút mở chat; mở trước khi chunk về thì hiện khung "đang tải" (`role="status"`).
  * - Đóng → focus về phần tử đã mở widget nếu còn trong DOM (Fab khi mở bằng Fab), không thì Fab.
  *
  * Chọn nhánh bằng `useMediaQuery` (`noSsr`): widget chỉ render sau khi đăng nhập (AuthGate hiện màn chờ ở SSR),
@@ -58,6 +98,18 @@ export function ChatWidget() {
   const fabRef = useRef<HTMLButtonElement>(null);
   const returnTo = useRef<HTMLElement | null>(null);
   const wasOpen = useRef(open);
+  // Panel đã tải (lần mount trước, hoặc tải trước theo ý định) thì render ngay, không qua trạng thái đang tải.
+  const { status, Panel } = useSyncExternalStore(
+    subscribeChatPanel,
+    chatPanelSnapshot,
+    chatPanelServerSnapshot,
+  );
+
+  // Mở chat bằng bất kỳ nút nào (Fab, header, BottomNav, chi tiết đơn) mà panel chưa có thì tải. Chỉ chạy khi
+  // `open` đổi: tải lỗi thì không tự thử lại liên tục, người dùng bấm "Thử lại" hoặc đóng rồi mở lại.
+  useEffect(() => {
+    if (open) void loadChatPanel();
+  }, [open]);
 
   const restoreFocus = useCallback(() => {
     const target = returnTo.current?.isConnected ? returnTo.current : fabRef.current;
@@ -68,7 +120,7 @@ export function ChatWidget() {
   // Layout effect của widget chạy trước effect (passive) focus ô nhập của Composer, nên lúc mở
   // `document.activeElement` vẫn là phần tử đã mở widget. Đóng: panel desktop gỡ ngay nên trả focus ngay; Drawer
   // mobile còn chạy hiệu ứng đóng và Modal còn làm trơ (`inert`/`aria-hidden`) phần còn lại của trang, nên trả
-  // focus ở `onExited`.
+  // focus ở `onExited`. Panel tới trễ (đang tải): Composer mount lúc đó và tự focus ô nhập.
   useLayoutEffect(() => {
     if (open === wasOpen.current) return;
     wasOpen.current = open;
@@ -77,14 +129,8 @@ export function ChatWidget() {
       returnTo.current = active instanceof HTMLElement && active !== document.body ? active : null;
       return;
     }
-    if (desktop) restoreFocus();
-  }, [open, desktop, restoreFocus]);
-
-  const onPanelKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'Escape') return;
-    event.stopPropagation();
-    closeChat();
-  };
+    if (desktop || !Panel) restoreFocus();
+  }, [open, desktop, Panel, restoreFocus]);
 
   const fabLabel = unread > 0 ? t('chat.fabUnread', { count: unread }) : t('chat.fab');
 
@@ -96,8 +142,10 @@ export function ChatWidget() {
         color="primary"
         aria-label={fabLabel}
         aria-expanded={open}
-        aria-controls={open ? panelId : undefined}
+        // Chỉ trỏ tới panel khi panel thật sự có trong DOM (đang tải thì chưa có).
+        aria-controls={open && Panel ? panelId : undefined}
         aria-haspopup="dialog"
+        {...preloadChatPanelProps}
         onClick={() => {
           if (open) closeChat();
           else openChat();
@@ -120,52 +168,18 @@ export function ChatWidget() {
         )}
       </Fab>
 
-      {desktop ? (
-        open ? (
-          <Paper
-            id={panelId}
-            role="dialog"
-            aria-modal="false"
-            aria-labelledby={titleId}
-            elevation={8}
-            onKeyDown={onPanelKeyDown}
-            sx={{
-              position: 'fixed',
-              right: 24,
-              bottom: PANEL_BOTTOM_DESKTOP,
-              width: 380,
-              height: 560,
-              maxHeight: `calc(100dvh - ${String(PANEL_BOTTOM_DESKTOP)}px - 72px)`,
-              display: 'flex',
-              flexDirection: 'column',
-              overflow: 'hidden',
-              zIndex: (theme) => theme.zIndex.speedDial,
-            }}
-          >
-            <ChatBody titleId={titleId} />
-          </Paper>
-        ) : null
-      ) : (
-        <Drawer
-          anchor="bottom"
+      {Panel ? (
+        <Panel
           open={open}
+          desktop={desktop}
+          panelId={panelId}
+          titleId={titleId}
           onClose={closeChat}
-          // Tự trả focus (effect ở trên) để hai nhánh cùng một luật.
-          disableRestoreFocus
-          slotProps={{
-            transition: { onExited: restoreFocus },
-            paper: {
-              id: panelId,
-              role: 'dialog',
-              'aria-modal': true,
-              'aria-labelledby': titleId,
-              sx: { height: '100dvh', display: 'flex', flexDirection: 'column' },
-            },
-          }}
-        >
-          <ChatBody titleId={titleId} />
-        </Drawer>
-      )}
+          onExited={restoreFocus}
+        />
+      ) : open ? (
+        <ChatPanelPending failed={status === 'failed'} onRetry={() => void loadChatPanel()} />
+      ) : null}
     </>
   );
 }

@@ -2007,6 +2007,88 @@ Bổ sung (T10), không đổi mục 1–5:
   khoảng 6 GB):** CLS 0,145 (0,145–0,145) ở `8efe7a5` → 0,000 (0,000–0,000) ở nhánh; audit `layout-shifts` của bản
   mới rỗng. Perf 66 (65–66) → 72 (71–73), chỉ để tham khảo (đo khi ổ < 10 GB và chạy pin, Q35).
 
+## D-135 – Customer: panel chat tải lười, tải trước theo ý định (PR `perf/customer-lazy-chat`)
+- **Bối cảnh:** bước 0 (`_ban-giao/advisor/buoc0-muc1-2.md`): phần chỉ panel chat dùng chiếm khoảng 90 KB thô, khoảng
+  32 KB gzip trong first-load của `/orders` và `/orders/[id]`. Phần lớn là chuỗi TextField của MUI (InputBase, Select,
+  Popover, Menu…), Modal, Drawer, Slide, FocusTrap và khoảng 8,5 KB code chat. Panel chỉ cần khi người dùng mở chat.
+  Cố vấn duyệt ở Q35, Q38, Q40.
+- **Cách làm:**
+  - `ChatPanel.tsx` tách từ `ChatWidget`: khung Paper (desktop) / Drawer (mobile), Esc, và nội dung (header, thông báo
+    kết nối, danh sách tin, đang gõ, ô nhập). `ChatWidget` giữ Fab, Badge, live region và luật trả focus: số tin chưa
+    đọc và thông báo cho trình đọc màn hình có ngay khi vào trang.
+  - `chatPanelLoader.ts` giữ **một promise dùng chung** cho mọi lần gọi (`import('./ChatPanel')` là chỗ import duy
+    nhất). Tải lỗi thì bỏ promise đó: lần gọi sau ("Thử lại", mở lại) tạo `import()` mới. Promise không reject, lỗi
+    nằm ở trạng thái `failed`. Widget đọc trạng thái bằng `useSyncExternalStore`; snapshot ở server là "chưa tải", và
+    loader chỉ chạy trong effect hoặc sự kiện, không chạy khi render.
+  - **Không dùng `next/dynamic`** (lệch plan, duyệt ở Q40): cần tải trước dùng chung promise, cần "Thử lại" sau khi tải
+    lỗi (`React.lazy` giữ lỗi vĩnh viễn), và phải qua 2 rule lint `react-hooks/static-components` và
+    `react-hooks/set-state-in-effect`.
+  - **Tải trước theo ý định** (Q35): `pointerenter`, `focus`, `touchstart` ở Fab, tab Chat của `AppHeader`, mục Chat
+    của `BottomNav` (lệch plan, duyệt ở Q40: lối vào chat chính trên mobile) và nút "Hỏi shop về đơn này". Không tải khi
+    idle: gần như ai vào trang cũng sẽ tải, lợi ích first-load mất.
+  - **Mở trước khi panel về** (Q38): khung nhỏ cùng chỗ panel, `role="status"` tên "Chat với shop", chữ "Đang tải tin
+    nhắn…". Lỗi: "Không tải được tin nhắn…" + "Thử lại". Panel tới thì Composer focus ô nhập như cũ. Nháp điền sẵn của
+    "Hỏi shop" nằm ở ChatState nên còn nguyên qua lần tải. Fab chỉ có `aria-controls` khi panel đã ở trong DOM.
+  - Tải trước lỗi thì im lặng: lần mở sau tạo `import()` mới.
+- **Sửa test có sẵn (Q40):** test (4) T19 của `ChatWidget.test.tsx` đổi `expect(chatDialog()).toBeTruthy()` thành
+  `expect(await screen.findByRole('dialog', { name: 'Chat với shop' })).toBeTruthy()`. Hành vi T19 không đổi, chỉ đổi
+  thời điểm (sau một lần tải). Hai assertion giá trị ô nhập và focus giữ nguyên văn.
+- **Test:** 5 file `ChatWidget.lazy*.test.tsx`, test 1–8 (panel chưa tải khi vào trang; mở bằng Fab tải một lần; Esc,
+  trả focus, mở lại không tải lại; tải trước khi trỏ chuột; Drawer mobile giữ `aria-modal` và focus trap; mở khi đang
+  tải bằng Fab và bằng "Hỏi shop"; lỗi rồi "Thử lại"). Mutant C1–C8: TEST-PLAN §5.11.
+- **Không làm:** socket.io-client của Customer ở `/login` (Q38 mục e, chỉ ghi nhận).
+- **Số đo bundle** (`bundle --compare`, cùng env `build:deploy`; BASE `3af1350` → nhánh `617873f`; S1 BASE, S2 nhánh, S4
+  BASE lại = S1 từng byte; ổ khoảng 5 GB). First-load JS, thô / gzip ước lượng (KB):
+  - `/orders`: 1018,6 → 929,1 (−89,5) / 317,3 → 289,1 (**−28,2**);
+  - `/orders/[id]`: 1022,4 → 933,2 (−89,3) / 317,9 → 289,8 (**−28,1**);
+  - `/account`: 1006,2 → 978,2 (−28,0) / 313,6 → 304,3 (−9,3);
+  - `/login`: 880,9 → 881,0 (+0,1) / 271,3 → 271,5 (+0,1 theo bảng so sánh); Admin không đổi.
+  - Verdict Q38 (≥ 20 KB gzip ở `/orders` và `/orders/[id]`): **đạt**.
+- **Lighthouse mobile (tham khảo):** một phiên mỗi bản, 3 lượt; máy chạy pin, ổ < 10 GB (Q35). `customer-orders`:
+  Performance 91 → 93, LCP 3,51 → 3,21 s. `customer-order-detail`: 90 → 91, LCP 3,70 → 3,55 s. Accessibility 98 / 96
+  và CLS 0 không đổi.
+
+## D-136 – Thẻ KPI đang tải cao bằng thẻ thật ở MỌI trạng thái delta (PR `fix/admin-kpi-skeleton-delta-states`, sửa D-133)
+- **Bối cảnh:** D-133 dựng skeleton theo trạng thái có số (`.deltaValue` "↑ +00%" + nhãn "so với cùng giờ hôm qua").
+  CI của #48 chạy lúc 00:01 giờ VN thì đỏ ở `overview-layout` (run 51114008382 attempt 2): `kpi.service` `getToday`
+  tính "hôm qua" từ 00:00 hôm qua tới now − 24 h, lúc đó dài 1 phút nên cả 4 `deltaPct` là `null`, và
+  `DeltaIndicator` vẽ một cấu trúc khác (chỉ một `Typography.Text`). Đo lại 4 trạng thái × 3 bề rộng (Q43, Q45):
+  - Ở thẻ hẹp (768: 2 cột, 1280: 4 cột, chữ trong thẻ ~192–202 px), dòng delta có xuống hàng hay không phụ thuộc
+    **bề rộng chữ**. Skeleton và `up`/`down` 2 dòng; `flat` ("0%") vừa 1 dòng nên **thấp hơn 20 px**; `none` một
+    `Typography.Text` dài, 2 dòng 14 px (44 px) thay vì dòng `.deltaValue` 13 px + dòng nhãn 14 px (42,4 px): **cao
+    hơn 1,58 px**.
+  - Ở 412 px (CI, font Linux): dòng `.deltaValue` + nhãn căn baseline cao 22,42 px, dòng chỉ có nhãn 22 px: `none`
+    thấp hơn 0,42 px mỗi thẻ, cộng 4 thẻ làm khối biểu đồ lên 1,69 px.
+  - Skeleton không biết trạng thái sắp tới, nên **số dòng phải chỉ phụ thuộc bề rộng thẻ**, không phụ thuộc chữ.
+- **Cách sửa:**
+  - `DeltaIndicator`: cả 4 trạng thái cùng cấu trúc với skeleton, `.deltaValue` rồi `Typography.Text.deltaLabel`.
+    `none` = `.deltaValue` "—" (màu `colorTextSecondary`, như `flat`) + nhãn.
+  - **Đổi chữ `none`:** "— Chưa có số liệu hôm qua để so sánh" → "— Chưa có số liệu hôm qua". Lý do: ở thẻ hẹp nhãn
+    nằm một dòng riêng; nhãn là `Typography.Text` 14 px, chữ cũ rộng ~235 px, không vừa ~192 px nên thành 3 dòng
+    (mutant R5). Giữ dấu "—" và ý chính. Không phải sửa test có sẵn (`OverviewPage.test` kiểm `toContain('Chưa có số liệu
+    hôm qua')`).
+  - `Kpi.module.css`: `.delta { container: kpi-delta / inline-size }` và `@container kpi-delta (max-width: 279.98px)
+    { .deltaLabel { flex-basis: 100% } }`. Thẻ hẹp: nhãn luôn xuống dòng riêng, mọi trạng thái và skeleton 2 dòng.
+    Thẻ rộng: 1 dòng như cũ. Container có tên để một container khác bọc ngoài không bị query nhầm; container query
+    đo bề rộng thật của thẻ (đúng cả khi Sider thu gọn), media query theo viewport thì không. CSS Modules của Next
+    giữ nguyên tên `kpi-delta` (đã kiểm CSS build).
+  - **Ngưỡng 280 px:** dòng `up` dài nhất ở 412 px (`+12,5%` + icon + nhãn) đo bằng E2E là 230,4 px ở máy (mac, dư
+    17,7 %) và 221,6 px trên CI (Linux, dư 20,9 %). Thẻ ở 412 px rộng ~323–338 px, ở 768/1280 ~192–202 px, cách xa
+    ngưỡng cả hai phía. E2E in `deltaLine.contentWidth` mỗi lần chạy để theo dõi.
+  - **Không đặt `min-height` hay chiều cao cứng**, không đổi `line-height`, không đụng màu (D-134).
+- **Phạm vi của "CLS 0,000" ở D-133:** số đó chỉ đúng cho trạng thái có delta (`up`/`down`, như dữ liệu lúc đo). Với
+  `flat` ở cột hẹp thẻ lệch 20 px; `none` lệch 0,4–1,6 px (CLS cỡ 0,002). Sau D-136, 4 trạng thái × 3 bề rộng đều lệch
+  0 px (máy và CI), nên kết luận "Overview không dịch layout" nay phủ đủ 4 trạng thái.
+- **Test:** `overview-layout.spec.ts` lấy response thật bằng `route.fetch()` và ghi đè `deltaPct` của **mọi** response
+  `/kpi/today` theo trạng thái (`up` 12,5, `down` −12,5, `flat` 0, `none` null) ở 412 × 823, 768 × 1024, 1280 × 800;
+  test không còn phụ thuộc giờ chạy. `kpi:tick` không ghi `deltaPct` (`applyTickToToday` giữ bản của REST), nhưng tick
+  sang giờ VN mới (`tickStartsNewHour`) và socket nối lại (D-123) làm tải lại `/kpi/today`; ghi đè mọi response giữ
+  trạng thái đã chọn, và khẳng định `data-trend` trước/sau khi đo bắt mọi lần lọt số thật (mutant R3). Dung sai 1 px
+  và các kỳ vọng của D-133 giữ nguyên. Unit `DeltaIndicator.test` (cấu trúc 4 trạng thái), `KpiCards.test` (nhãn
+  `deltaLabel` ở skeleton và thẻ thật). Mutant R1–R6: TEST-PLAN §5.10.
+- **Giới hạn còn lại:** ở thẻ rộng, một số % cực dài (cần > ~100 px cho riêng phần số) vẫn có thể làm dòng xuống hàng;
+  ngoài dữ liệu thực tế.
+
 ## D-134 – Admin: chữ đạt 4,5:1 ở trạng thái hover/active (nút, số trang, link) (PR `fix/admin-primary-hover-contrast`)
 - **Bối cảnh:** axe chỉ chấm màu đang hiển thị, nên trạng thái hover chưa từng được quét. Lộ ra khi E2E của D-127
   click nút "Đăng nhập": chuột nằm trên nút và axe báo màu hover. Cùng một gốc (màu khi hover dẫn xuất từ

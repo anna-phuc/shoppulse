@@ -17,13 +17,31 @@
   border: 0;
 }
 
+/*
+ * Dòng delta là container `kpi-delta` (D-136): số dòng phụ thuộc bề rộng thẻ, không phụ thuộc chữ. Thẻ đang
+ * tải không biết trạng thái sắp tới (`up`/`down`/`flat`/`none`), nên nếu dòng tự xuống hàng theo bề rộng
+ * chữ thì ở thẻ hẹp `0%` vừa một dòng còn skeleton thì hai dòng (lệch ~20 px). Đặt tên để một container
+ * khác bọc ngoài không bị query nhầm.
+ */
 .delta {
+  container: kpi-delta / inline-size;
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   column-gap: 6px;
   margin-top: 8px;
   font-size: 13px;
+}
+
+/*
+ * Thẻ hẹp (768 px: 2 cột, 1280 px: 4 cột, chữ trong thẻ ~192–202 px): nhãn luôn xuống dòng riêng, nên mọi
+ * trạng thái và skeleton đều 2 dòng. Thẻ rộng (412 px: ~323–338 px) giữ một dòng. 280 px: dòng `up` dài nhất
+ * đo được ở 412 px là ~230 px (mac); ngưỡng chừa ~18 % cho font khác (CI Linux), số đo CI ghi ở D-136.
+ */
+@container kpi-delta (max-width: 279.98px) {
+  .deltaLabel {
+    flex-basis: 100%;
+  }
 }
 
 .deltaValue {
