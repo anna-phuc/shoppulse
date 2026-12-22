@@ -1,0 +1,82 @@
+name: Compose
+
+# Build 3 image của docker-compose.yml, chạy lên và smoke test (T22, D-130). Tách khỏi docker.yml vì cần bộ lọc
+# đường dẫn khác: trên PR chỉ chạy khi file ảnh hưởng tới image/compose đổi; push vào main lọc rộng hơn.
+on:
+  pull_request:
+    paths:
+      - 'docker/**'
+      - 'docker-compose.yml'
+      - 'apps/*/package.json'
+      - 'apps/*/next.config.*'
+      - 'apps/server/Dockerfile'
+      - 'pnpm-lock.yaml'
+      - 'package.json'
+      - '.github/workflows/compose.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'docker/**'
+      - 'docker-compose.yml'
+      - 'apps/admin/**'
+      - 'apps/customer/**'
+      - 'apps/server/**'
+      - 'packages/**'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'package.json'
+      - '.dockerignore'
+      - '.github/workflows/compose.yml'
+  # Chạy tay, kể cả trên nhánh tạm của mutant (Q50). `arch: amd64` để mutant chỉ chạy trên amd64.
+  workflow_dispatch:
+    inputs:
+      arch:
+        description: 'Runner: all (amd64 + arm64) hoặc amd64'
+        type: choice
+        options: [all, amd64]
+        default: all
+
+concurrency:
+  group: compose-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  compose:
+    name: Docker compose (build + smoke, ${{ matrix.runner }})
+    # amd64 và arm64: người xem trên Mac Apple Silicon build image arm64 (base image, deps native, engine
+    # Prisma khác kiến trúc), nên arm64 thay cho bằng chứng "chạy được trên Mac" (Q50).
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.arch == 'amd64' && '["ubuntu-latest"]' || '["ubuntu-latest","ubuntu-24.04-arm"]') }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Build images
+        run: docker compose build
+
+      - name: Up (wait for server healthcheck)
+        run: docker compose up -d --wait --wait-timeout 180
+
+      - name: Smoke test
+        run: docker/smoke.sh
+
+      - name: Image sizes
+        if: always()
+        run: |
+          echo "Kiến trúc: $(uname -m)"
+          docker image ls --format '{{.Repository}}:{{.Tag}} {{.Size}}' | grep '^shoppulse' || true
+
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --no-color --tail 200
+
+      - name: Down
+        if: always()
+        run: docker compose down -v
