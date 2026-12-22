@@ -65,6 +65,8 @@ function Placeholder({ sample }: { sample: string }) {
  * số → dòng delta cùng class), chỉ thay chữ số bằng ô giữ chỗ. Chiều cao bằng thẻ thật ở mọi breakpoint
  * vì dùng cùng cỡ chữ và line-height, không đặt chiều cao cứng: có dữ liệu thì không đẩy khối bên dưới
  * (CLS, Lighthouse mobile T21: 0,145 do skeleton mặc định của `Card loading` thấp hơn thẻ thật).
+ * Dòng delta xuống hàng theo bề rộng thẻ (container query `kpi-delta`, D-136), không theo chữ, nên khớp
+ * với thẻ thật ở cả 4 trạng thái delta.
  */
 function KpiCardSkeleton({ spec }: { spec: KpiCardSpec }) {
   return (
@@ -81,7 +83,7 @@ function KpiCardSkeleton({ spec }: { spec: KpiCardSpec }) {
         <span className={styles.deltaValue}>
           <Placeholder sample={SAMPLE_DELTA} />
         </span>
-        <Typography.Text type="secondary">
+        <Typography.Text type="secondary" className={styles.deltaLabel}>
           <Placeholder sample={SAMPLE_DELTA_LABEL} />
         </Typography.Text>
       </div>
