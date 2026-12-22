@@ -1,7 +1,7 @@
 import { act, screen } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { Profiler } from 'react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { AppHeader } from '@/components/layout/AppHeader';
 import { useMyOrders } from '@/hooks/useMyOrders';
@@ -16,6 +16,34 @@ import { renderApp } from '@/test/renderApp';
 import { useApiFetch } from './AuthContext';
 import { useChatDispatch, useChatState, type ChatDispatchValue } from './ChatContext';
 import { useConnectionStatus, useSocket } from './SocketContext';
+
+/**
+ * jsdom không có `IntersectionObserver`. Khi đó `next/link` (`useIntersection`) thay bằng
+ * `requestIdleCallback` giả = `setTimeout(1)` rồi `setVisible(true)`: mỗi Link trong AppBar tự commit
+ * một lần nữa theo đồng hồ, không liên quan tới token. Tuỳ lúc timer chạy, các commit đó gộp lại hay
+ * tách ra, và dưới tải có lần rơi vào sau khi test chụp `before` (CI: "expected 5 to be 4"). Cho
+ * jsdom một `IntersectionObserver` không bao giờ báo giao nhau (như Link nằm ngoài màn hình): Link
+ * không còn commit theo thời gian, nên số commit chỉ đổi theo dữ liệu AppBar dùng. Phải có trước
+ * khi `next/link` được nạp (module đọc biến này một lần), nên đặt trong `vi.hoisted`.
+ */
+vi.hoisted(() => {
+  class NeverIntersecting {
+    readonly root = null;
+    readonly rootMargin = '0px';
+    readonly thresholds: readonly number[] = [];
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+    takeRecords(): IntersectionObserverEntry[] {
+      return [];
+    }
+  }
+  Object.defineProperty(globalThis, 'IntersectionObserver', {
+    configurable: true,
+    writable: true,
+    value: NeverIntersecting,
+  });
+});
 
 /**
  * Đếm render bằng biến đếm trong component thăm dò (D-107, D-117). Không bật StrictMode ở file này
