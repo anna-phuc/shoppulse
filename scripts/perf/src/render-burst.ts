@@ -6,7 +6,8 @@
  * server/Admin ở cổng 4400/3400, đăng nhập một lần, rồi mỗi lượt:
  *   F5 ở Settings → bật "Bộ đếm render", đặt "Batch sự kiện" → sang trang đo bằng menu (không F5, vì
  *   F5 đưa batch về 250) → chờ dữ liệu thật → đặt CPU throttle → đặt lại bộ đếm → POST burst → đúng
- *   `--duration-ms` → đọc số → POST paused → chờ trang nhận `simulator:mode` paused.
+ *   `--duration-ms` → POST paused ngay → chờ trang nhận `simulator:mode` paused → đọc số, chỉ giữ
+ *   commit/rAF/LoAF trong `[resetAt, resetAt + duration]` theo đồng hồ của trang (`clipToWindow`).
  *
  *   node src/render-burst.ts [--runs 5] [--cpu 4] [--page-size 20] [--pages orders,overview]
  *                            [--duration-ms 10000] [--headed] [--reduced-motion]
@@ -22,12 +23,7 @@ import {
   type BurstPage,
   type RenderBurstOptions,
 } from './lib/args.ts';
-import {
-  burstTables,
-  summarizeBurst,
-  type BurstRun,
-  type CommitSummary,
-} from './lib/burstSummary.ts';
+import { burstTables, summarizeBurst, type BurstRun } from './lib/burstSummary.ts';
 import {
   ADMIN_URL,
   DEMO,
@@ -40,18 +36,24 @@ import {
   type PerfEnv,
 } from './lib/env.ts';
 import { gitState, machineInfo, readBuildMarker } from './lib/machine.ts';
+import { clipToWindow, type WindowLoaf, type WindowSample } from './lib/measureWindow.ts';
 import { describe, formatDescribed } from './lib/stats.ts';
 
 type PerfBridge = {
   reset: () => void;
-  snapshot: () => { profiler: string; enabled: boolean; byId: Record<string, CommitSummary> };
+  snapshot: () => {
+    profiler: string;
+    enabled: boolean;
+    resetAt: number;
+    samples: WindowSample[];
+  };
   isEnabled: () => boolean;
 };
 
 type Probe = {
   running: boolean;
-  frames: number;
-  loaf: Array<{ duration: number; blocking: number }>;
+  rafTimes: number[];
+  loaf: WindowLoaf[];
   startedAt: number;
 };
 
@@ -190,60 +192,71 @@ async function measureRun(args: {
   const logStart = env.serverLog.length;
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: args.options.cpu });
   await page.evaluate(() => {
-    const probe: Probe = { running: true, frames: 0, loaf: [], startedAt: performance.now() };
+    const probe: Probe = { running: true, rafTimes: [], loaf: [], startedAt: performance.now() };
     window.__perfProbe = probe;
     new PerformanceObserver((list) => {
       if (!probe.running) return;
       for (const entry of list.getEntries()) {
         const blocking = (entry as PerformanceEntry & { blockingDuration?: number })
           .blockingDuration;
-        probe.loaf.push({ duration: entry.duration, blocking: blocking ?? 0 });
+        probe.loaf.push({
+          startTime: entry.startTime,
+          duration: entry.duration,
+          blocking: blocking ?? 0,
+        });
       }
     }).observe({ type: 'long-animation-frame', buffered: false });
-    const tick = () => {
+    const tick = (time: number) => {
       if (!probe.running) return;
-      probe.frames += 1;
+      probe.rafTimes.push(time);
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
     window.__SHOPPULSE_PERF__?.reset();
   });
+  // Mốc đầu cửa sổ phía Node: ngay sau khi trang đặt lại bộ đếm (lúc này trang còn yên).
+  const windowStart = Date.now();
   frames.start();
   const startedAt = new Date().toISOString();
   await setSimulatorMode(token, 'burst');
   // Thời lượng cửa sổ đo là một phần của kịch bản ("burst 10 giây", T21), không phải chờ cho ổn định.
-  await new Promise((resolve) => setTimeout(resolve, args.options.durationMs));
-  const measured = await page.evaluate(() => {
-    const probe = window.__perfProbe;
-    if (probe) probe.running = false;
-    const snapshot = window.__SHOPPULSE_PERF__?.snapshot();
-    return {
-      byId: snapshot?.byId ?? {},
-      frames: probe?.frames ?? 0,
-      loaf: probe?.loaf ?? [],
-      elapsedMs: probe ? performance.now() - probe.startedAt : 0,
-    };
-  });
+  // Hết cửa sổ thì dừng đếm frame và gửi paused NGAY, không đợi trang (main thread có thể đang bão hoà).
+  await new Promise((resolve) =>
+    setTimeout(resolve, Math.max(0, windowStart + args.options.durationMs - Date.now())),
+  );
   const eventsByName = frames.stop();
-  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
-
-  // Dừng burst và chờ trang nhận `simulator:mode` paused (sự kiện), để lượt sau bắt đầu từ trạng thái yên.
   const pausedSeen = frames.waitFor(
     (name, payload) => name === 'simulator:mode' && payload.includes('"paused"'),
     30_000,
   );
   await setSimulatorMode(token, 'paused');
+  // Chờ trang nhận `simulator:mode` paused (sự kiện) rồi mới đọc số; phần sau mốc cuối bị lọc bỏ.
   await pausedSeen;
-
-  const byId: Record<string, CommitSummary> = {};
-  for (const [id, s] of Object.entries(measured.byId)) {
-    byId[id] = {
-      commits: s.commits,
-      totalActualMs: s.totalActualMs,
-      maxActualMs: s.maxActualMs,
-      over16ms: s.over16ms,
+  const measured = await page.evaluate(() => {
+    const probe = window.__perfProbe;
+    if (probe) probe.running = false;
+    const snapshot = window.__SHOPPULSE_PERF__?.snapshot();
+    return {
+      resetAt: snapshot?.resetAt ?? 0,
+      samples: snapshot?.samples ?? [],
+      rafTimes: probe?.rafTimes ?? [],
+      loaf: probe?.loaf ?? [],
+      elapsedMs: probe ? performance.now() - probe.startedAt : 0,
     };
-  }
+  });
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+
+  const clipped = clipToWindow({
+    resetAt: measured.resetAt,
+    durationMs: args.options.durationMs,
+    samples: measured.samples.map((s) => ({
+      id: s.id,
+      commitTime: s.commitTime,
+      actualDuration: s.actualDuration,
+    })),
+    rafTimes: measured.rafTimes,
+    loaf: measured.loaf,
+  });
   return {
     page: target,
     batch,
@@ -252,11 +265,12 @@ async function measureRun(args: {
     ordersAtStart,
     orderEvents: (eventsByName['order:created'] ?? 0) + (eventsByName['order:updated'] ?? 0),
     eventsByName,
-    byId,
-    loafCount: measured.loaf.length,
-    loafDurationMs: measured.loaf.reduce((sum, entry) => sum + entry.duration, 0),
-    loafBlockingMs: measured.loaf.reduce((sum, entry) => sum + entry.blocking, 0),
-    rafFrames: measured.frames,
+    byId: clipped.byId,
+    loafCount: clipped.loafCount,
+    loafDurationMs: clipped.loafDurationMs,
+    loafBlockingMs: clipped.loafBlockingMs,
+    rafFrames: clipped.rafFrames,
+    droppedCommits: clipped.droppedCommits,
     elapsedMs: measured.elapsedMs,
     serverBurstLog: env.serverLog
       .slice(logStart)

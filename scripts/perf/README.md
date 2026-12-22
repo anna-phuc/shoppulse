@@ -51,10 +51,16 @@ Lighthouse, git commit của bản build và lúc đo, bản build có `--profil
 
 Mỗi lượt: mở `/admin/settings` (F5) → bật **"Bộ đếm render"** → đặt **"Batch sự kiện"** (bật = cửa sổ 250 ms,
 tắt = 0 ms, mỗi sự kiện một lần cập nhật) → sang Orders hoặc Overview bằng menu (không F5: F5 đưa batch về
-bật) → chờ dữ liệu thật → đặt CPU throttle → đặt lại bộ đếm → `POST /simulator/mode burst` → đo đúng
-`--duration-ms` (mặc định 10 giây đầu của burst 30 giây) → đọc số → `paused` và chờ trang nhận sự kiện
-`simulator:mode`. Mỗi trang 1 lượt khởi động (bỏ khỏi bảng) rồi xen kẽ bật/tắt, để nhiệt độ máy và JIT
-ảnh hưởng đều hai điều kiện.
+bật) → chờ dữ liệu thật → đặt CPU throttle → đặt lại bộ đếm → `POST /simulator/mode burst` → hết đúng
+`--duration-ms` (mặc định 10 giây đầu của burst 30 giây) thì dừng đếm frame WebSocket và gửi `paused`
+ngay → chờ trang nhận sự kiện `simulator:mode` paused → đọc số. Mỗi trang 1 lượt khởi động (bỏ khỏi bảng)
+rồi xen kẽ bật/tắt, để nhiệt độ máy và JIT ảnh hưởng đều hai điều kiện.
+
+**Cửa sổ đo bằng nhau.** Khi main thread bão hoà (batch tắt), lệnh đọc số có thể tới trễ vài giây. Vì vậy
+script không tin vào lúc đọc: mỗi commit (`commitTime`), mỗi callback rAF và mỗi LoAF (`startTime`) được
+giữ lại chỉ khi nằm trong `[resetAt, resetAt + duration]` theo `performance.now()` của trang
+(`src/lib/measureWindow.ts`). LoAF vắt qua mốc cuối bị cắt ở mốc cuối. Số commit bị loại ghi ở
+`droppedCommits` trong JSON.
 
 | Cột                 | Nghĩa                                                                                               |
 | ------------------- | --------------------------------------------------------------------------------------------------- |

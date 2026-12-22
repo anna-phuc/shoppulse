@@ -13,6 +13,7 @@ const run = (overrides: Partial<BurstRun>): BurstRun => ({
   loafDurationMs: 0,
   loafBlockingMs: 0,
   rafFrames: 600,
+  droppedCommits: 0,
   elapsedMs: 10_000,
   ...overrides,
 });

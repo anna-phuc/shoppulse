@@ -28,6 +28,8 @@ export type BurstRun = {
   loafBlockingMs: number;
   /** Số lần `requestAnimationFrame` chạy trong cửa sổ đo (xấp xỉ, không phải FPS của DevTools). */
   rafFrames: number;
+  /** Commit nằm ngoài cửa sổ đo (đọc số trễ), đã bị `clipToWindow` loại. */
+  droppedCommits: number;
   elapsedMs: number;
 };
 
