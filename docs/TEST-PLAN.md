@@ -361,6 +361,18 @@ Script sửa tạm từng chỗ, chạy `src/theme` + `OverviewPage.test` (unit)
 | M8 | E2E bỏ bước submit (quét form sạch) | E2E ở máy: login lỗi form sáng và tối đỏ ở `toBeVisible` | | Bắt (2 test) |
 | M9 | Bỏ `Badge.colorTextLightSolid` / `Dropdown.colorTextLightSolid` tối (từng cái) | "chữ số đếm Badge và mục danger Dropdown" tối | bản sáng | Bắt (mỗi cái 1 test) |
 
+### 5.9 Mutation của D-133 (thẻ KPI đang tải cao bằng thẻ thật, CLS Overview)
+
+Sửa tạm `KpiCards.tsx`/`Kpi.module.css`, chạy `KpiCards.test` (unit) và `e2e/tests/overview-layout.spec.ts` (2 viewport), khôi phục; `git status` sạch sau cùng.
+
+| # | Mutant | Test bắt | Kết quả |
+| --- | --- | --- | --- |
+| S1 | Trả lại `<Card loading aria-busy aria-label>` | Unit (2 test); E2E 412 và 1280 | Unit: bắt. E2E: _chờ chạy_ |
+| S2 | Bỏ dòng giữ chỗ delta | Unit "cùng cấu trúc"; E2E | Unit: bắt. E2E: _chờ chạy_ |
+| S3 | Bỏ `title` của Statistic trong thẻ đang tải | Unit (2 test); E2E | Unit: bắt. E2E: _chờ chạy_ |
+| S4 | Bỏ `aria-busy` | Unit (2 test) | Bắt |
+| S5 | Dòng giữ chỗ delta dùng `font-size: 16px` (thẻ thật 13 px) | E2E (lệch > 1 px) | _chờ chạy_ |
+
 ## 6. Bug tìm được trong T20
 
 Không tìm thấy lỗi trong code ứng dụng. Mọi test E2E và case QC xanh trên code hiện tại; các mutant sống đều có
