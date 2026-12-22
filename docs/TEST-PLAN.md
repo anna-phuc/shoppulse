@@ -367,11 +367,11 @@ Sửa tạm `KpiCards.tsx`/`Kpi.module.css`, chạy `KpiCards.test` (unit) và `
 
 | # | Mutant | Test bắt | Kết quả |
 | --- | --- | --- | --- |
-| S1 | Trả lại `<Card loading aria-busy aria-label>` | Unit (2 test); E2E 412 và 1280 | Unit: bắt. E2E: _chờ chạy_ |
-| S2 | Bỏ dòng giữ chỗ delta | Unit "cùng cấu trúc"; E2E | Unit: bắt. E2E: _chờ chạy_ |
-| S3 | Bỏ `title` của Statistic trong thẻ đang tải | Unit (2 test); E2E | Unit: bắt. E2E: _chờ chạy_ |
+| S1 | Trả lại `<Card loading aria-busy aria-label>` | Unit (2 test); E2E 412 và 1280 | Bắt (unit 2; E2E 2: thẻ đang tải 190 px, thẻ thật 143,7 / 164,1 px) |
+| S2 | Bỏ dòng giữ chỗ delta | Unit "cùng cấu trúc"; E2E | Bắt (unit 1; E2E 2: lệch 30 / 50,4 px) |
+| S3 | Bỏ `title` của Statistic trong thẻ đang tải | Unit (2 test); E2E | Bắt (unit 2; E2E 2: lệch 26 px) |
 | S4 | Bỏ `aria-busy` | Unit (2 test) | Bắt |
-| S5 | Dòng giữ chỗ delta dùng `font-size: 16px` (thẻ thật 13 px) | E2E (lệch > 1 px) | _chờ chạy_ |
+| S5 | Dòng giữ chỗ delta dùng `font-size: 16px` (thẻ thật 13 px) | E2E (lệch > 1 px) | Bắt (E2E 2: lệch 3,1 px ở 412, 4,7 px ở 1280) |
 
 ## 6. Bug tìm được trong T20
 

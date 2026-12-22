@@ -2003,4 +2003,7 @@ Bổ sung (T10), không đổi mục 1–5:
 - **Test:** `KpiCards.test` (unit: tên, `aria-busy`, tiêu đề thật, cấu trúc giống thẻ thật);
   `e2e/tests/overview-layout.spec.ts` (giữ `/kpi/today` bằng promise, đo ở 412 × 823 và 1280 × 800: chiều cao mỗi thẻ
   lệch ≤ 1 px, đỉnh khối biểu đồ không đổi). Mutant S1–S5: TEST-PLAN §5.9.
+- **Số đo (Lighthouse mobile, `admin-overview`, ABBA cấp phiên, 3 lượt mỗi phiên, 6 lượt mỗi bản; máy chạy pin, ổ
+  khoảng 6 GB):** CLS 0,145 (0,145–0,145) ở `8efe7a5` → 0,000 (0,000–0,000) ở nhánh; audit `layout-shifts` của bản
+  mới rỗng. Perf 66 (65–66) → 72 (71–73), chỉ để tham khảo (đo khi ổ < 10 GB và chạy pin, Q35).
 
