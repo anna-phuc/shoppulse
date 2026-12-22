@@ -1,7 +1,7 @@
 'use client';
 
 import type { KpiMetric, KpiToday } from '@shoppulse/shared-types';
-import { Card, Col, Row, Statistic } from 'antd';
+import { Card, Col, Row, Statistic, Typography } from 'antd';
 import { useId } from 'react';
 
 import { BlockError } from '@/features/overview/BlockError';
@@ -47,6 +47,48 @@ function KpiCard({ spec, today }: { spec: KpiCardSpec; today: KpiToday }) {
   );
 }
 
+/** Chữ mẫu của phần giữ chỗ: gần bề rộng chữ thật để dòng delta xuống hàng giống thẻ thật ở cột hẹp. */
+const SAMPLE_VALUE = '00.000.000 ₫';
+const SAMPLE_DELTA = '↑ +00%';
+const SAMPLE_DELTA_LABEL = 'so với cùng giờ hôm qua';
+
+/**
+ * Một ô giữ chỗ: chữ mẫu nằm trong CSS `content` (không có trong DOM, không bị đọc hay tìm thấy), ẩn đi
+ * nhưng vẫn chiếm đúng hộp dòng của chữ thật cùng cỡ; thanh xám vẽ đè lên.
+ */
+function Placeholder({ sample }: { sample: string }) {
+  return <span className={styles.placeholder} data-sample={sample} />;
+}
+
+/**
+ * Thẻ KPI lúc đang tải (D-133): **cùng cấu trúc** với `KpiCard` (Card → Statistic có tiêu đề thật → dòng
+ * số → dòng delta cùng class), chỉ thay chữ số bằng ô giữ chỗ. Chiều cao bằng thẻ thật ở mọi breakpoint
+ * vì dùng cùng cỡ chữ và line-height, không đặt chiều cao cứng: có dữ liệu thì không đẩy khối bên dưới
+ * (CLS, Lighthouse mobile T21: 0,145 do skeleton mặc định của `Card loading` thấp hơn thẻ thật).
+ */
+function KpiCardSkeleton({ spec }: { spec: KpiCardSpec }) {
+  return (
+    <Card aria-busy="true" aria-label={spec.title} data-metric={spec.metric}>
+      <Statistic
+        title={spec.title}
+        formatter={() => (
+          <span className={styles.value} aria-hidden>
+            <Placeholder sample={SAMPLE_VALUE} />
+          </span>
+        )}
+      />
+      <div className={styles.delta} aria-hidden>
+        <span className={styles.deltaValue}>
+          <Placeholder sample={SAMPLE_DELTA} />
+        </span>
+        <Typography.Text type="secondary">
+          <Placeholder sample={SAMPLE_DELTA_LABEL} />
+        </Typography.Text>
+      </div>
+    </Card>
+  );
+}
+
 /** 4 thẻ KPI của hôm nay; số được `kpi:tick` ghi đè trong cache (D-055). */
 export function KpiCards() {
   const { data, isError, isFetching, refetch } = useGetKpiTodayQuery();
@@ -65,11 +107,7 @@ export function KpiCards() {
     <Row gutter={[16, 16]}>
       {KPI_CARDS.map((spec) => (
         <Col key={spec.metric} {...COL}>
-          {data ? (
-            <KpiCard spec={spec} today={data} />
-          ) : (
-            <Card loading aria-busy="true" aria-label={spec.title} />
-          )}
+          {data ? <KpiCard spec={spec} today={data} /> : <KpiCardSkeleton spec={spec} />}
         </Col>
       ))}
     </Row>
