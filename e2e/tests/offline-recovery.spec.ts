@@ -109,6 +109,21 @@ test('C6: nút "Giả lập mất mạng 10 giây" → vàng → tự nối lạ
     await expect(orderRows).toHaveText([new RegExp(`${order.code}(?!\\d)`)]);
     await expect(adminOrderRow(adminPage, order.code)).toHaveCount(1);
     await expect(search).toHaveValue(order.code);
+    // Ba bước trên thử lại từng bước riêng, nên một trang dao động (đồng bộ URL → ô và debounce ghi
+    // ngược lại nhau) có thể cho mỗi bước qua ở một thời điểm khác nhau. Chốt lại bằng MỘT lần đọc
+    // cả ba trong trang: URL, giá trị ô, mã các dòng của bảng.
+    await expect
+      .poll(() =>
+        adminPage.evaluate(() => ({
+          q: new URL(window.location.href).searchParams.get('q'),
+          value: document.querySelector<HTMLInputElement>('main input[type="search"]')?.value,
+          rows: Array.from(
+            document.querySelectorAll('main tbody tr'),
+            (row) => /SP\d+/.exec(row.textContent)?.[0],
+          ).filter((code) => code !== undefined),
+        })),
+      )
+      .toEqual({ q: order.code, value: order.code, rows: [order.code] });
   }
 });
 
