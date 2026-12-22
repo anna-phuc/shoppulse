@@ -1,4 +1,4 @@
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, vi } from 'vitest';
 
 import { fakeClients } from './FakeRealtimeClient';
@@ -6,6 +6,12 @@ import { server } from './msw';
 import { setLocation } from './navigation';
 
 vi.mock('next/navigation', async () => (await import('./navigation')).nextNavigationMock);
+
+// D-128: `findBy*`/`waitFor` chờ tối đa 5 s thay vì 1 s mặc định. Phần lớn lần chờ trong test là một
+// vòng REST qua MSW rồi render; khi turbo chạy test cùng typecheck/lint/build, lần tải đầu của một file
+// đo được tới 1489 ms ở local và 1821 ms trên CI. Chỉ là trần chờ: điều kiện đạt sớm thì xong sớm.
+// Khẳng định phủ định không dựa vào hết giờ mà dùng mốc (sentinel). `testTimeout` giữ 15 s.
+configure({ asyncUtilTimeout: 5_000 });
 
 // Không test nào mở socket thật: mặc định client giả. Test cần RealtimeClient thật thì
 // `vi.mocked(createRealtimeClient).mockImplementationOnce(...)`.
