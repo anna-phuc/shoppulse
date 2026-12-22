@@ -33,8 +33,9 @@ import {
   startPerfEnv,
 } from './lib/env.ts';
 import { summarizePage, type LhrLike, CATEGORIES } from './lib/lighthouseSummary.ts';
-import { gitState, machineInfo, readBuildMarker } from './lib/machine.ts';
+import { collectWarnings, gitState, machineInfo, readBuildMarker } from './lib/machine.ts';
 import { table } from './lib/markdown.ts';
+import { warningsSection } from './lib/warnings.ts';
 import { formatDescribed, formatNumber } from './lib/stats.ts';
 
 const { runs } = parseLighthouseArgs(process.argv.slice(2));
@@ -42,11 +43,8 @@ const CDP_PORT = 9334;
 const PROFILE_DIR = path.join(PERF_ROOT, '.profile/lighthouse');
 
 const marker = readBuildMarker();
-if (marker?.profile) {
-  console.warn(
-    '[perf] Bản build gần nhất có --profile: Lighthouse nên đo bản giống deploy (pnpm -F @shoppulse/perf build:deploy).',
-  );
-}
+// In ngay lúc bắt đầu (còn kịp Ctrl+C), kiểm lại lúc kết thúc (cắm/rút sạc giữa chừng).
+const startWarnings = collectWarnings('deploy');
 
 type PageSpec = { name: string; url: string; expectedPath: string };
 
@@ -143,6 +141,7 @@ try {
 
 const machine = machineInfo();
 const git = gitState();
+const warnings = [...new Set([...startWarnings, ...collectWarnings('deploy')])];
 const rows: string[][] = [];
 const problems: string[] = [];
 for (const { spec, lhrs } of results) {
@@ -168,6 +167,8 @@ for (const { spec, lhrs } of results) {
 }
 
 const md = `# Lighthouse ${stamp}
+
+${warningsSection(warnings)}
 
 ## Điều kiện
 

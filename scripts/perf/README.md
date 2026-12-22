@@ -47,6 +47,12 @@ Mỗi file kết quả tự ghi: máy (`hw.model`, CPU, RAM, macOS), nguồn đi
 Lighthouse, git commit của bản build và lúc đo, bản build có `--profile` hay không, CPU throttle, viewport,
 `prefers-reduced-motion`, cỡ trang, số lượt. Trước khi đo: cắm sạc, tắt Low Power Mode, đóng app nặng.
 
+Ba script in `[perf] ⚠ …` ngay lúc bắt đầu và ghi mục **"Cảnh báo điều kiện đo"** đầu file kết quả (JSON:
+`warnings`) khi: máy chạy pin hoặc Low Power Mode; HEAD lúc đo khác HEAD lúc build (kèm số file trong
+`apps/`, `packages/` đã đổi: khác 0 thì build lại); bản build hoặc cây làm việc lúc đo có thay đổi chưa
+commit; sai loại build (`render-burst` cần `--profile`, Lighthouse/bundle cần bản giống deploy). Số có
+cảnh báo không đưa vào README; nếu buộc phải dùng (số thử), ghi rõ cảnh báo đi kèm.
+
 ## `render-burst`
 
 Mỗi lượt: mở `/admin/settings` (F5) → bật **"Bộ đếm render"** → đặt **"Batch sự kiện"** (bật = cửa sổ 250 ms,

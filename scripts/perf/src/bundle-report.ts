@@ -22,7 +22,8 @@ import {
   type ChunkSize,
 } from './lib/bundle.ts';
 import { REPO_ROOT, RESULTS_DIR } from './lib/env.ts';
-import { gitState, readBuildMarker } from './lib/machine.ts';
+import { collectWarnings, gitState, readBuildMarker } from './lib/machine.ts';
+import { warningsSection } from './lib/warnings.ts';
 import { table } from './lib/markdown.ts';
 
 const { values } = parseArgs({ options: { compare: { type: 'string' } } });
@@ -55,6 +56,7 @@ function reportFor(app: 'admin' | 'customer'): BundleReport {
 const reports = [reportFor('admin'), reportFor('customer')];
 const marker = readBuildMarker();
 const git = gitState();
+const warnings = collectWarnings('deploy');
 const stamp = new Date().toISOString().replaceAll(':', '-');
 
 const sections = reports.map(
@@ -97,6 +99,8 @@ if (values.compare) {
 
 const md = `# Bundle ${stamp}
 
+${warningsSection(warnings)}
+
 - Nguồn: \`.next/diagnostics/route-bundle-stats.json\` (Next 16, Turbopack). "First load" = mọi chunk JS route cần lúc tải đầu. Next ≤ 15 in cột này đã nén gzip; ở đây ghi cả thô, gzip (mức 9) và brotli.
 - Build: ${marker ? `${marker.profile ? 'CÓ --profile (không phải bản deploy)' : 'giống deploy'}, demo tools, ${marker.builtAt}, git ${marker.gitHead}${marker.gitDirty ? ' (dirty)' : ''}` : 'không rõ (không phải build của @shoppulse/perf)'}; git lúc đo ${git.head}${git.dirty ? ' (dirty)' : ''}
 
@@ -105,7 +109,7 @@ ${compareSection}`;
 
 mkdirSync(RESULTS_DIR, { recursive: true });
 const base = path.join(RESULTS_DIR, `${stamp}-bundle`);
-writeFileSync(`${base}.json`, `${JSON.stringify({ marker, git, reports }, null, 2)}\n`);
+writeFileSync(`${base}.json`, `${JSON.stringify({ marker, git, warnings, reports }, null, 2)}\n`);
 writeFileSync(`${base}.md`, md);
 console.log(md);
 console.log(`[perf] Kết quả: ${base}.md và .json (dùng .json cho --compare lần sau)`);

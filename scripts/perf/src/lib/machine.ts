@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { REPO_ROOT, RESULTS_DIR } from './env.ts';
+import { measurementWarnings } from './warnings.ts';
 
 export const BUILD_MARKER = path.join(RESULTS_DIR, '.last-build.json');
 
@@ -33,6 +34,12 @@ export function gitState(): { head: string; dirty: boolean } {
   const head = run('git', ['-C', REPO_ROOT, 'rev-parse', '--short', 'HEAD']) ?? 'unknown';
   const status = run('git', ['-C', REPO_ROOT, 'status', '--porcelain']) ?? '';
   return { head, dirty: status !== '' };
+}
+
+/** File trong `apps/`, `packages/` khác giữa `head` và cây làm việc hiện tại; `null` nếu git lỗi. */
+export function appChangesSince(head: string): string[] | null {
+  const out = run('git', ['-C', REPO_ROOT, 'diff', '--name-only', head, '--', 'apps', 'packages']);
+  return out === null ? null : out.split('\n').filter((line) => line !== '');
 }
 
 export function readBuildMarker(): BuildMarker | null {
@@ -68,4 +75,19 @@ export function machineInfo(): Machine {
     lowPowerMode: match ? match[1] === '1' : null,
     node: process.version,
   };
+}
+
+/** Cảnh báo điều kiện đo lúc này, in ngay ra console (`[perf] ⚠ …`) và trả về để ghi vào kết quả. */
+export function collectWarnings(expect: 'profile' | 'deploy'): string[] {
+  const marker = readBuildMarker();
+  const git = gitState();
+  const warnings = measurementWarnings({
+    machine: machineInfo(),
+    marker,
+    git,
+    appChangesSinceBuild: marker ? appChangesSince(marker.gitHead) : null,
+    expect,
+  });
+  for (const warning of warnings) console.warn(`[perf] ⚠ ${warning}`);
+  return warnings;
 }

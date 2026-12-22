@@ -46,7 +46,8 @@ import {
   startPerfEnv,
   type PerfEnv,
 } from './lib/env.ts';
-import { gitState, machineInfo, readBuildMarker } from './lib/machine.ts';
+import { collectWarnings, gitState, machineInfo, readBuildMarker } from './lib/machine.ts';
+import { warningsSection } from './lib/warnings.ts';
 import {
   clipToWindow,
   type WindowAction,
@@ -404,11 +405,8 @@ async function measureRun(args: {
 }
 
 const marker = readBuildMarker();
-if (!marker?.profile) {
-  console.warn(
-    '[perf] Bản build gần nhất của @shoppulse/perf không có --profile; script sẽ dừng nếu Profiler không đo.',
-  );
-}
+// In ngay lúc bắt đầu (còn kịp Ctrl+C), kiểm lại lúc kết thúc (cắm/rút sạc giữa chừng).
+const startWarnings = collectWarnings('profile');
 
 const env = await startPerfEnv(['admin']);
 const browser = await chromium.launch({ channel: 'chromium', headless: !options.headed });
@@ -467,6 +465,7 @@ try {
 }
 
 const git = gitState();
+const warnings = [...new Set([...startWarnings, ...collectWarnings('profile')])];
 const conditions = {
   machine: machineInfo(),
   chromium: chromiumVersion,
@@ -493,7 +492,7 @@ mkdirSync(RESULTS_DIR, { recursive: true });
 const base = path.join(RESULTS_DIR, `${stamp}-render-burst`);
 writeFileSync(
   `${base}.json`,
-  `${JSON.stringify({ conditions, runs, summaries, baselines }, null, 2)}\n`,
+  `${JSON.stringify({ conditions, warnings, runs, summaries, baselines }, null, 2)}\n`,
 );
 
 const serverRates = runs
@@ -501,6 +500,8 @@ const serverRates = runs
   .map((line) => Number(/(\d+) sự kiện\/giây/.exec(line)?.[1]))
   .filter((rate) => Number.isFinite(rate));
 const md = `# render-burst ${stamp}
+
+${warningsSection(warnings)}
 
 ## Điều kiện
 
