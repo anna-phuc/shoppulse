@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 
+import { OrderLiveRegion } from '@/features/announcements/OrderLiveRegion';
 import { ConnectionBadge } from '@/features/connection/ConnectionBadge';
 import { NotificationBell } from '@/features/notifications/NotificationBell';
 import { PerfHud } from '@/features/perf/PerfHud';
@@ -167,6 +168,8 @@ export function AdminShell({ children }: { children: ReactNode }) {
         </Layout.Header>
         <Layout.Content style={{ padding: 'var(--shell-gutter)' }}>{children}</Layout.Content>
       </Layout>
+      {/* Live region đơn mới/đổi trạng thái (D-125): một node cho mọi trang, ngoài các cây được đo. */}
+      <OrderLiveRegion />
       {/* Bộ đếm render (T21): ngoài mọi cây được đo; chỉ hiện khi bật ở Settings → Hiệu năng. */}
       <PerfHud />
     </Layout>
