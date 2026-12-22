@@ -2047,3 +2047,45 @@ Bổ sung (T10), không đổi mục 1–5:
 - **Lighthouse mobile (tham khảo):** một phiên mỗi bản, 3 lượt; máy chạy pin, ổ < 10 GB (Q35). `customer-orders`:
   Performance 91 → 93, LCP 3,51 → 3,21 s. `customer-order-detail`: 90 → 91, LCP 3,70 → 3,55 s. Accessibility 98 / 96
   và CLS 0 không đổi.
+
+## D-136 – Thẻ KPI đang tải cao bằng thẻ thật ở MỌI trạng thái delta (PR `fix/admin-kpi-skeleton-delta-states`, sửa D-133)
+- **Bối cảnh:** D-133 dựng skeleton theo trạng thái có số (`.deltaValue` "↑ +00%" + nhãn "so với cùng giờ hôm qua").
+  CI của #48 chạy lúc 00:01 giờ VN thì đỏ ở `overview-layout` (run 51114008382 attempt 2): `kpi.service` `getToday`
+  tính "hôm qua" từ 00:00 hôm qua tới now − 24 h, lúc đó dài 1 phút nên cả 4 `deltaPct` là `null`, và
+  `DeltaIndicator` vẽ một cấu trúc khác (chỉ một `Typography.Text`). Đo lại 4 trạng thái × 3 bề rộng (Q43, Q45):
+  - Ở thẻ hẹp (768: 2 cột, 1280: 4 cột, chữ trong thẻ ~192–202 px), dòng delta có xuống hàng hay không phụ thuộc
+    **bề rộng chữ**. Skeleton và `up`/`down` 2 dòng; `flat` ("0%") vừa 1 dòng nên **thấp hơn 20 px**; `none` một
+    `Typography.Text` dài, 2 dòng 14 px (44 px) thay vì dòng `.deltaValue` 13 px + dòng nhãn 14 px (42,4 px): **cao
+    hơn 1,58 px**.
+  - Ở 412 px (CI, font Linux): dòng `.deltaValue` + nhãn căn baseline cao 22,42 px, dòng chỉ có nhãn 22 px: `none`
+    thấp hơn 0,42 px mỗi thẻ, cộng 4 thẻ làm khối biểu đồ lên 1,69 px.
+  - Skeleton không biết trạng thái sắp tới, nên **số dòng phải chỉ phụ thuộc bề rộng thẻ**, không phụ thuộc chữ.
+- **Cách sửa:**
+  - `DeltaIndicator`: cả 4 trạng thái cùng cấu trúc với skeleton, `.deltaValue` rồi `Typography.Text.deltaLabel`.
+    `none` = `.deltaValue` "—" (màu `colorTextSecondary`, như `flat`) + nhãn.
+  - **Đổi chữ `none`:** "— Chưa có số liệu hôm qua để so sánh" → "— Chưa có số liệu hôm qua". Lý do: ở thẻ hẹp nhãn
+    nằm một dòng riêng; nhãn là `Typography.Text` 14 px, chữ cũ rộng ~235 px, không vừa ~192 px nên thành 3 dòng
+    (mutant R5). Giữ dấu "—" và ý chính. Không phải sửa test có sẵn (`OverviewPage.test` kiểm `toContain('Chưa có số liệu
+    hôm qua')`).
+  - `Kpi.module.css`: `.delta { container: kpi-delta / inline-size }` và `@container kpi-delta (max-width: 279.98px)
+    { .deltaLabel { flex-basis: 100% } }`. Thẻ hẹp: nhãn luôn xuống dòng riêng, mọi trạng thái và skeleton 2 dòng.
+    Thẻ rộng: 1 dòng như cũ. Container có tên để một container khác bọc ngoài không bị query nhầm; container query
+    đo bề rộng thật của thẻ (đúng cả khi Sider thu gọn), media query theo viewport thì không. CSS Modules của Next
+    giữ nguyên tên `kpi-delta` (đã kiểm CSS build).
+  - **Ngưỡng 280 px:** dòng `up` dài nhất ở 412 px (`+12,5%` + icon + nhãn) đo bằng E2E là 230,4 px ở máy (mac, dư
+    17,7 %) và 221,6 px trên CI (Linux, dư 20,9 %). Thẻ ở 412 px rộng ~323–338 px, ở 768/1280 ~192–202 px, cách xa
+    ngưỡng cả hai phía. E2E in `deltaLine.contentWidth` mỗi lần chạy để theo dõi.
+  - **Không đặt `min-height` hay chiều cao cứng**, không đổi `line-height`, không đụng màu (D-134).
+- **Phạm vi của "CLS 0,000" ở D-133:** số đó chỉ đúng cho trạng thái có delta (`up`/`down`, như dữ liệu lúc đo). Với
+  `flat` ở cột hẹp thẻ lệch 20 px; `none` lệch 0,4–1,6 px (CLS cỡ 0,002). Sau D-136, 4 trạng thái × 3 bề rộng đều lệch
+  0 px (máy và CI), nên kết luận "Overview không dịch layout" nay phủ đủ 4 trạng thái.
+- **Test:** `overview-layout.spec.ts` lấy response thật bằng `route.fetch()` và ghi đè `deltaPct` của **mọi** response
+  `/kpi/today` theo trạng thái (`up` 12,5, `down` −12,5, `flat` 0, `none` null) ở 412 × 823, 768 × 1024, 1280 × 800;
+  test không còn phụ thuộc giờ chạy. `kpi:tick` không ghi `deltaPct` (`applyTickToToday` giữ bản của REST), nhưng tick
+  sang giờ VN mới (`tickStartsNewHour`) và socket nối lại (D-123) làm tải lại `/kpi/today`; ghi đè mọi response giữ
+  trạng thái đã chọn, và khẳng định `data-trend` trước/sau khi đo bắt mọi lần lọt số thật (mutant R3). Dung sai 1 px
+  và các kỳ vọng của D-133 giữ nguyên. Unit `DeltaIndicator.test` (cấu trúc 4 trạng thái), `KpiCards.test` (nhãn
+  `deltaLabel` ở skeleton và thẻ thật). Mutant R1–R6: TEST-PLAN §5.10.
+- **Giới hạn còn lại:** ở thẻ rộng, một số % cực dài (cần > ~100 px cho riêng phần số) vẫn có thể làm dòng xuống hàng;
+  ngoài dữ liệu thực tế.
+

@@ -27,9 +27,16 @@ export function trendColor(trend: Trend, mode: ThemeMode, token: TrendToken): st
   return trend === 'up' ? token.colorSuccessTextHover : token.colorErrorTextHover;
 }
 
+/** Chữ của trạng thái `none`: ngắn để vừa một dòng riêng ở thẻ hẹp (~192 px), như nhãn so sánh (D-136). */
+export const NO_YESTERDAY_LABEL = 'Chưa có số liệu hôm qua';
+
 /**
  * % so với cùng giờ hôm qua: mũi tên + **dấu** (`+`/`−`) + màu, để không chỉ dựa vào màu.
- * `null` = hôm qua bằng 0, không so được.
+ * `null` = hôm qua bằng 0, không so được: "—" + "Chưa có số liệu hôm qua".
+ *
+ * Cả 4 trạng thái (`up`/`down`/`flat`/`none`) cùng một cấu trúc với dòng giữ chỗ của `KpiCardSkeleton`:
+ * `.deltaValue` + `Typography.Text.deltaLabel`. Số dòng do container query `kpi-delta` quyết định theo bề
+ * rộng thẻ, không theo chữ, nên thẻ thật cao bằng thẻ đang tải ở mọi trạng thái (D-136).
  */
 export function DeltaIndicator({ pct }: { pct: number | null }) {
   const { token } = theme.useToken();
@@ -38,7 +45,12 @@ export function DeltaIndicator({ pct }: { pct: number | null }) {
   if (pct === null) {
     return (
       <div className={styles.delta} data-trend="none">
-        <Typography.Text type="secondary">— Chưa có số liệu hôm qua để so sánh</Typography.Text>
+        <span className={styles.deltaValue} style={{ color: token.colorTextSecondary }}>
+          —
+        </span>
+        <Typography.Text type="secondary" className={styles.deltaLabel}>
+          {NO_YESTERDAY_LABEL}
+        </Typography.Text>
       </div>
     );
   }
@@ -50,7 +62,9 @@ export function DeltaIndicator({ pct }: { pct: number | null }) {
         {trend === 'up' && <ArrowUpOutlined aria-hidden />}
         {trend === 'down' && <ArrowDownOutlined aria-hidden />} {formatDeltaPct(pct)}
       </span>
-      <Typography.Text type="secondary">so với cùng giờ hôm qua</Typography.Text>
+      <Typography.Text type="secondary" className={styles.deltaLabel}>
+        so với cùng giờ hôm qua
+      </Typography.Text>
     </div>
   );
 }

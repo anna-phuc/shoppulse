@@ -373,6 +373,31 @@ Sửa tạm `KpiCards.tsx`/`Kpi.module.css`, chạy `KpiCards.test` (unit) và `
 | S4 | Bỏ `aria-busy` | Unit (2 test) | Bắt |
 | S5 | Dòng giữ chỗ delta dùng `font-size: 16px` (thẻ thật 13 px) | E2E (lệch > 1 px) | Bắt (E2E 2: lệch 3,1 px ở 412, 4,7 px ở 1280) |
 
+### 5.10 Mutation của D-136 (thẻ KPI đang tải cao bằng thẻ thật ở mọi trạng thái delta)
+
+`e2e/tests/overview-layout.spec.ts` có 12 test: 4 trạng thái delta (`up` +12,5, `down` −12,5, `flat` 0, `none` null,
+ghi đè `deltaPct` của mọi response `/kpi/today`) × 3 bề rộng (412 × 823, 768 × 1024, 1280 × 800). Mỗi mutant: sửa
+tạm, build lại Admin (trừ R3), chạy `KpiCards.test` + `DeltaIndicator.test` (unit) và spec E2E với `--project=parallel`
+ở máy (mac), khôi phục bằng `git checkout`; `git status` sạch sau cùng. Đỏ ghi theo test E2E đỏ / 12.
+
+| # | Mutant | Test bắt | Kết quả |
+| --- | --- | --- | --- |
+| R1 | `none` về markup cũ (một `Typography.Text` "— Chưa có số liệu hôm qua để so sánh") | Unit (2); E2E `none` 768, 1280 | Bắt (unit 2; E2E 2/12: thẻ cao 165,7 px, thẻ đang tải 164,1 px) |
+| R2 | Bỏ rule `@container kpi-delta` | E2E `flat`, `none` 768, 1280 | Bắt (E2E 4/12: thẻ 143,7 px, đang tải 164,1 px) |
+| R3 | Bỏ ghi đè `deltaPct` trong E2E (dùng số thật) | Khẳng định `data-trend` trước khi đo | Bắt (E2E 9/12, đều ở `toHaveCount` của `[data-trend="up\|down\|flat"]`). 3 test `none` xanh vì lúc chạy (00:3x giờ VN) dữ liệu thật đúng là `none`: đúng thiết kế, trạng thái nào khác dữ liệu thật thì đỏ |
+| R4 / S1 | Trả lại `<Card loading aria-busy aria-label data-metric />` | Unit (3); E2E | Bắt (unit 3; E2E 12/12: đang tải 190 px) |
+| R4 / S2 | Bỏ dòng giữ chỗ delta | Unit (2); E2E | Bắt (unit 2; E2E 12/12: lệch 30 / 50,4 px) |
+| R4 / S3 | Bỏ `title` của Statistic trong thẻ đang tải | Unit (2); E2E | Bắt (unit 2; E2E 12/12: lệch 26 px) |
+| R4 / S4 | Bỏ `aria-busy` | Unit (3); E2E (chờ 4 thẻ `aria-busy`) | Bắt (unit 3; E2E 12/12) |
+| R4 / S5 | Dòng giữ chỗ delta `font-size: 16px` | E2E | Bắt (E2E 12/12: lệch 3,1 px ở 412, 4,7 px ở 768/1280) |
+| R5 | Giữ cấu trúc mới, trả chữ `none` về bản dài "Chưa có số liệu hôm qua để so sánh" | Unit (1); E2E `none` 768, 1280 | Bắt (unit 1; E2E 2/12: nhãn 3 dòng, thẻ 186,1 px) |
+| R6 | Ngưỡng container `179.98px` (thẻ hẹp không còn bị ép 2 dòng) | E2E `flat`, `none` 768, 1280 | Bắt (E2E 4/12: thẻ 143,7 px, đang tải 164,1 px) |
+
+Trước bản sửa (commit test `eba87d3`): CI run 51121773846 đỏ 5 test, chỉ ở khẳng định chiều cao / đỉnh biểu đồ,
+không có khẳng định `data-trend` nào đỏ: `flat` 768 và 1280 (thẻ thấp hơn 20 px), `none` 768 và 1280 (cao hơn
+1,58 px), `none` 412 (đỉnh biểu đồ lên 1,69 px). Ở máy (mac) đỏ 4 test (`none` 412 xanh: font mac cho dòng
+`.deltaValue` + nhãn cao bằng dòng chỉ có nhãn).
+
 ### 5.10 Mutation của D-135 (panel chat Customer tải lười)
 
 Sửa tạm `chatPanelLoader.ts`, `ChatWidget.tsx` hoặc `OrderDetailScreen.tsx`, chạy 5 file `ChatWidget.lazy*.test.tsx`
