@@ -91,3 +91,19 @@ export function collectWarnings(expect: 'profile' | 'deploy'): string[] {
   for (const warning of warnings) console.warn(`[perf] ⚠ ${warning}`);
   return warnings;
 }
+
+export type AppVersions = { next: string; react: string; reactDom: string };
+
+/** Phiên bản Next/React thật sự cài cho app (đọc `node_modules`, không đọc khoảng semver). */
+export function appVersions(app: 'admin' | 'customer'): AppVersions {
+  const version = (pkg: string) => {
+    const file = path.join(REPO_ROOT, 'apps', app, 'node_modules', pkg, 'package.json');
+    if (!existsSync(file)) return 'unknown';
+    return (JSON.parse(readFileSync(file, 'utf8')) as { version?: string }).version ?? 'unknown';
+  };
+  return { next: version('next'), react: version('react'), reactDom: version('react-dom') };
+}
+
+export function formatVersions(v: AppVersions): string {
+  return `Next ${v.next}, React ${v.react}, react-dom ${v.reactDom}`;
+}

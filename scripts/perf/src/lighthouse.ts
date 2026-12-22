@@ -33,7 +33,14 @@ import {
   startPerfEnv,
 } from './lib/env.ts';
 import { summarizePage, type LhrLike, CATEGORIES } from './lib/lighthouseSummary.ts';
-import { collectWarnings, gitState, machineInfo, readBuildMarker } from './lib/machine.ts';
+import {
+  appVersions,
+  collectWarnings,
+  formatVersions,
+  gitState,
+  machineInfo,
+  readBuildMarker,
+} from './lib/machine.ts';
 import { table } from './lib/markdown.ts';
 import { warningsSection } from './lib/warnings.ts';
 import { formatDescribed, formatNumber } from './lib/stats.ts';
@@ -174,6 +181,7 @@ ${warningsSection(warnings)}
 
 - Máy: ${machine.model ?? ''} ${machine.cpu}, ${String(machine.cores)} nhân, ${String(machine.memoryGb)} GB, ${machine.os}; nguồn: ${machine.power ?? 'không rõ'}; Low Power Mode: ${String(machine.lowPowerMode)}
 - Node ${machine.node}, Lighthouse ${lighthouseVersion}, Chromium ${chromiumVersion ?? 'không rõ'} (headless)
+- Admin: ${formatVersions(appVersions('admin'))}; Customer: ${formatVersions(appVersions('customer'))}
 - Mobile mặc định của Lighthouse (emulation Moto G Power, throttling simulate); categories: Performance, Accessibility, Best Practices
 - Build: ${marker ? `${marker.profile ? 'CÓ --profile (không nên dùng cho Lighthouse)' : 'giống deploy'}, demo tools, ${marker.builtAt}, git ${marker.gitHead}${marker.gitDirty ? ' (dirty)' : ''}` : 'không rõ'}; git lúc đo ${git.head}${git.dirty ? ' (dirty)' : ''}
 - Local: server ${String(PERF_PORTS.server)}, Admin ${String(PERF_PORTS.admin)}, Customer ${String(PERF_PORTS.customer)} (\`next start\`), simulator paused, DB perf.db seed lại

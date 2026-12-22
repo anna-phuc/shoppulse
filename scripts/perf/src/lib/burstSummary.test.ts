@@ -114,7 +114,7 @@ describe('độ trễ từng lượt', () => {
     expect(summaries.map((s) => s.laggingRuns)).toEqual([0, 1]);
     const md = burstTables(summaries);
     expect(md).toContain(
-      '| tắt (0 ms) | 1 | 6400 (6400–6400) | 6300 (6300–6300) | 210 (210–210) | 1 ⏱ |',
+      '| tắt (0 ms) | 1 | 6400 (6400–6400) | 6300 (6300–6300) | 210 (210–210) | 0 (0–0) | 0 (0–0) | 1 ⏱ |',
     );
     const perRun = runTable(runs);
     expect(perRun).toContain(
@@ -169,6 +169,21 @@ describe('lượt nền và action Redux', () => {
     );
     expect(md).toContain(
       '| orders | bật (250 ms) | 30 (30–30) | 31 (31–31) | socket/eventsReceived 60 (60–60) | 12 (12–12) | api/patch 40 (40–40); socket/eventsReceived 40 (40–40) |',
+    );
+  });
+});
+
+describe('sự kiện không phải đơn', () => {
+  it('bảng độ trễ in số kpi:tick và inventory:low trong cửa sổ', () => {
+    const md = burstTables(
+      summarizeBurst([
+        run({ eventsByName: { 'kpi:tick': 10, 'inventory:low': 3, 'order:created': 300 } }),
+        run({ eventsByName: { 'kpi:tick': 9, 'order:created': 310 } }),
+      ]),
+    );
+    expect(md).toContain('| kpi:tick | inventory:low |');
+    expect(md).toContain(
+      '| bật (250 ms) | 2 | 50 (50–50) | 40 (40–40) | 0 (0–0) | 10 (9–10) | 2 (0–3) | 0 |',
     );
   });
 });

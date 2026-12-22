@@ -81,6 +81,9 @@ export const PROFILER_IDS: Record<BurstRun['page'], readonly string[]> = {
   overview: ['overview', 'overview.kpi', 'overview.chart', 'overview.lowstock', 'overview.feed'],
 };
 
+/** Sự kiện không phải đơn mà vùng Overview đọc (KPI, tồn kho thấp): in riêng số lượng trong cửa sổ. */
+export const SIDE_EVENTS = ['kpi:tick', 'inventory:low'] as const;
+
 /** Vùng chính của mỗi trang (dòng "Commit" của log và bảng nguyên nhân). */
 export const PRIMARY_ID: Record<BurstRun['page'], string> = {
   orders: 'orders-table',
@@ -102,6 +105,8 @@ export type ConditionSummary = {
   rafFps: Described;
   readLagMs: Described;
   orderBacklog: Described;
+  /** Mọi sự kiện Socket.IO trang xử lý trong cửa sổ, theo tên. */
+  events: Record<string, Described>;
   /** `null` khi không lượt nào ghi nhận `paused`. */
   pausedLagMs: Described | null;
   laggingRuns: number;
@@ -161,6 +166,7 @@ export function summarizeBurst(runs: readonly BurstRun[]): ConditionSummary[] {
         rafFps: describe(group.map((run) => (run.rafFrames * 1000) / run.durationMs)),
         readLagMs: describe(group.map(readLagMs)),
         orderBacklog: describe(group.map((run) => run.orderBacklog)),
+        events: describeCounts(group.map((run) => run.eventsByName)),
         pausedLagMs: describeOrNull(
           group.flatMap((run) => (run.pausedLagMs === null ? [] : [run.pausedLagMs])),
         ),
@@ -207,6 +213,7 @@ export function burstTables(summaries: readonly ConditionSummary[]): string {
       formatDescribed(s.readLagMs),
       s.pausedLagMs ? formatDescribed(s.pausedLagMs) : 'không ghi nhận',
       formatDescribed(s.orderBacklog),
+      ...SIDE_EVENTS.map((name) => formatDescribed(s.events[name] ?? describe([0]))),
       s.laggingRuns > 0 ? `${String(s.laggingRuns)} ⏱` : '0',
     ]);
     sections.push(
@@ -225,13 +232,14 @@ export function burstTables(summaries: readonly ConditionSummary[]): string {
           'rAF/giây',
         ],
         rows,
-      )}\n\nĐộ trễ (ms, là kết quả đo, không phải lỗi):\n\n${table(
+      )}\n\nĐộ trễ (ms, là kết quả đo, không phải lỗi) và sự kiện không phải đơn trong cửa sổ:\n\n${table(
         [
           'Batch',
           'Lượt',
           'Trễ đọc số (elapsed − cửa sổ)',
           'paused → trang nhận',
           'Sự kiện đơn tồn sau mốc',
+          ...SIDE_EVENTS,
           `Lượt trễ > ${String(LAG_THRESHOLD_MS)} ms`,
         ],
         lagRows,

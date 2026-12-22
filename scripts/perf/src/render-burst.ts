@@ -47,7 +47,14 @@ import {
   startPerfEnv,
   type PerfEnv,
 } from './lib/env.ts';
-import { collectWarnings, gitState, machineInfo, readBuildMarker } from './lib/machine.ts';
+import {
+  appVersions,
+  collectWarnings,
+  formatVersions,
+  gitState,
+  machineInfo,
+  readBuildMarker,
+} from './lib/machine.ts';
 import { warningsSection } from './lib/warnings.ts';
 import {
   clipToWindow,
@@ -487,6 +494,7 @@ const warnings = [...new Set([...startWarnings, ...collectWarnings('profile')])]
 const conditions = {
   machine: machineInfo(),
   chromium: chromiumVersion,
+  admin: appVersions('admin'),
   headless: !options.headed,
   cpuThrottle: options.cpu,
   viewport: '1280×800',
@@ -526,7 +534,7 @@ ${warningsSection(warnings)}
 
 - Máy: ${conditions.machine.model ?? ''} ${conditions.machine.cpu}, ${String(conditions.machine.cores)} nhân, ${String(conditions.machine.memoryGb)} GB, ${conditions.machine.os}
 - Nguồn: ${conditions.machine.power ?? 'không rõ'}; Low Power Mode: ${String(conditions.machine.lowPowerMode)}
-- Node ${conditions.machine.node}, Chromium ${conditions.chromium} (${conditions.headless ? 'headless' : 'headed'})
+- Node ${conditions.machine.node}, Chromium ${conditions.chromium} (${conditions.headless ? 'headless' : 'headed'}); Admin: ${formatVersions(conditions.admin)}
 - Build: ${marker ? `${marker.profile ? 'next build --profile' : 'KHÔNG profile'}, demo tools, ${marker.builtAt}, git ${marker.gitHead}${marker.gitDirty ? ' (dirty)' : ''}` : 'không rõ'}; git lúc đo ${git.head}${git.dirty ? ' (dirty)' : ''}
 - HUD: ${options.hud ? 'hiện' : 'ẩn (--no-hud), vẫn đo'}
 - CPU throttle ${String(options.cpu)}×, viewport 1280×800, reduced motion: ${String(options.reducedMotion)}, pageSize ${String(options.pageSize)}

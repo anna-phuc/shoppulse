@@ -22,7 +22,13 @@ import {
   type ChunkSize,
 } from './lib/bundle.ts';
 import { REPO_ROOT, RESULTS_DIR } from './lib/env.ts';
-import { collectWarnings, gitState, readBuildMarker } from './lib/machine.ts';
+import {
+  appVersions,
+  collectWarnings,
+  formatVersions,
+  gitState,
+  readBuildMarker,
+} from './lib/machine.ts';
 import { warningsSection } from './lib/warnings.ts';
 import { table } from './lib/markdown.ts';
 
@@ -102,6 +108,7 @@ const md = `# Bundle ${stamp}
 ${warningsSection(warnings)}
 
 - Nguồn: \`.next/diagnostics/route-bundle-stats.json\` (Next 16, Turbopack). "First load" = mọi chunk JS route cần lúc tải đầu. Next ≤ 15 in cột này đã nén gzip; ở đây ghi cả thô, gzip (mức 9) và brotli.
+- Admin: ${formatVersions(appVersions('admin'))}; Customer: ${formatVersions(appVersions('customer'))}
 - Build: ${marker ? `${marker.profile ? 'CÓ --profile (không phải bản deploy)' : 'giống deploy'}, demo tools, ${marker.builtAt}, git ${marker.gitHead}${marker.gitDirty ? ' (dirty)' : ''}` : 'không rõ (không phải build của @shoppulse/perf)'}; git lúc đo ${git.head}${git.dirty ? ' (dirty)' : ''}
 
 ${sections.join('\n\n')}
