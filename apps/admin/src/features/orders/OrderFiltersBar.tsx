@@ -20,34 +20,59 @@ const statusOptions = ORDER_STATUSES.map((status) => ({
 
 type Props = {
   filters: OrderFilters;
-  onChange: (update: FilterUpdate) => void;
+  /** Ghi bộ lọc lên URL; `false` khi không ghi gì (xem `FilterUpdate`). */
+  onChange: (update: FilterUpdate) => boolean;
   onClear: () => void;
 };
 
 export function OrderFiltersBar({ filters, onChange, onClear }: Props) {
   const [text, setText] = useState(filters.q ?? '');
-  // URL đổi từ bên ngoài (Xoá lọc, Back) → ô tìm kiếm theo URL.
+  // D-129. Giá trị `q` (đã trim, '' = bỏ `q`) mà chính ô đã ghi lên URL, theo thứ tự, chưa thấy về qua
+  // `useSearchParams` (Next cập nhật hook trong một Transition, sau `replaceState`). Là state, không phải
+  // ref, vì render đọc nó (rule `react-hooks/refs`).
+  const [pending, setPending] = useState<readonly string[]>([]);
+  // `filters.q` vừa đổi: giá trị do chính ô gửi thì giữ chữ đang gõ (người dùng có thể đã gõ tiếp);
+  // thay đổi từ ngoài (Back/Forward, banner đơn mới, link) thì ô theo URL.
   const [syncedQ, setSyncedQ] = useState(filters.q);
   if (filters.q !== syncedQ) {
     setSyncedQ(filters.q);
-    setText(filters.q ?? '');
+    const arrived = filters.q ?? '';
+    // Ô ghi URL theo thứ tự: khi một giá trị về thì các giá trị gửi trước nó không về nữa (Next có thể gộp
+    // nhiều lần ghi). Lấy phần tử khớp ĐẦU TIÊN: các giá trị về lần lượt A, B, A vẫn khớp từng cái.
+    const index = pending.indexOf(arrived);
+    if (index >= 0) {
+      setPending(pending.slice(index + 1));
+    } else {
+      setPending([]);
+      setText(arrived);
+    }
   }
 
+  /** Ghi `q` nếu khác URL thật (không so với `filters.q`, có thể còn cũ); nhớ giá trị đã ghi. */
+  const submit = (value: string) => {
+    const wrote = onChange((current) =>
+      (current.q ?? '') === value ? null : { q: value === '' ? undefined : value },
+    );
+    if (wrote) {
+      setPending((queue) => [...queue, value]);
+    }
+  };
+
   const applySearch = useEffectEvent((value: string) => {
-    onChange({ q: value === '' ? undefined : value });
+    submit(value);
   });
 
-  // Debounce: mỗi lần gõ huỷ hẹn giờ cũ, chỉ lần gõ cuối mới ghi URL (và gửi request).
+  // Debounce: mỗi lần gõ huỷ hẹn giờ cũ, chỉ lần gõ cuối mới tới `submit`. Không so trước với `filters.q`
+  // hay hàng đợi (có thể còn cũ hoặc thừa): ghi hay không do `submit` quyết định theo URL thật.
   useEffect(() => {
     const value = text.trim();
-    if (value === (filters.q ?? '')) return;
     const timer = setTimeout(() => {
       applySearch(value);
     }, SEARCH_DEBOUNCE_MS);
     return () => {
       clearTimeout(timer);
     };
-  }, [text, filters.q]);
+  }, [text]);
 
   const range: [Dayjs, Dayjs] | null =
     filters.from && filters.to ? [dayjs(filters.from), dayjs(filters.to)] : null;
@@ -117,11 +142,19 @@ export function OrderFiltersBar({ filters, onChange, onClear }: Props) {
         }}
         onSearch={(value) => {
           // Enter / bấm kính lúp: áp dụng ngay, không chờ debounce.
-          const next = value.trim();
-          if (next !== (filters.q ?? '')) onChange({ q: next === '' ? undefined : next });
+          submit(value.trim());
         }}
       />
-      <Button onClick={onClear} disabled={!hasActiveFilters(filters)}>
+      <Button
+        onClick={() => {
+          // Bấm trước khi lần tìm vừa gửi về thì `filters.q` có thể không đổi (khối đồng bộ không chạy):
+          // nút nằm trong thanh lọc nên tự đưa ô về rỗng.
+          setPending([]);
+          setText('');
+          onClear();
+        }}
+        disabled={!hasActiveFilters(filters)}
+      >
         Xoá lọc
       </Button>
     </Flex>
